@@ -135,16 +135,14 @@ Guide: `docs/adding_a_device.md`.
   lab work continues on `bfc_code`.
   `main` is the lab's older tree (none of it is here); legacy code: `git show 0f0a51f:<path>`.
 
-## Experimental knowledge base (local, git-excluded)
+## Experimental knowledge base and research record (moved 2026-11-28)
 
 The lab's curated experimental record (device behavior, protocols, failure modes, parity results, open
-hypotheses) lives in experimental_knowledge/ at the repo root; it is local only and absent in a fresh clone.
-When it exists, read experimental_knowledge/README.md before planning, running, analyzing or troubleshooting a
-measurement, and follow its session rules and maintenance protocol without being reminded. Where a dated
-snapshot of the same facts (an exported skill, a brief) disagrees with it, the knowledge base wins.
-
-The project's research record (experiment and analysis records, the findings register, project status, design and
-simulation records) is now the separate neutrino-detection repository; on the lab PC it sits next to this one
-(PycharmProjects, folder neutrino-detection). Before planning, also read its PROJECT_STATUS.md and
-knowledge/README.md. Until its cutover is completed (see its docs/cutover.md), keep writing findings here in
-experimental_knowledge/ as before; the neutrino-detection repository reconciles them.
+hypotheses) and the project's research record (experiment and analysis records, the findings register, project
+status, design and simulation records) live in the separate neutrino-detection repository; on the lab PC it sits
+next to this one (PycharmProjects, folder neutrino-detection). Before planning, running, analyzing or troubleshooting
+a measurement, read its PROJECT_STATUS.md and knowledge/README.md, follow its session rules and maintenance protocol
+without being reminded, and write findings there (device current state, LOG, findings register). The
+experimental_knowledge/ folder in this repo, where present, is a frozen snapshot of 2026-11-28: do not add to it.
+Where a dated snapshot of the same facts (an exported skill, a brief) disagrees with the knowledge base, the
+knowledge base wins.
