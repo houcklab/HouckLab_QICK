@@ -142,3 +142,9 @@ hypotheses) lives in experimental_knowledge/ at the repo root; it is local only 
 When it exists, read experimental_knowledge/README.md before planning, running, analyzing or troubleshooting a
 measurement, and follow its session rules and maintenance protocol without being reminded. Where a dated
 snapshot of the same facts (an exported skill, a brief) disagrees with it, the knowledge base wins.
+
+The project's research record (experiment and analysis records, the findings register, project status, design and
+simulation records) is now the separate neutrino-detection repository; on the lab PC it sits next to this one
+(PycharmProjects, folder neutrino-detection). Before planning, also read its PROJECT_STATUS.md and
+knowledge/README.md. Until its cutover is completed (see its docs/cutover.md), keep writing findings here in
+experimental_knowledge/ as before; the neutrino-detection repository reconciles them.
