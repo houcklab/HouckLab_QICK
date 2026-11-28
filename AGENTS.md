@@ -137,18 +137,8 @@ Guide: `docs/adding_a_device.md`.
 
 ## Experimental knowledge base (local, git-excluded)
 
-The lab's curated experimental knowledge (device behavior, protocols, failure modes, parity
-results, open hypotheses) lives in experimental_knowledge/ at the repo root. It is local only
-(listed in .git/info/exclude) and absent in a fresh clone. When it exists:
-
-1. Read experimental_knowledge/README.md (the index) before planning measurements; open only the
-   files the task needs.
-2. Before touching hardware, read experimental_knowledge/devices/<sample>.md (current state,
-   parameters with provenance) and the protocols relevant to the step.
-3. Before troubleshooting, read experimental_knowledge/known_failure_modes.md.
-4. Check there (device files, LOG.md) whether a proposed experiment was already done.
-5. Historical calibrations are provenance, not current values: re-verify them on the current cooldown.
-6. Label claims OBS / VAL / INT / HYP; a hypothesis is not promoted without its discriminating evidence.
-7. After meaningful findings, update the relevant file in place, mark superseded conclusions (with
-   the reason) instead of deleting them, and add a dated entry to experimental_knowledge/LOG.md.
-8. Before ending a substantial session, update the device file's current state and open questions.
+The lab's curated experimental record (device behavior, protocols, failure modes, parity results, open
+hypotheses) lives in experimental_knowledge/ at the repo root; it is local only and absent in a fresh clone.
+When it exists, read experimental_knowledge/README.md before planning, running, analyzing or troubleshooting a
+measurement, and follow its session rules and maintenance protocol without being reminded. Where a dated
+snapshot of the same facts (an exported skill, a brief) disagrees with it, the knowledge base wins.
