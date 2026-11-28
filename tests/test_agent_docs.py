@@ -1,7 +1,8 @@
 """The agent guides and the top-level README point at things that exist.
 
-CLAUDE.md (Claude Code) and AGENTS.md (Codex) are one text: only their first line differs. Every
-repo path quoted in backticks in them or in README.md must exist, as must every relative link
+AGENTS.md is the one agent guide (Codex reads it directly); CLAUDE.md is a title plus `@AGENTS.md`, so
+Claude Code loads the same text and the two cannot drift. Every repo path quoted in backticks in
+AGENTS.md or README.md must exist, as must every relative link
 target in README.md and docs/README.md, and docs/README.md must link every top-level docs page.
 Quoted paths may carry placeholders (`devices/<NAME>.py`) or globs; they must match a file.
 Inside fenced code blocks (the copy-paste commands and the layout tree) every token that starts
@@ -19,7 +20,7 @@ import pyvisa
 from qicklab.core import context as context_module
 
 REPO = Path(__file__).resolve().parents[1]
-GUIDES = ("CLAUDE.md", "AGENTS.md", "README.md")
+GUIDES = ("AGENTS.md", "README.md")
 SUFFIXES = (".py", ".md", ".json", ".toml", ".txt")
 SKIP_DIRS = {".git", ".venv", "__pycache__", ".pytest_cache", ".ruff_cache"}
 TOP_DIRS = ("qicklab", "devices", "runners", "scripts", "tests", "docs")
@@ -74,10 +75,10 @@ def _exists(token):
     return (REPO / pattern).exists()
 
 
-def test_claude_and_agents_identical_below_first_line():
-    claude, agents = _text("CLAUDE.md").splitlines(), _text("AGENTS.md").splitlines()
-    assert "Claude" in claude[0] and "Codex" in agents[0]
-    assert claude[1:] == agents[1:], "edit CLAUDE.md and AGENTS.md together (only line 1 differs)"
+def test_claude_md_imports_agents_md():
+    lines = [line for line in _text("CLAUDE.md").splitlines() if line.strip()]
+    assert len(lines) == 2 and "Claude" in lines[0], "CLAUDE.md should be a title plus one import"
+    assert lines[1] == "@AGENTS.md", "edit AGENTS.md; CLAUDE.md only imports it"
 
 
 @pytest.mark.parametrize("name", GUIDES)

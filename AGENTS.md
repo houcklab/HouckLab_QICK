@@ -1,4 +1,4 @@
-# AGENTS.md: guidance for Codex working in this repository
+# AGENTS.md: guidance for coding agents (Codex, Claude Code) working in this repository
 
 History and decisions of the 2026-10 refactor: `docs/dev/refactor-2026-10/HANDOFF.md` (a record, not a prerequisite).
 
@@ -68,7 +68,7 @@ mkdocs build --strict                                    # the docs website (pip
   after changing the registry, a recipe, a group or the device model.
 - `tests/test_docs_site.py`: the website builds in strict mode (a docs page missing from the `mkdocs.yml`
   nav, a broken link or anchor fails); skipped without `requirements-docs.txt`.
-- `tests/test_agent_docs.py`: CLAUDE.md = AGENTS.md below line 1; paths quoted here and in README exist.
+- `tests/test_agent_docs.py`: CLAUDE.md only imports this file; paths quoted here and in README exist.
 - the other `tests/test_*.py`: unit tests (fits, analysis, recipes, session, device, save formats);
   `tests/hardware/` holds hardware-in-the-loop scripts, run by hand on the lab network only.
 
