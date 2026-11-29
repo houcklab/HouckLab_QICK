@@ -21,7 +21,10 @@ from qicklab.twpa.common import append_state, read_bias_state
 # (the charge-line opener refuses this address).
 TWPA_YOKO_ADDRESS = _hw_yoko.TWPA_YOKO_ADDRESS
 
-TARGET_CURRENT_uA = 13  # datasheet nominal ≈ 11 uA; history in docs/experiments/twpa.md
+TARGET_CURRENT_uA = 18  # datasheet nominal ≈ 11 uA; history in docs/experiments/twpa.md
+# was 13 uA up until 11/12/26 11:30 am where there was that weird jump?
+# recalibrated at 11/13/26 and now looks to be around 7 uA
+
 MAX_RATE_nA_per_s = 300.0  # datasheet ceiling — do not raise
 
 SAFETY_CAP_uA = 25.0  # script refuses targets above this in normal operation

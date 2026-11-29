@@ -28,15 +28,15 @@ from qicklab.twpa.common import (
 )
 
 PUMP_SYNTH_PORT = "COM5"  # SynthHD USB/serial COM port
-PUMP_CHANNELS = [0]  # SynthHD channels to drive identically
+PUMP_CHANNELS = [1]  # SynthHD channels to drive identically
 
-F_START_GHz = 10.65
-F_STOP_GHz = 10.75
+F_START_GHz = 10.6
+F_STOP_GHz = 10.8
 N_FREQ_POINTS = 301
 
-P_START_dBm = -5
+P_START_dBm = -10
 P_STOP_dBm = 5
-N_POWER_POINTS = 21
+N_POWER_POINTS = 16
 PUMP_POWER_MAX_dBm = 20.0  # hard ceiling — script refuses P > this
 
 SETTLE_AFTER_FREQ_S = 0.20  # PLL lock + thermal settle

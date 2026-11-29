@@ -24,9 +24,9 @@ from qicklab.twpa.set_bias import STEP_PERIOD_S, TWPA_YOKO_ADDRESS, MAX_RATE_nA_
 
 PNAX_ADDRESS = "GPIB0::16::INSTR"
 
-I_START_uA = -25.0
+I_START_uA = 0.0
 I_STOP_uA = 25.0  # full first flux period — calibration only
-N_BIAS_POINTS = 51
+N_BIAS_POINTS = 26
 SETTLE_AFTER_RAMP_S = 0.5  # post-ramp dwell before each PNA-X read
 
 # Figure of merit: "BAND" = mean |S21| over [PNAX_F_START_HZ, PNAX_F_STOP_HZ];
