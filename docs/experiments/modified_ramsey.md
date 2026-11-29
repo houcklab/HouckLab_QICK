@@ -391,6 +391,22 @@ Per cycle:
 - **png** `…_IQ.png` and **json** (the cfg, including `modified_ramsey_timing` and,
   for controls, the string `mr_control_type`, plus `mr_parent_record` (the parent
   record's h5 path) and `mr_parent_cycle_idx`).
+- **trace png** (`…_data_trace.png`, controls too): a slide-width showcase of the record,
+  the same figure as [undriven_single_shot](undriven_single_shot.md#outputs). Panels: IQ
+  histogram of the shots used, 20 ms of the record (the whole record, in whole ms, when it
+  is shorter), and the projection histogram with the two fitted readout Gaussians and their
+  populations.
+  - Each shot reads g or e, so the moving average spans 250 µs or 12 shots, whichever is
+    longer, and it hops between two **mixtures** of g and e (the mapping), not between the
+    blobs. Its two levels are fitted (two Gaussians on the average) and drawn dotted when
+    they are at least 2.5 level widths apart; the subtitle says "two levels … apart" or "no
+    second level resolved". The window is chosen to show both levels with about 8 switches.
+  - This is a picture, not a verdict: rates and identifiability come from the analysis
+    below and its controls. A null control can still show a wandering average.
+  - The readout-dropout gate of the USS trace runs first; records shorter than ~2.7 s
+    (4 periods at 1.5 Hz) are too short to check, and the subtitle says so.
+  - Written by `display()` after `_IQ.png`
+    (`qicklab.analysis.telegraph_trace`); nothing goes to the h5 and a failure only prints.
 - **Analysis files** in `<outer>/ModifiedRamsey/<YYYY_MM_DD>/` with base
   `Cycle_<nnn>_MR_<ts>`:
   - `_continuous_analysis.json` (summary, plus `acf` with the fit values, `r1` and

@@ -1,7 +1,14 @@
+import re
+
 import matplotlib.pyplot as plt
 import numpy as np
 from qick import AveragerProgram
 
+from qicklab.analysis.telegraph_trace import (
+    pick_trace_window,
+    plot_trace_figure,
+    trace_point_quality,
+)
 from qicklab.core.active_reset import ActiveResetMixin
 from qicklab.core.experiment import ExperimentClass
 from qicklab.core.readout import cover_readout_window
@@ -30,6 +37,18 @@ DRIVE_DETUNED_MIN_RESET_PI_TRANSFER = 0.95
 # The predicted mapping seeds the HMM mapping fit only when its contrast is at least this;
 # below it the two seeds sit too close to separate the states (docs/experiments/modified_ramsey.md#analysis).
 MAPPING_SEED_MIN_PREDICTED_CONTRAST = 0.1
+
+# Showcase trace figure (`<data>_trace.png`, docs/experiments/modified_ramsey.md#outputs).
+# Each shot reads g or e, so the moving average must span shots, not only time: 250 us or
+# _TRACE_MIN_SMOOTH_SHOTS shots, whichever is longer (12 shots: a 0.2/0.8 mapping's two levels
+# sit ~5 binomial standard errors apart, fewer with readout overlap).
+_TRACE_WINDOW_MS = 20.0
+_TRACE_SMOOTH_US = 250.0
+_TRACE_MIN_SMOOTH_SHOTS = 12
+_TRACE_MAX_SHOTS = 1_000_000
+# the moving average's two fitted levels are drawn only this many level widths apart or more
+# (a two-Gaussian fit of one level still finds ~1.5)
+_TRACE_LEVELS_MIN_SEPARATION = 2.5
 
 
 def _step_unitaries(om_x, om_y, delta_rad_us, dt_us):
@@ -872,6 +891,7 @@ class ModifiedRamsey(ExperimentClass):
         )
         plt.tight_layout()
         plt.savefig(self.iname[:-4] + "_IQ.png")
+        self._save_trace_figure(data["data"])
 
         if plotDisp:
             plt.show(block=True)
@@ -879,6 +899,124 @@ class ModifiedRamsey(ExperimentClass):
         else:
             fig.clf(True)
             plt.close(fig)
+
+    def _save_trace_figure(self, d):
+        """Save `<data>_trace.png`: IQ histogram | 20 ms of the record | projection histogram.
+
+        Same figure and readout-dropout gate as UndrivenSingleShot's trace
+        (qicklab.analysis.telegraph_trace). The moving average of a parity record hops between
+        two mixtures of g and e, not between the blobs, so its two levels are fitted, used for
+        the window choice and drawn when resolved. Never raises and sets no attribute: a
+        failure only prints, the run goes on.
+        """
+        try:
+            i = np.asarray(d["shots_i"], dtype=float).ravel()
+            q = np.asarray(d["shots_q"], dtype=float).ravel()
+            t = d.get("shot_time_us")
+            if t is None or np.asarray(t).size != i.size:
+                t = np.arange(i.size) * float(np.asarray(d.get("scheduled_rep_period_us", np.nan)))
+            t = np.asarray(t, dtype=float).ravel()
+            qual = trace_point_quality(i, q, t, max_shots=_TRACE_MAX_SHOTS)
+            if not np.isfinite(qual["separation_sigma"]):
+                print("[ModifiedRamsey] trace figure skipped: no blob fit")
+                return
+            tq = qual["t_us"]
+            dt = float(np.median(np.diff(tq[:1000]))) if tq.size > 1 else np.nan
+            if not dt > 0:
+                print("[ModifiedRamsey] trace figure skipped: no shot period")
+                return
+            # a short record shows all of itself (whole ms), never less than 2 ms
+            window_ms = min(_TRACE_WINDOW_MS, float(np.floor(0.95 * (tq[-1] - tq[0]) * 1e-3)))
+            if window_ms < 2:
+                print("[ModifiedRamsey] trace figure skipped: record shorter than 2 ms")
+                return
+            win = pick_trace_window(
+                tq,
+                qual["z"],
+                qual["keep"],
+                qual["separation_sigma"],
+                window_ms=window_ms,
+                smooth_us=max(_TRACE_SMOOTH_US, _TRACE_MIN_SMOOTH_SHOTS * dt),
+                fit_levels=True,
+            )
+            if win["start"] is None:
+                print(
+                    f"[ModifiedRamsey] trace figure skipped: no {window_ms:g} ms window of kept shots"
+                )
+                return
+
+            # a plain copy: title lookups stay out of the golden's cfg_access record
+            cfg = dict(getattr(self, "cfg", None) or {})
+            qubit = re.search(r"[\\/](Q\d+)[\\/]", str(self.iname))
+            stamp = re.search(r"(\d{4})_(\d\d)_(\d\d)_(\d\d)_(\d\d)_(\d\d)", str(self.titlename))
+            when = (
+                f"{stamp[1]}-{stamp[2]}-{stamp[3]} {stamp[4]}:{stamp[5]}:{stamp[6]}"
+                if stamp
+                else str(self.titlename)
+            )
+            control = cfg.get("mr_control_type", "parity")
+            name = "modified Ramsey" + ("" if control == "parity" else f", {control} control")
+            bits = [f"{qubit[1]} {name}" if qubit else name, when]
+            if d.get("tau_us") is not None:
+                bits.append(r"$\tau$ " + f"{float(np.asarray(d['tau_us'])):.3f} µs")
+            if d.get("df") is not None:
+                bits.append(r"$\Delta f$ " + f"{float(np.asarray(d['df'])):.3f} MHz")
+            if bool(np.asarray(d.get("use_pi_pulse", False))):
+                bits.append("echo")
+            if cfg.get("current_voltage") is not None:
+                bits.append(f"charge bias {float(cfg['current_voltage']) * 1e3:.4g} mV")
+            bits.append(f"shot period {dt:.1f} µs")
+
+            w = qual["weights"]
+            lev_sep = win["levels_separation"]
+            resolved = bool(np.isfinite(lev_sep) and lev_sep >= _TRACE_LEVELS_MIN_SEPARATION)
+            levels = (
+                f"average: two levels {lev_sep:.1f} widths apart"
+                if resolved
+                else "average: no second level resolved"
+            )
+            if qual["modulated"]:
+                gate = (
+                    f"{qual['f0_hz']:.2f} Hz readout dropout gated out: "
+                    f"{100 * qual['kept_fraction']:.0f}% of shots kept"
+                )
+            elif not np.isfinite(qual["line_ratio"]):
+                gate = "record too short to check for a readout dropout"
+            else:
+                gate = "no readout dropout detected, all shots used"
+            subtitle = (
+                f"separation {qual['separation_sigma']:.2f}"
+                + r"$\,\sigma$"
+                + f"  ·  populations {w[0]:.2f} / {w[1]:.2f}  ·  {levels}  ·  {gate}"
+            )
+            n_total = i.size
+            used = (
+                f"{n_total:,} shots"
+                if qual["n_used"] == n_total
+                else f"first {qual['n_used']:,} of {n_total:,} shots"
+            )
+            footer = (
+                f"{self.titlename}  ·  {used}  ·  window at {tq[win['start']] * 1e-6:.3f} s"
+                + ("  ·  dotted: fitted levels of the average" if resolved else "")
+            )
+            stem = str(self.iname)
+            path = (stem[: -len(".png")] if stem.endswith(".png") else stem) + "_trace.png"
+            plot_trace_figure(
+                qual,
+                win,
+                path,
+                "  ·  ".join(bits),
+                subtitle,
+                footer,
+                levels=win["levels"] if resolved else None,
+            )
+            print(
+                f"[ModifiedRamsey] trace figure: {path} (separation "
+                f"{qual['separation_sigma']:.2f} sigma, populations {w[0]:.2f}/{w[1]:.2f}, "
+                f"{levels})"
+            )
+        except Exception as err:  # the trace is a by-product: never fail the run over it
+            print(f"[ModifiedRamsey] trace figure skipped: {err!r}")
 
     def save_data(self, data=None):
         print(f"Saving {self.fname}")
