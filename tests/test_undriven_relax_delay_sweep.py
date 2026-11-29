@@ -1,4 +1,4 @@
-"""run_undriven_single_shot's relax_delay sweep: order, per-point cfg, plot only on the last."""
+"""run_undriven_single_shot's relax_delay / readout gain sweeps: order, per-point cfg, last plot."""
 
 import numpy as np
 import pytest
@@ -28,6 +28,7 @@ class _FakeUSS:
             "read_indices": np.asarray([0]),
             "scheduled_rep_period_us": inst.cfg["relax_delay"] + 5.0,
             "n_blobs0": 2,
+            "separation_sigma0": 3.0,
         }
         for name in single_shot._SUMMARY_RATES:
             d[f"ts_{name}0"] = 100.0
@@ -67,4 +68,46 @@ def test_bad_sweep_raises_before_acquiring(fake, bad):
     ctx = _Ctx()
     with pytest.raises(ValueError, match="relax_delay_sweep"):
         single_shot.run_undriven_single_shot(ctx, {"relax_delay_sweep": bad})
+    assert ctx.overrides == [] and fake == []
+
+
+def test_readout_gain_sweep_sets_pulse_gain_per_point(fake, capsys):
+    ctx = _Ctx()
+    (us,) = R.undriven_single_shot(readout_gain_sweep=(4000, 8000.0), repeat=2).arguments({})
+    runs = single_shot.run_undriven_single_shot(ctx, us)
+    gains = [r["config"]["pulse_gain"] for r in runs]
+    assert gains == [4000, 8000, 4000, 8000]
+    assert all(type(g) is int for g in gains)  # a register value, not a float
+    assert fake == [False, False, False, True]
+    assert "readout gain sweep summary" in capsys.readouterr().out
+
+
+def test_gain_and_delay_sweep_is_the_gain_major_grid(fake, capsys):
+    ctx = _Ctx()
+    (us,) = R.undriven_single_shot(
+        readout_gain_sweep=(4000, 8000), relax_delay_sweep=(20, 100)
+    ).arguments({})
+    runs = single_shot.run_undriven_single_shot(ctx, us)
+    assert [(r["config"]["pulse_gain"], r["config"]["relax_delay"]) for r in runs] == [
+        (4000, 20.0),
+        (4000, 100.0),
+        (8000, 20.0),
+        (8000, 100.0),
+    ]
+    assert "readout gain x relax_delay sweep summary" in capsys.readouterr().out
+
+
+def test_no_gain_sweep_leaves_pulse_gain_alone(fake):
+    ctx = _Ctx()
+    (us,) = R.undriven_single_shot().arguments({})
+    assert us["readout_gain_sweep"] is None
+    single_shot.run_undriven_single_shot(ctx, us)
+    assert all("pulse_gain" not in o for o in ctx.overrides)
+
+
+@pytest.mark.parametrize("bad", [(), (4000, -1), (32768,), (1000.5,), (float("nan"),)])
+def test_bad_gain_sweep_raises_before_acquiring(fake, bad):
+    ctx = _Ctx()
+    with pytest.raises(ValueError, match="readout_gain_sweep"):
+        single_shot.run_undriven_single_shot(ctx, {"readout_gain_sweep": bad})
     assert ctx.overrides == [] and fake == []

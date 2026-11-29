@@ -6,11 +6,14 @@
 
 Recipe: `R.undriven_single_shot(...)` (`qicklab.runs.recipes`, `help(R.undriven_single_shot)`): regime [B](../concepts/config_regimes.md#regime-b-what-is-in-the-config), calls `run_undriven_single_shot`, session groups `single_shot` ([shared groups](../running_a_session.md#shared-groups)). Every parameter: [parameters.md](../parameters.md#rundriven_single_shot).
 
+<details><summary>The 29 keywords of R.undriven_single_shot</summary>
+
 | Keyword | Default | Units | Meaning | Notes |
 |---|---|---|---|---|
 | `shots` | `1000000` | shots | undriven single shots per acquisition |  |
 | `relax_delay` | `300` | us | wait after each shot before the next | None: the single_shot group's relax_delay |
 | `relax_delay_sweep` | `None` | us | relax_delay values, one acquisition (own files) each, swept inside every repeat pass | None: off; replaces relax_delay |
+| `readout_gain_sweep` | `None` | DAC units | readout gains (cfg pulse_gain), one acquisition (own files) each, swept inside every repeat pass | None: off; replaces the device readout gain; with relax_delay_sweep the full grid, gain-major |
 | `min_separation_sigma` | `2.0` | 1 | blob separation (combined sigma) to call two blobs |  |
 | `average_shots` | `1` | shots | consecutive shots averaged per time-series point |  |
 | `bin_sizes` | `(1, 2, 4, ..., 64)` (7 values) | shots | averaging sizes of the rate-vs-averaging panel |  |
@@ -19,8 +22,25 @@ Recipe: `R.undriven_single_shot(...)` (`qicklab.runs.recipes`, `help(R.undriven_
 | `voltage_end` | `0.05` | V | end of the bias grid (excluded) |  |
 | `voltage_step` | `0.005` | V | step of the bias grid |  |
 | `charge_settle_s` | `1.0` | s | wait after each bias ramp |  |
+| `charge_park_every` | `None` | 1 | passes per tracking charge sweep over the voltage_\* grid, after which the yoko parks at the best-separated bias | None: off; excludes charge_sweep; the start bias is restored |
+| `charge_park_shots` | `None` | shots | shots per bias of the tracking charge sweep | None: shots |
+| `pi_reference` | `False` | flag | parity proof: a pi-pulsed readout after every undriven one, four-blob pair test, four-state HMM |  |
+| `pi_reference_freq` | `None` | MHz | frequency of the reference pi pulse | None: the device f_ge |
+| `charge_period_v` | `None` | V | expected 2e period of the charge bias; the splitting-vs-bias fit is checked against it | None: period fitted freely; needs charge_sweep |
+| `parity_hmm_max_pairs` | `None` | shots | reps (undriven + pi shot pairs) fed to the four-state HMM | None: 20000; 0: no HMM |
+| `live_rate` | `None` | flag | live-rate monitor: a window showing the switching rate (parity x blob HMM) and burst evidence while the shots stream in; key m marks an event | None: off; the measurement and its cfg are unchanged either way |
+| `live_window_ms` | `None` | ms | live-rate monitor: window of the fast rate trace | None: 100 |
+| `live_history_s` | `None` | s | live-rate monitor: span of the strip chart | None: 120 |
+| `live_burst_llr` | `None` | 1 | live-rate monitor: log-likelihood ratio \[nats\] above which a burst (rate >= 4x the calibrated one) is flagged | None: 15 |
+| `live_burst_trace` | `None` | flag | live-rate monitor: decode each flagged burst into its own burst-trace window + png (1-3 s of monitor time per burst; False keeps the plot from lagging, bursts are still flagged) | None: on |
+| `event_trigger_shot` | `None` | shots | event trigger: shot (from 0) of each acquisition after whose readout a tProc marker pin pulses, to start an external instrument; the live-rate monitor marks it | None: off; main acquisitions only, not the charge-tracking sweeps |
+| `event_trigger_every` | `None` | shots | event trigger: pulse again every this many shots after event_trigger_shot | None: once per acquisition |
+| `event_trigger_pin` | `None` | 1 | event trigger: tProc marker pin (index in the soccfg output_pins; pin 0 is the qubit-pulse trigger) | None: 1 |
+| `event_trigger_width_us` | `None` | us | event trigger: pulse width; starts 1 us after the readout window and must end inside relax_delay | None: 1 |
 | `repeat` | `1` | 1 | whole acquisitions back to back, each its own files | legacy Repeat |
 | `plot_disp` | `True` | flag | show the last acquisition's plot |  |
+
+</details>
 
 <!-- params:end -->
 
@@ -47,7 +67,8 @@ ADC     ──────────────────[ window: readout_
                     ^ adc_trig_offset
 ```
 
-- Channels: `res_ch`, `ro_chs`. No qubit pulse, no trigger pin.
+- Channels: `res_ch`, `ro_chs`. No qubit pulse. No trigger pin unless the
+  [event trigger](#event-trigger) is on.
 - The readout window, tone length and cross-clock extension are identical to
   [single_shot](single_shot.md#pulse-sequence), so blob positions are directly
   comparable with a g/e calibration.
@@ -91,13 +112,27 @@ PLAN = [R.undriven_single_shot(charge_sweep=True, voltage_start=0.0,
     point's `relax_delay` and the h5 its `scheduled_rep_period_us`. Group the files offline
     by those.
   - After each pass the run prints a table: relax_delay, shot period, and per read the
-    blob count and the Markov / ACF / HMM mean rates. A real telegraph rate should not
+    blob count, blob separation and the Markov / ACF / HMM mean rates. A real telegraph rate should not
     depend on the sampling period; a rate that grows as the delay shrinks points at
     measurement-induced switching, one that grows with the delay at undersampling.
   - It combines with `charge_sweep` (a full bias sweep per delay) and with
     `interleaved_coherence` (the sweep runs in each cycle).
   - The run returns `repeat` × len(sweep) data dicts, so RAM grows with both.
   - Only the very last acquisition is shown on screen.
+- **Readout gain sweep.** `readout_gain_sweep=(2000, 4000, 8000, 16000)` (DAC units,
+  integers 0..32767) runs one acquisition per readout gain (`pulse_gain`), in that order,
+  and replaces the device readout gain. `None` (default) is off. Readout power scales as
+  gain², so a factor 2 in gain is +6 dB.
+  - It behaves like the relax_delay sweep: inside each `repeat` pass, one ordinary
+    acquisition (own h5/png/json, `pulse_gain` in its cfg) per point, only the very last
+    on screen, `repeat` × len(sweep) data dicts in RAM.
+  - With `relax_delay_sweep` too, the run measures the full grid, gain-major: every delay
+    at the first gain, then every delay at the next.
+  - The table printed after each pass adds a column per swept knob and the blob
+    separation (σ). Separation should grow with the gain; a switching rate that grows with
+    the gain points at measurement-induced parity switching (or readout heating), one that
+    stays flat at a real background rate.
+  - The values are checked before anything is acquired.
 - **Charge sweep.** Ramps the yoko through `np.arange(voltage_start, voltage_end,
   voltage_step)`, so the range is half-open and `voltage_end` is not measured. It
   waits `charge_settle_s` after each ramp and acquires at each bias, then **returns
@@ -111,6 +146,34 @@ PLAN = [R.undriven_single_shot(charge_sweep=True, voltage_start=0.0,
   - The range must come from the step's own parameters. The regime-B config is
     rebuilt from scratch and does not carry the session's charge range (see
     [config regimes](../concepts/config_regimes.md#what-changes-at-the-switch-a---b)).
+- **Charge tracking (park at the best bias).** `charge_park_every=N` re-finds the best
+  charge bias every N passes and takes the passes there. `None` (default) is off.
+  - Before passes 1, N+1, 2N+1, ... it runs one charge sweep over the same `voltage_*`
+    grid (an ordinary charge-sweep file, see above), with `charge_park_shots` shots per
+    bias (`None`: `shots`; ~1e5 is plenty to score the blobs and keeps the sweep short).
+  - It then ramps the yoko to the bias with the best blob separation × population
+    balance on the first read, the same score that picks the trace figure's bias
+    (separation in mean blob σ × 4 w₀w₁, after gating the readout dropout), and waits
+    `charge_settle_s`. The passes until the next sweep are plain acquisitions there;
+    their cfg carries `current_voltage` (the park bias) and `charge_park_sweep` (the
+    sweep file that chose it).
+  - A sweep with no two-blob fit at any bias keeps the previous park (the start bias the
+    first time) and says so.
+  - The yoko returns to the bias the step started at when the step ends, also on error
+    or Ctrl-C, so later steps do not inherit the park.
+  - Use a grid that covers at least one 2e period, so it always contains the
+    best-separated bias however far the offset charge has drifted. Choose N from how fast
+    the offset charge moves (minutes on nucell). With `relax_delay_sweep` /
+    `readout_gain_sweep` the whole grid runs at the park; the sweep itself uses the
+    step's `relax_delay` and the device readout gain.
+  - It needs the yoko and excludes `charge_sweep=True`. The returned list holds only the
+    parked acquisitions, not the sweeps.
+
+```python
+PLAN = [R.undriven_single_shot(charge_park_every=10, charge_park_shots=100_000,
+                               voltage_start=0.0, voltage_end=0.008, voltage_step=0.0005,
+                               repeat=30)]
+```
 
 ## Parameters
 
@@ -122,20 +185,34 @@ values.
 | `Shots` → `shots` | 1,000,000 | count | Shots per pass. More than single_shot, because a small secondary blob needs statistics. Required (KeyError if absent). |
 | `relax_delay` | 300 | µs | Wait after each readout. Sets the sampling period. Omit it to inherit the single-shot `relax_delay`. |
 | `relax_delay_sweep` | None | µs | Runner-only key. relax_delay values, one acquisition each inside every pass; replaces `relax_delay`. None = off. |
+| `readout_gain_sweep` → `pulse_gain` | None | DAC units | Runner-only key. Readout gains (integers 0..32767), one acquisition each inside every pass; replaces the device readout gain. With `relax_delay_sweep`, the full grid, gain-major. None = off. |
 | `min_separation_sigma` → `blob_min_separation_sigma` | 2.0 | combined σ | Two blobs are only called two if they are this far apart *and* BIC prefers two Gaussians. |
 | `average_shots` → `shot_average` | 1 | count | Consecutive shots averaged into one time-series point. 1 = off. Raising it trades time resolution for the sqrt(n) noise reduction that makes a marginal blob split resolvable; the rate-vs-averaging panel of the output plot shows where the useful plateau is. |
 | `bin_sizes` → `ts_bin_sizes` | (1, 2, 4, 8, 16, 32, 64) | shots | Averaging levels for the rate-vs-averaging sweep. |
 | `charge_sweep` | False | bool | Sweep the yoko charge bias. |
 | `voltage_start` / `voltage_end` / `voltage_step` | 0.0 / 0.05 / 0.005 | V | Sweep range, half-open. |
 | `charge_settle_s` | 1.0 | s | Extra wait after each ramp (for filtered lines). |
+| `charge_park_every` | None | passes | Runner-only key. A tracking charge sweep every N passes, then park at its best-separated bias. None = off. |
+| `charge_park_shots` → `shots` (sweep only) | None | count | Runner-only key. Shots per bias of the tracking sweep. None = `Shots`. |
 | `Repeat` | 1 | count | Back-to-back passes. Runner-only key. The CSTQ03 runner file still carries the legacy value 10000: at 1e6 shots and a ~300 µs rep period one pass takes ~5 min and writes ~26 MB per read, so 10000 passes is ~35 days and ~0.26 TB. RAM is the tighter limit: the run keeps every pass's float64 data dict in memory until it returns (~72 MB per read per bias per 1e6 shots), so memory grows linearly with `Repeat`. On a 16 GB PC keep `Repeat` × reads × biases × (shots / 1e6) below ~50 (~3.6 GB), e.g. `Repeat` 10-30 with one read at 1e6 shots; run several sessions for a longer record. |
 | `plotDisp` | True | bool | Show the last pass on screen. Runner-only key. |
+| `live_rate` (+ `live_window_ms`, `live_history_s`, `live_burst_llr`, `live_burst_trace`) | None | flag (ms, s, nats, flag) | Runner-only keys. Open the [live-rate monitor](#live-rate-monitor) beside the acquisition. None = off; the measurement is the same either way. `live_burst_trace=False` turns off the [burst trace](#burst-trace). |
+| `event_trigger_shot` (+ `event_trigger_every`, `event_trigger_pin`, `event_trigger_width_us`) | None | shots (shots, pin, µs) | Runner-only keys. Pulse a tProc marker pin after the readout of that shot (and every `event_trigger_every` after it) to start an external instrument: [event trigger](#event-trigger). None = off. |
 
 ## Outputs
 
 Path `UndrivenSingleShot/`. One h5/png/json per pass, plus `..._data_provenance.json`
 and the h5 attribute `provenance` ([provenance](../architecture.md#provenance)). `save_data`
 also writes that attribute, so an aborted sweep's partial h5 carries it.
+
+The raw record is written to the h5 straight after each acquisition, before any analysis:
+`read_indices`, `scheduled_rep_period_us`, `shot_average`, `timeseries_dt_us`,
+`gap_indices`, `i_raw<r>` / `q_raw<r>`, `shot_index`, `shot_time_us` and the `shots_i` /
+`shots_q` links (`V<k>_`-prefixed in a charge sweep), plus the cfg as the h5 attribute
+`config`. A fit that raises, or a Ctrl-C during the analysis, therefore leaves the shots and
+their timing on disk (no json, no png). In a sweep, the bias that failed keeps its `V<k>_`
+raw keys beside the completed biases. The final save rewrites the same keys with the same
+values. A failed early write is printed and the acquisition goes on to its normal save.
 
 The h5 is slimmed on write (about 26 MB per 1e6-shot read instead of 128 MB). The
 in-memory `data` dict that `display()` reads keeps every key below in float64. Every key
@@ -186,6 +263,8 @@ ragged list) raises `TypeError` naming the key and nothing is written.
   slide-width showcase of the telegraph signal. Panels: IQ histogram of the shots used, 20 ms
   of the record (single shots and a 250 µs moving average), and the projection histogram with
   the two fitted Gaussians and their populations.
+  - The title names the qubit, the time, the charge bias (charge sweep only), the readout gain
+    (`pulse_gain`, so the points of a `readout_gain_sweep` are told apart) and the shot period.
   - Charge sweep: the bias with the highest separation × 4·w0·w1 (separation weighted by
     population balance) is shown; the run prints which.
   - Uses the first 1e6 raw shots of each point. A periodic readout-gain dropout (a 1.5-2.5 Hz
@@ -252,6 +331,305 @@ ragged list) raises `TypeError` naming the key and nothing is written.
 Averaging trade-off: averaging n consecutive shots lowers noise by 1/√n, so a
 marginal blob split can become resolvable, but it hides switching faster than n
 times the rep period.
+
+## Parity proof
+
+`pi_reference=True` tests whether the two undriven blobs are charge parity rather than thermal
+|e>, a readout artefact or a TLS. Code: `qicklab.analysis.parity_proof`; in a script,
+`UndrivenSingleShot(..., pi_reference=True)` (a constructor argument, not a cfg key, so the
+plain experiment's cfg access stays as the golden records it; the cfg gets
+`pi_reference: True` written for the record).
+
+```python
+PLAN = [R.undriven_single_shot(shots=1_000_000, relax_delay=300, pi_reference=True)]
+# with the 2e-period check: a sweep covering >= 1 period, step <= period / 8
+PLAN = [R.undriven_single_shot(shots=200_000, relax_delay=300, pi_reference=True,
+                               charge_sweep=True, voltage_start=0.0, voltage_end=0.024,
+                               voltage_step=0.001, charge_period_v=0.012)]
+```
+
+**Sequence.** Each rep becomes: undriven readout, `relax_delay`, π pulse, readout,
+`relax_delay`. The π pulse is the device π (`qubit_gain`, Gaussian 4σ of `sigma`, the
+single-shot trigger pin) at `pi_reference_freq` (MHz, default `f_ge`). With a parity
+doublet, drive midway between the branches if the splitting is comparable to the pulse
+bandwidth: `pi_flip` in the output then shows how well each parity was flipped. Both reads
+come from the same program, so the rep period, `scheduled_rep_period_us`, covers both, and
+the undriven stream is sampled at that period. The π read of rep k sits
+`pi_shot_offset_us` after the undriven read (from the emitted schedule, the synci up to
+the `PI_READOUT` label). The undriven stream gets the whole usual analysis unchanged.
+
+- With `relax_delay` < T1, π-excited shots survive into the next undriven read, so the
+  undriven stream is then not undriven. Its own two-blob fit and rates mix in |e>. The
+  four-state analysis below models this; the plain undriven numbers do not.
+
+**1. Four blobs and the pair test** (per read, per bias).
+
+- One EM fit of four 2D Gaussians with one shared (readout-noise) covariance, through two
+  streams with their own weights: states (g, p0), (g, p1), (e, p0), (e, p1).
+  - |g> vs |e> is decided by free evolution, π read → next undriven read: the qubit relaxes
+    towards P_e = p(g→e) / (p(g→e) + p(e→g)) < 1/2 (`pr_p_e_free_evolution`). The weights
+    alone cannot tell when `relax_delay` < T1.
+  - p0 is the more populated undriven |g> blob.
+- `pi_contrast` = P(|e> after π | |g> before) − P(|e> before). It is ≈ η when the pulse
+  works, ≈ 0 when the "π" read is just another undriven read. Below 0.3 (or |g>-|e>
+  separation below `min_separation_sigma`) the reference counts as failed: no pair test
+  verdict, no HMM.
+- **Pair test.** Over the reps whose π pulse flipped the qubit: the 2×2 table of the parity
+  label before vs after the pulse, and its correlation φ.
+  - Parity shifts |g> and |e> alike and survives the pulse, so φ → 1 (this also decides
+    which |e> blob is p0).
+  - Thermal |e> or a readout artefact has no such partner: φ ≈ 0.
+  - Null: φ with the π record circularly shifted by 24 lags. `pr_pair_z` is
+    (φ − mean) / spread. A slow label is not N independent samples, so this replaces a χ²
+    p-value. `pr_pair_ok`: φ ≥ 0.3 and z ≥ 5.
+  - If the undriven run found two blobs and the minority one sits nearer a π |e> blob than
+    a |g> blob, a warning says it is thermal |e>.
+
+**2. The 2e period** (charge sweep only). The |g> and |e> splittings (Mahalanobis, in
+noise σ) at every bias are fitted together to `sqrt((A cos(2π(V − V0)/P))² + c²)`, with
+P and V0 shared and A and c per state. The splitting is |cos|, so it repeats every P/2 and
+vanishes at the charge degeneracies; P is the 2e period that implies.
+
+- To first order in the charge dispersion, every level of a parity pair moves by
+  ±ε_m cos(2π n_g), so |g> and |e> must share P and the nodes.
+- `periodic`: ΔBIC > 10 over a flat line per state and an amplitude > 3σ.
+- With `charge_period_v` (the 2e period from charge dispersion, in V), `consistent`:
+  |P − charge_period_v| ≤ max(3σ_P, 5 %).
+- Warnings: a step > period/8 (undersampled nodes), and a span shorter than one period.
+- Without `charge_period_v`, P is fitted freely between 4 steps and 4 spans.
+- The φ of test 1 should collapse at the same nodes, where there is nothing to pair.
+
+**3. Four-state HMM** (per read, per bias where a splitting reaches `min_separation_sigma`
+and the reference worked). Hidden state (q, p) over the interleaved record, with emissions
+fixed to the four-blob fit.
+
+- Generator: independent parity (γ01, γ10) and qubit (γ↑, γ↓) jumps.
+- Between the reads, exp(Q·t) for the scheduled intervals; the π pulse flips q with
+  probability η_p per parity.
+- Fitted on the first `parity_hmm_max_pairs` reps (default 20 000, about 20-30 s per fit;
+  0 = off), with errors from the numerical Hessian.
+- This separates the parity rate from the qubit's own excursions, which bias the two-state
+  HMM and the single-exponential ACF of the undriven stream (the fast ~150-200 µs
+  component seen on nucell Q1).
+
+**Saved** (per read r, `V<k>_`-prefixed in a sweep):
+
+- `pi_i_raw<r>`, `pi_q_raw<r>` (float32), and globally `pi_shot_offset_us`, `pi_freq_mhz`.
+- `pr_means` (4×2, order g p0, g p1, e p0, e p1), `pr_cov`, `pr_weights_undriven`,
+  `pr_weights_pi`, `pr_states_undriven` and `pr_states_pi` (uint8 0..3, per shot).
+- `pr_sep_g_sigma`, `pr_sep_e_sigma`, `pr_sep_ge_sigma`, `pr_p_e_after_pi`,
+  `pr_pi_contrast`, `pr_p_e_free_evolution`, `pr_minority_to_e_sigma` /
+  `pr_minority_to_g_sigma`.
+- `pr_pair_table`, `pr_pair_n`, `pr_pair_phi`, `pr_pair_z`, `pr_pair_phi_control`,
+  `pr_pair_phi_control_std`, `pr_pair_ok`.
+- `pr_hmm_gamma01_hz`, `pr_hmm_gamma10_hz` (+ `_err_hz`), `pr_hmm_gamma_parity_mean_hz`,
+  `pr_hmm_gamma_up_hz`, `pr_hmm_gamma_down_hz` (+ `_err_hz`), `pr_hmm_t1_us`,
+  `pr_hmm_p_e_thermal`, `pr_hmm_parity_p1`, `pr_hmm_eta`, `pr_hmm_eta_err`,
+  `pr_hmm_loglik`, `pr_hmm_n_pairs`, `pr_hmm_ok` (NaN / 0 when not run).
+- Sweep: `sweep_pr_<name><r>` for sep_g_sigma, sep_e_sigma, sep_ge_sigma, pair_phi,
+  hmm_gamma_parity_mean_hz, hmm_t1_us, hmm_p_e_thermal; and `pr_period_<key><r>`: ok,
+  periodic, v, err_v, v0, v0_err, delta_bic, hint_v, ratio, consistent, nodes_v, curves
+  (ASCII codes of g / e), amp, amp_err, floor. An aborted sweep saves no `pr_period_*`.
+- `..._data_parity.png`. Single bias: the clouds with the four blobs, the pair table, and the
+  HMM numbers. Sweep: splittings vs bias with the fit and nodes, φ vs bias, and the HMM
+  parity rate and T1 vs bias.
+
+**Not covered.** The 2 Hz readout dropout (2026-11-04) is not gated here: check for it
+first (see the trace png). Readout-induced transitions are not in the HMM.
+
+## Live-rate monitor
+
+A window that shows the switching rate while the shots are being taken, for watching an
+external event (a burst of quasiparticles should raise the rate) as it happens.
+
+```python
+R.undriven_single_shot(..., live_rate=True)   # live_history_s=300 for a longer strip chart
+```
+
+**How it works.** qick streams the shots from the board about ten times a second during
+the acquire. `StreamTap` (`qicklab/core/acquisition.py`) wraps `soc` for the acquire and
+passes each chunk to the monitor, so there is no dead time and the acquisition is
+unchanged. The monitor is its own process (`qicklab/analysis/live_rate_monitor.py`). It is
+fed through a pipe by a writer thread, so a slow or closed window never stalls the
+acquisition: messages are dropped instead, and the window reopens at the next acquisition.
+Only the undriven read is used, also with `pi_reference`.
+
+**With charge bias.** Every acquisition starts its own estimator and calibrates on its own
+first 10 s, so a rate change from one bias to the next is never read as a burst.
+
+- `charge_park_every`: the tracking sweeps are not streamed (the monitor shows *idle*); the
+  passes at the parked bias are, with the bias in the status line.
+- `charge_sweep=True`: each bias is one streamed acquisition (label and npz end in
+  `_V<k>`). A bias with less than 10 s of shots shows no rate, and one without two blobs
+  (near a degeneracy) does not calibrate.
+- The runner's `run_bias_sweep` (one `run` per bias, same Python process) feeds the same
+  window.
+
+**Estimator** (`qicklab/analysis/live_rate.py`). This is the parity × blob HMM of the
+2026-11 Q1 campaign: hidden (slow state, blob), Gaussian emission on the projection, and
+rate Γ = (γ01 + γ10)/2.
+
+- **Calibration.** Baum-Welch on the first 10 s of each acquisition, repeated every 30 s on
+  the last 10 s.
+- **Model mismatch.** When the per-rep log-likelihood of the last second moves by more than
+  0.04 either way, or the rate sticks at the bottom of the grid, the estimator recalibrates
+  on the data after the change: 3 s first, then a full 10 s. An offset-charge jump looks
+  like this.
+- **Rates.** Each 10 ms bin gets a log-likelihood curve over 32 rates from 20 Hz to 20 kHz.
+  A window's rate is the maximum of the summed curves (100 ms and 1 s windows).
+- **Burst evidence.** The log-likelihood ratio of "rate ≥ 4× the calibrated rate" against
+  the calibrated rate, maximised over windows of 10, 30, 100 and 300 ms. Above
+  `live_burst_llr` (15) a burst is flagged. It is marked *suspect* (orange) when it overlaps
+  a model mismatch.
+
+**Window.**
+
+- The rate (100 ms and 1 s, with the 1 s ±1σ band and the calibrated rate).
+- Burst LLR with the threshold line.
+- P(high blob) and |IQ| / median: a population step or an amplitude step means a charge
+  jump or a readout change, not a burst.
+- The whole-session rate, with every burst and marker.
+- An event list. Mismatch periods are hatched.
+
+Bursts stay drawn at least 1/250 of the strip-chart span wide, so a 10 ms burst is visible.
+Keys: **m** or **space** places a marker (press it as you trigger the event), **p** pauses
+the drawing (the analysis goes on), **r** recalibrates, **s** saves a snapshot, **b**
+reopens the [burst trace](#burst-trace) of the latest burst. From code:
+`live_link().mark("source in")`.
+
+**Sensitivity** (2026-11-11 15:05 Q1 pass, gain 1500, 71.06 µs reps, ~390 Hz baseline;
+tests/test_live_rate.py).
+
+| Quantity | Value |
+|---|---|
+| 1 s rate, 16–84 % spread | 314–453 Hz (±18 %) |
+| 100 ms rate, 16–84 % spread | 238–589 Hz |
+| Largest burst LLR in 213 s of quiet data | 14.7 |
+| 10× rate (3.6 kHz) burst of 100 ms | flagged 90 % of the time; 30 ms: 25 % |
+| 30× rate, 100 ms | flagged 98 % of the time |
+| Reps shuffled (infinite rate) for 100 / 300 ms in real data | LLR 43 / 141 |
+| Reps shuffled for 30 ms | not flagged |
+
+Bursts much shorter than ~50 ms, or less than ~3× the rate, are below what one Q1 readout
+can show live. The raw shots are saved as always; use the marker time to look offline.
+
+**Outputs.** The monitor writes into the data folder of the first acquisition:
+
+- `live_rate_log_<date>.jsonl`: one line per start, stop, calibration, mismatch, burst,
+  burst trace and marker, with the wall clock, file and rep index.
+- `live_rate_<time>_<reason>.png`: a snapshot 5 s after each marker or burst, and on **s**.
+- `live_burst_<time of the burst>.png`: the [burst trace](#burst-trace) of each burst.
+- `<data file>_live.npz` per acquisition (`<data file>_V<k>_live.npz` per bias of a charge
+  sweep): per-bin rep, wall, rate_fast_hz and
+  rate_slow_hz (rate, lo, hi), llr, p_high, amp, model_rate_hz and model_index, plus JSON
+  models, bursts and markers.
+
+The h5 gets `live_chunk_wall_clock` (unix s) and `live_chunk_count` (reps received by
+then), which map a shot index to the time of day (`V<k>_`-prefixed in a charge sweep).
+Without `live_rate` nothing changes.
+
+**Replay** a saved file through the same code, optionally with injected bursts:
+
+```
+python -m qicklab.analysis.live_rate_monitor --replay <..._data.h5> --speed 1
+    [--start-s 60] [--duration-s 120] [--burst 30:100 ...] [--headless] [--out DIR]
+```
+
+**Limits.**
+
+- Between passes, analysis and saving take ~5 min of each ~17 min cycle at 1e7 shots, and
+  the monitor shows *idle* then. Trigger while it says *acquiring*.
+- Each acquisition needs 10 s of data before the first rate.
+- The rate is the HMM's slow-state rate. Its parity identification rests on the Q1
+  campaign (pi reference).
+
+### Burst trace
+
+Each flagged burst gets its own figure: the switching just before it, the switching inside
+it, and the rate rising between the two. It opens in a second window, *live burst trace*,
+at the first burst (**b** reopens it), and is saved as `live_burst_<time of the
+burst>.png` next to the log. The monitor waits for the record after the burst, then
+re-reads the raw shots from up to 1 s before to 0.5 s after it
+(`qicklab/analysis/live_burst.py`). This takes 1–3 s in the monitor process per burst
+(longer at short rep periods, since the record holds more reps); the acquisition is not
+affected, but the live plot stops updating meanwhile and falls behind when bursts are
+frequent. `live_burst_trace=False` turns the trace off: bursts are still flagged on the
+strip chart and in the log, and a saved file can be traced later with `--replay`.
+
+- **Top: the switching.** The slow state decoded per rep (dark) is the Viterbi path of
+  the same HMM. Its rate is set per rep to the local 20 ms rate, so the quiet stretch is
+  decoded at the quiet rate and the burst at its own. Orange is a moving average of the
+  projection over a quarter of the quiet correlation time.
+- **Middle: the rate.** The ML rate in sliding 20 ms (±1σ band) and 100 ms windows centred
+  on each point, with the calibrated rate and the burst hypothesis (4×).
+- **Bottom: zooms A and B**, of equal length (about 10 quiet switches, 10–50 ms) and with
+  the single shots. A ends where the burst starts; B sits on the fastest 20 ms window
+  inside the burst. Each title gives the decoded switches and the ML rate of the zoom.
+- **Header and footer.** The rate before → during the burst, the ratio, and P(high blob)
+  and mean |IQ| before vs during. A step in P(high blob) or |IQ| means a charge jump or a
+  readout change, not a burst.
+
+Reading it:
+
+- Switching faster than a few reps cannot be resolved shot by shot. The moving average
+  then sits between the two levels, the 20 ms rate reaches the top of the grid (20 kHz,
+  labelled), and the decoded state flickers with the single shots.
+- Without `pi_reference`, single reads cannot tell a burst of parity flips from a burst of
+  qubit excursions. The trace shows the switching, not its cause.
+- The trace uses the model in force at the burst start. Suspect bursts (overlapping a
+  model mismatch) are drawn too, marked in the header.
+
+The numbers also go to the log (`"kind": "trace"`: rate before and during, ratio, switches
+in A and B, P(high blob), |IQ| ratio, png) and to each burst in the npz (`trace`). On the
+2026-11-11 22:37:47 Q1 file (replayed): 463 Hz before, 1.8 kHz during, 12 → 88 switches
+in 25 ms.
+
+On or off is the recipe keyword `live_burst_trace` (monitor option `burst_trace`). The
+other settings are monitor options (`DEFAULTS` in `qicklab/analysis/live_rate_monitor.py`;
+`--options` in a replay), not recipe keywords: `trace_pre_ms` / `trace_post_ms` (300 / 150, at least the burst's length / half of it),
+`trace_max_s` (3), `trace_rate_window_ms` (20) and `trace_zoom_ms` (None: automatic).
+
+## Event trigger
+
+A tProc marker-pin pulse on chosen shots, to start an external instrument (an AWG that makes
+the event) at a shot the record knows, instead of pressing **m** by hand.
+
+```python
+# one pulse per acquisition, after shot 1e5 (7.1 s in at 71 us reps), on pin 1
+R.undriven_single_shot(shots=10_000_000, live_rate=True, event_trigger_shot=100_000)
+# a pulse every 2e5 shots, starting at shot 1e5
+R.undriven_single_shot(..., event_trigger_shot=100_000, event_trigger_every=200_000)
+```
+
+**Timing.** The pulse starts `EVENT_TRIGGER_GAP_US` (1 µs) after the readout window of the
+shot ends (after the pi-pulsed read with `pi_reference`) and lasts `event_trigger_width_us`
+(1 µs). It has to end inside `relax_delay`: the marker pins share tProc output port 0 with
+the ADC triggers, and each `trigger()` rewrites the whole port, so an overlapping pulse would
+cut the next readout trigger. The program refuses a width that does not fit, a shot outside
+the acquisition, a pin the board does not have, and pin 0 with `pi_reference` (that pin
+pulses before every pi pulse).
+
+**How.** A conditional jump on AveragerProgram's shot counter (page 0 r15) against a
+register holding the next shot to fire on (page 0 r1, advanced by `event_trigger_every`
+after each pulse). The jump skips only the pin writes: the program is the plain one plus
+that block, so the shot period and the time axis are unchanged
+(tests/test_undriven_event_trigger.py). Off, the program and its cfg are untouched.
+
+**Outputs.** The cfg records `event_trigger_shot`, `_every`, `_pin`, `_width_us`. The h5
+gets `event_trigger_shots` (the shots that fired), `event_trigger_offset_us` (rising edge
+from the start of a shot) and `event_trigger_time_us` = `shot_time_us[k] + offset`, on the
+same axis as `shot_time_us` (`V<k>_`-prefixed in a charge sweep). With `live_rate` the
+monitor places a marker at each fired shot (by rep, not by arrival time). Each main
+acquisition fires; the `charge_park_every` tracking sweeps do not.
+
+**Wiring (ZCU216, Agilent 33220A).** Find the header pin from `print(soccfg)`: its list of
+tProc output pins gives the pin index and the connector bit. The PMOD outputs are 3.3 V
+logic behind level translators and cannot drive 50 Ω, so feed a high-impedance input. The
+33220A's rear-panel *Ext Trig* BNC is one: TTL threshold, > 10 kΩ DC coupled, pulses
+> 100 ns, latency < 500 ns, jitter 6 ns rms; all negligible against a ~71 µs shot. Set it
+to burst mode, trigger source external, slope positive. Check the pulse on a scope first.
+A DAC generator cannot drive this input: its outputs pass through the XM655 baluns
+(AC-coupled, ≥ 10 MHz) at a few hundred mV, below the TTL threshold.
 
 ## Findings & notes
 

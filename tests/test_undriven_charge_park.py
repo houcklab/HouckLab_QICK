@@ -1,0 +1,153 @@
+"""undriven_single_shot charge_park_every: tracking sweeps, parking at the best bias, restore."""
+
+import numpy as np
+import pytest
+
+from qicklab.experiments.undriven_single_shot import best_charge_bias
+from qicklab.runs import recipes as R
+from qicklab.runs import single_shot
+
+
+class _Yoko:
+    def __init__(self, level=0.002):
+        self.level = level
+
+    def query(self, cmd):
+        assert cmd == ":SOUR:LEV?"
+        return str(self.level)
+
+
+class _Ctx:
+    outerFolder = soc = soccfg = None
+
+    def __init__(self, yoko):
+        self.yoko = yoko
+
+    def working_config(self, overrides=None):
+        return {"relax_delay": 300, "shots": 1000, **(overrides or {})}
+
+
+def _fake_data(inst):
+    d = {"read_indices": np.asarray([0])}
+    if inst.cfg.get("charge_sweep"):
+        d["sweep_voltages"] = np.asarray([0.0, 0.01, 0.02])
+    return {"config": inst.cfg, "data": d}
+
+
+class _FakeUSS:
+    made = []  # cfg of every instance, sweeps included
+
+    def __init__(self, cfg=None, **_):
+        self.cfg = cfg
+        _FakeUSS.made.append(cfg)
+        self.fname = f"file{len(_FakeUSS.made)}.h5"
+
+    acquire = staticmethod(_fake_data)
+
+
+@pytest.fixture
+def fake(monkeypatch):
+    log = {"ramps": [], "sweeps": [], "parks": iter([0.01, 0.02, 0.0])}
+    _FakeUSS.made = []
+    monkeypatch.setattr(single_shot, "UndrivenSingleShot", _FakeUSS)
+    monkeypatch.setattr(single_shot, "finish", lambda cls, inst, data, plotDisp: None)
+
+    def ramp(yoko, v):
+        log["ramps"].append(v)
+        yoko.level = v
+
+    def best(d):
+        log["sweeps"].append(d)
+        v = next(log["parks"])
+        return {"index": 0, "voltage": v, "separation_sigma": 3.0, "weights": [0.5, 0.5]}
+
+    monkeypatch.setattr(single_shot, "ramp_to", ramp)
+    monkeypatch.setattr(single_shot, "best_charge_bias", best)
+    return log
+
+
+def test_sweeps_every_n_passes_parks_and_restores(fake):
+    ctx = _Ctx(_Yoko(0.002))
+    (us,) = R.undriven_single_shot(
+        shots=1000, charge_park_every=2, charge_park_shots=50, charge_settle_s=0, repeat=5
+    ).arguments({})
+    runs = single_shot.run_undriven_single_shot(ctx, us)
+    assert len(runs) == 5  # the tracking sweeps are not in the list
+    assert len(fake["sweeps"]) == 3  # before passes 1, 3, 5
+    assert [r["config"]["current_voltage"] for r in runs] == [0.01, 0.01, 0.02, 0.02, 0.0]
+    assert all(not r["config"]["charge_sweep"] for r in runs)
+    assert runs[0]["config"]["charge_park_sweep"] == "file1.h5"
+    assert runs[2]["config"]["charge_park_sweep"] == "file4.h5"
+    sweeps = [c for c in _FakeUSS.made if c["charge_sweep"]]
+    assert [c["shots"] for c in sweeps] == [50, 50, 50]
+    assert all(r["config"]["shots"] == 1000 for r in runs)  # charge_park_shots: sweeps only
+    assert fake["ramps"][-1] == 0.002 and ctx.yoko.level == 0.002
+
+
+def test_no_two_blobs_keeps_the_previous_park(fake, monkeypatch):
+    answers = iter([{"index": 1, "voltage": 0.01, "separation_sigma": 3, "weights": [0.5, 0.5]}])
+    monkeypatch.setattr(single_shot, "best_charge_bias", lambda d: next(answers, None))
+    ctx = _Ctx(_Yoko(0.002))
+    runs = single_shot.run_undriven_single_shot(
+        ctx, {"charge_park_every": 1, "Repeat": 2, "charge_settle_s": 0}
+    )
+    assert [r["config"]["current_voltage"] for r in runs] == [0.01, 0.01]
+    assert ctx.yoko.level == 0.002
+
+
+def test_restores_the_start_bias_on_error(fake, monkeypatch):
+    def boom(inst):
+        if not inst.cfg.get("charge_sweep"):
+            raise KeyboardInterrupt
+        return _fake_data(inst)
+
+    monkeypatch.setattr(_FakeUSS, "acquire", staticmethod(boom))
+    ctx = _Ctx(_Yoko(0.002))
+    with pytest.raises(KeyboardInterrupt):
+        single_shot.run_undriven_single_shot(ctx, {"charge_park_every": 1, "charge_settle_s": 0})
+    assert fake["ramps"] == [0.01, 0.002]
+
+
+@pytest.mark.parametrize(
+    ("params", "match"),
+    [
+        ({"charge_park_every": 1, "charge_sweep": True}, "charge_sweep=False"),
+        ({"charge_park_every": -1}, "whole number"),
+        ({"charge_park_every": 1.5}, "whole number"),
+    ],
+)
+def test_bad_settings_raise_before_acquiring(fake, params, match):
+    with pytest.raises(ValueError, match=match):
+        single_shot.run_undriven_single_shot(_Ctx(_Yoko()), params)
+    assert fake["ramps"] == [] and _FakeUSS.made == []
+
+
+def test_needs_the_yoko(fake):
+    with pytest.raises(ValueError, match="yoko"):
+        single_shot.run_undriven_single_shot(_Ctx(None), {"charge_park_every": 1})
+
+
+def test_off_by_default_touches_no_yoko(fake):
+    (us,) = R.undriven_single_shot(repeat=2).arguments({})
+    assert "charge_park_every" not in us
+    runs = single_shot.run_undriven_single_shot(_Ctx(None), us)
+    assert len(runs) == 2 and all("current_voltage" not in r["config"] for r in runs)
+
+
+def _blobs(rng, n, sep, w1):
+    z = rng.normal(size=(n, 2))
+    z[: int(w1 * n), 0] += sep
+    return z[:, 0], z[:, 1]
+
+
+def test_best_charge_bias_picks_the_best_separated_balanced_bias():
+    rng = np.random.default_rng(1)
+    d = {"sweep_voltages": np.array([0.0, 0.005, 0.01]), "read_indices": np.array([3])}
+    for k, (sep, w1) in enumerate([(0.0, 0.5), (8.0, 0.5), (8.0, 0.03)]):
+        i, q = _blobs(rng, 20_000, sep, w1)
+        perm = rng.permutation(i.size)
+        d[f"V{k}_i_raw3"], d[f"V{k}_q_raw3"] = i[perm], q[perm]
+        d[f"V{k}_shot_time_us3"] = np.arange(i.size) * 10.0
+    best = best_charge_bias(d)
+    assert best["index"] == 1 and best["voltage"] == 0.005
+    assert best["separation_sigma"] > 6

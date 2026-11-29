@@ -4,12 +4,15 @@ import time
 
 import numpy as np
 
+from qicklab.analysis.live_rate_monitor import live_link
 from qicklab.analysis.readout import readout_assignment_errors
+from qicklab.core.config import GAIN_MAX
 from qicklab.core.experiment import finish
 from qicklab.experiments.readout_optimize import QubitPulseOpt_wSingleShotFF, ReadOpt_wSingleShotFF
 from qicklab.experiments.single_shot import SingleShotProgramFFMUX
 from qicklab.experiments.t1_single_shot import T1_SS
-from qicklab.experiments.undriven_single_shot import UndrivenSingleShot
+from qicklab.experiments.undriven_single_shot import UndrivenSingleShot, best_charge_bias
+from qicklab.hardware.yoko import ramp_to
 
 
 def _extract_iq_from_singleshot_data(data_ss, state="g"):
@@ -244,8 +247,12 @@ def run_single_shot(ctx, SS_params):
 def run_undriven_single_shot(ctx, US_params=None):
     """Single-shot readout with the qubit drive off, `Repeat` passes; returns per-acquisition data.
 
-    With `relax_delay_sweep`, each pass runs one acquisition per relax_delay value (in the given
-    order), so the list holds Repeat x len(sweep) data dicts, pass-major.
+    With `readout_gain_sweep` (readout pulse_gain values) and/or `relax_delay_sweep`, each pass
+    runs one acquisition per point of their grid, gain-major, each in the given order; the list
+    holds Repeat x len(grid) data dicts, pass-major.
+    With `charge_park_every` = N, passes 1, N+1, 2N+1, ... start with a charge sweep over the
+    voltage_* grid (own files, not in the list) and park the yoko at its best-separated bias;
+    the bias the step started at is restored at the end.
     Uses the single-shot-regime config; `US_params` keys: docs/experiments/undriven_single_shot.md
     """
     US_params = US_params or {}
@@ -265,45 +272,169 @@ def run_undriven_single_shot(ctx, US_params=None):
     for key in ("voltage_start", "voltage_end", "voltage_step", "charge_settle_s"):
         if key in US_params:
             overrides[key] = US_params[key]
+    # parity proof: a pi-pulsed reference read in every rep (off: the cfg is not touched)
+    pi_reference = bool(US_params.get("pi_reference", False))
+    if pi_reference:
+        for key in ("pi_reference_freq", "charge_period_v", "parity_hmm_max_pairs"):
+            if US_params.get(key) is not None:
+                overrides[key] = US_params[key]
 
-    # one acquisition per relax_delay, swept inside each pass (None: the single relax_delay)
-    delays = _relax_delay_grid(US_params.get("relax_delay_sweep"))
-    point_overrides = (
-        [overrides] if delays is None else [overrides | {"relax_delay": d} for d in delays]
-    )
+    # one acquisition per (readout gain, relax_delay) grid point, swept inside each pass;
+    # both grids are checked before anything is acquired (None: that knob is not swept)
+    grids = {
+        "pulse_gain": _readout_gain_grid(US_params.get("readout_gain_sweep")),
+        "relax_delay": _relax_delay_grid(US_params.get("relax_delay_sweep")),
+    }
+    swept = [key for key, grid in grids.items() if grid is not None]
+    point_overrides = [overrides]
+    for key in swept:
+        point_overrides = [p | {key: v} for p in point_overrides for v in grids[key]]
+
+    # charge tracking: every park_every passes a charge sweep, then park at its best bias
+    park_every = _charge_park_every(US_params.get("charge_park_every"))
+    if park_every is not None:
+        if overrides["charge_sweep"]:
+            raise ValueError(
+                "charge_park_every runs its own charge sweeps; set charge_sweep=False with it"
+            )
+        if ctx.yoko is None:
+            raise ValueError("charge_park_every needs the charge yoko (ctx.yoko is None)")
+
+    # live-rate monitor: one window per Python process, fed by every main acquisition (not by
+    # the charge-tracking sweeps); docs/experiments/undriven_single_shot.md#live-rate-monitor
+    live = None
+    if US_params.get("live_rate"):
+        live = live_link(
+            {
+                "window_ms": US_params.get("live_window_ms"),
+                "history_s": US_params.get("live_history_s"),
+                "burst_llr": US_params.get("live_burst_llr"),
+                "burst_trace": US_params.get("live_burst_trace"),
+            }
+        )
+
+    # event trigger: a tProc marker-pin pulse on chosen shots of every main acquisition (not of
+    # the charge-tracking sweeps), to start an external instrument;
+    # docs/experiments/undriven_single_shot.md#event-trigger
+    event = None
+    if US_params.get("event_trigger_shot") is not None:
+        event = {
+            "shot": US_params.get("event_trigger_shot"),
+            "every": US_params.get("event_trigger_every"),
+            "pin": US_params.get("event_trigger_pin"),
+            "width_us": US_params.get("event_trigger_width_us"),
+        }
+
+    def make(cfg, live=None, event=None):
+        return UndrivenSingleShot(
+            path="UndrivenSingleShot",
+            outerFolder=ctx.outerFolder,
+            cfg=cfg,
+            soc=ctx.soc,
+            soccfg=ctx.soccfg,
+            yoko=ctx.yoko,
+            **({"pi_reference": True} if pi_reference else {}),
+            **({"live": live} if live is not None else {}),
+            **({"event_trigger": event} if event is not None else {}),
+        )
 
     n_repeat = max(1, int(US_params.get("Repeat", 1)))
     plot_disp = US_params.get("plotDisp", True)
     runs = []
-    for k in range(n_repeat):
-        if n_repeat > 1:
-            print(f"\n[UndrivenSingleShot] pass {k + 1}/{n_repeat}")
-        sweep_rows = []
-        for j, point in enumerate(point_overrides):
-            if delays is not None:
-                print(
-                    f"\n[UndrivenSingleShot] relax_delay {j + 1}/{len(delays)}: "
-                    f"{point['relax_delay']} us"
-                )
-            cfg = ctx.working_config(point)  # fresh per acquisition: the program mutates it
-            inst = UndrivenSingleShot(
-                path="UndrivenSingleShot",
-                outerFolder=ctx.outerFolder,
-                cfg=cfg,
-                soc=ctx.soc,
-                soccfg=ctx.soccfg,
-                yoko=ctx.yoko,
-            )
-            data = UndrivenSingleShot.acquire(inst)
-            # only the last acquisition on screen: plotDisp blocks until the window is closed
-            last = k == n_repeat - 1 and j == len(point_overrides) - 1
-            finish(UndrivenSingleShot, inst, data, plotDisp=plot_disp and last)
-            runs.append(data)
-            if delays is not None:
-                sweep_rows.append((point["relax_delay"], data))
-        if delays is not None:
-            _print_relax_delay_summary(sweep_rows)
+    park = {}  # cfg keys of the parked bias (current_voltage, charge_park_sweep); {}: not parked
+    v_home = float(ctx.yoko.query(":SOUR:LEV?")) if park_every is not None else None
+    try:
+        for k in range(n_repeat):
+            if n_repeat > 1:
+                print(f"\n[UndrivenSingleShot] pass {k + 1}/{n_repeat}")
+            if park_every is not None and k % park_every == 0:
+                park = _charge_park(ctx, make, overrides, US_params, park, v_home)
+            sweep_rows = []
+            for j, point in enumerate(point_overrides):
+                if swept:
+                    where = ", ".join(_SWEEP_COLUMNS[key][2].format(point[key]) for key in swept)
+                    print(
+                        f"\n[UndrivenSingleShot] sweep point {j + 1}/{len(point_overrides)}: {where}"
+                    )
+                # fresh per acquisition: the program mutates it
+                inst = make(ctx.working_config(point | park), live=live, event=event)
+                data = UndrivenSingleShot.acquire(inst)
+                # only the last acquisition on screen: plotDisp blocks until the window is closed
+                last = k == n_repeat - 1 and j == len(point_overrides) - 1
+                finish(UndrivenSingleShot, inst, data, plotDisp=plot_disp and last)
+                runs.append(data)
+                if swept:
+                    sweep_rows.append(([point[key] for key in swept], data))
+            if swept:
+                _print_sweep_summary(swept, sweep_rows)
+    finally:
+        if park_every is not None:
+            # back to the bias the step started at: later steps must not inherit the park
+            ramp_to(ctx.yoko, v_home)
     return runs
+
+
+def _charge_park_every(value):
+    """Passes per tracking charge sweep (int >= 1), or None when charge parking is off."""
+    if value is None or value is False or value == 0:
+        return None
+    if isinstance(value, bool) or not float(value) == int(value) or int(value) < 1:
+        raise ValueError(f"charge_park_every must be a whole number of passes >= 1, got {value!r}")
+    return int(value)
+
+
+def _charge_park(ctx, make, overrides, US_params, park, v_home):
+    """Run one tracking charge sweep (own files), ramp to its best bias; return the park cfg keys.
+
+    The sweep uses the step's settings with charge_sweep on and charge_park_shots shots per bias.
+    Without a two-blob fit at any bias the previous park is kept (the start bias at first).
+    """
+    sweep = overrides | {"charge_sweep": True}
+    if US_params.get("charge_park_shots") is not None:
+        sweep["shots"] = US_params["charge_park_shots"]
+    print("\n[UndrivenSingleShot] charge tracking sweep")
+    inst = make(ctx.working_config(sweep))
+    data = UndrivenSingleShot.acquire(inst)
+    finish(UndrivenSingleShot, inst, data, plotDisp=False)
+    best = best_charge_bias(data["data"])
+    if best is None:
+        keep = park.get("current_voltage", v_home)
+        print(
+            f"[UndrivenSingleShot] charge tracking: no bias shows two blobs; staying at "
+            f"{keep:.6f} V"
+        )
+        ramp_to(ctx.yoko, keep)
+        return park
+    ramp_to(ctx.yoko, best["voltage"])
+    settle_s = float(overrides.get("charge_settle_s", 0.0))
+    if settle_s:
+        time.sleep(settle_s)
+    w = best["weights"]
+    print(
+        f"[UndrivenSingleShot] charge tracking: parked at {best['voltage']:.6f} V (bias "
+        f"{best['index']}, separation {best['separation_sigma']:.2f} sigma, populations "
+        f"{w[0]:.2f}/{w[1]:.2f})"
+    )
+    park_cfg = {"current_voltage": best["voltage"]}
+    park_cfg["charge_park_sweep"] = str(inst.fname)  # which sweep chose this bias
+    return park_cfg
+
+
+def _readout_gain_grid(sweep):
+    """The readout pulse_gain points [DAC units] of a sweep, or None when it is off.
+
+    Checked before acquiring: integers in 0..GAIN_MAX (a register value, so no silent rounding).
+    """
+    if sweep is None:
+        return None
+    gains = np.atleast_1d(np.asarray(sweep, dtype=float)).tolist()
+    if not gains:
+        raise ValueError("readout_gain_sweep is empty: give the readout gains [DAC units] or None")
+    if not all(np.isfinite(g) and g == int(g) and 0 <= g <= GAIN_MAX for g in gains):
+        raise ValueError(
+            f"readout_gain_sweep must be integers in 0..{GAIN_MAX} DAC units, got {gains}"
+        )
+    return [int(g) for g in gains]
 
 
 def _relax_delay_grid(sweep):
@@ -318,25 +449,37 @@ def _relax_delay_grid(sweep):
     return delays
 
 
-def _print_relax_delay_summary(rows):
-    """One line per relax_delay: shot period and the switching rates of each read."""
-    print("\n[UndrivenSingleShot] relax_delay sweep summary")
-    print("  relax_delay [us]  period [us]  read  n_blobs  gamma Markov / ACF / HMM [Hz]")
-    for delay, data in rows:
+def _print_sweep_summary(swept, rows):
+    """One line per sweep point and read: shot period, blob count / separation, switching rates.
+
+    `swept` lists the cfg keys swept (_SWEEP_COLUMNS), `rows` holds (values, data) per point.
+    """
+    title = " x ".join(_SWEEP_COLUMNS[key][0] for key in swept)
+    head = "  ".join(_SWEEP_COLUMNS[key][1] for key in swept)
+    print(f"\n[UndrivenSingleShot] {title} sweep summary")
+    print(f"  {head}  period [us]  read  n_blobs  sep [sigma]  gamma Markov / ACF / HMM [Hz]")
+    for values, data in rows:
+        point = "  ".join(f"{v:>{len(_SWEEP_COLUMNS[key][1])}g}" for key, v in zip(swept, values))
         d = data["data"]
         if "sweep_voltages" in d:  # charge sweep inside: per-bias rates are in its own file
-            print(f"  {delay:16.3f}  (charge sweep: see its file's sweep_* arrays)")
+            print(f"  {point}  (charge sweep: see its file's sweep_* arrays)")
             continue
         period = float(d["scheduled_rep_period_us"])
         for r in np.atleast_1d(d["read_indices"]).tolist():
             rates = [float(d[f"ts_{name}{r}"]) for name in _SUMMARY_RATES]
             print(
-                f"  {delay:16.3f}  {period:11.3f}  {r:4d}  {int(d[f'n_blobs{r}']):7d}  "
+                f"  {point}  {period:11.3f}  {r:4d}  {int(d[f'n_blobs{r}']):7d}  "
+                f"{float(d[f'separation_sigma{r}']):11.2f}  "
                 + " / ".join(f"{g:.1f}" for g in rates)
             )
 
 
 _SUMMARY_RATES = ("gamma_mean_hz", "acf_gamma_hz", "hmm_gamma_mean_hz")
+# swept cfg key -> (summary title, column header, progress-line format), in grid order
+_SWEEP_COLUMNS = {
+    "pulse_gain": ("readout gain", "readout gain [DAC]", "readout gain {}"),
+    "relax_delay": ("relax_delay", "relax_delay [us]", "relax_delay {} us"),
+}
 
 
 def run_readout_optimize(ctx, SS_R_params):

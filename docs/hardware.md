@@ -104,6 +104,13 @@ nothing) is not recorded in the code. If it gates the drive path, every experime
 column plays its qubit pulses into a closed switch. Confirm on the bench before relying on either
 behaviour.
 
+### Event trigger (pin 1 by default)
+
+`R.undriven_single_shot(event_trigger_shot=...)` pulses a marker pin (default 1, so not the
+pin above) after the readout of chosen shots, to start an external instrument such as the
+Agilent 33220A that makes an event: [event trigger](experiments/undriven_single_shot.md#event-trigger).
+The pin index is the one in the `print(soccfg)` list of tProc output pins.
+
 ## Charge-bias yoko
 
 Yokogawa GS200 at `GPIB1::9::INSTR` in voltage mode, connected to the charge line.

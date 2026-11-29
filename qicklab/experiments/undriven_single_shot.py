@@ -4,6 +4,7 @@ No |e> reference, so no fidelity. The record is a uniformly sampled time series 
 under the ModifiedRamsey key names (docs/experiments/undriven_single_shot.md).
 """
 
+import json
 import re
 import time
 import traceback
@@ -13,21 +14,81 @@ import matplotlib.pyplot as plt
 import numpy as np
 from qick import AveragerProgram
 
-from qicklab.analysis.telegraph_trace import pick_trace_window, trace_point_quality
+from qicklab.analysis.parity_proof import (
+    PR_SWEEP_SCALARS,
+    analyze_parity_reference,
+    fit_parity_period,
+    parity_split_model,
+)
+from qicklab.analysis.telegraph_trace import (
+    pick_trace_window,
+    plot_trace_figure,
+    trace_point_quality,
+)
 from qicklab.analysis.undriven import (
     analyze_undriven_cloud,
     analyze_undriven_timeseries,
     block_average_shots,
     project_onto_axis,
 )
-from qicklab.core.acquisition import acquire_with_retry, raw_shot_buffers
-from qicklab.core.experiment import ExperimentClass, h5_array, write_h5_provenance
+from qicklab.core.acquisition import StreamTap, acquire_with_retry, raw_shot_buffers
+from qicklab.core.experiment import (
+    ExperimentClass,
+    NumpyJSONEncoder,
+    h5_array,
+    write_h5_provenance,
+)
 from qicklab.core.readout import cover_readout_window
 from qicklab.hardware.yoko import ramp_to
 
+# Event trigger (docs/experiments/undriven_single_shot.md#event-trigger): a tProc marker-pin
+# pulse on chosen shots, to start an external instrument. tProc v1 page-0 register holding the
+# next shot to fire on; AveragerProgram keeps its shot counter in r15 and loop counter in r14,
+# trigger() writes r16 and the generator on page 0 takes the top registers.
+_EVENT_REG = 1
+_SHOT_COUNTER_REG = 15
+EVENT_TRIGGER_GAP_US = 1.0  # rising edge this long after the shot's last readout window ends
+EVENT_TRIGGER_DEFAULTS = {"every": None, "pin": 1, "width_us": 1.0}
+
+
+def event_trigger_settings(event):
+    """{shot, every, pin, width_us} from a partial dict: shot is required, a missing or None
+    entry takes EVENT_TRIGGER_DEFAULTS. Range checks against the board and the cfg happen
+    when the program compiles."""
+    unknown = set(event) - {"shot", *EVENT_TRIGGER_DEFAULTS}
+    if unknown:
+        raise ValueError(f"unknown event_trigger keys {sorted(unknown)}")
+    if event.get("shot") is None:
+        raise ValueError("event_trigger needs 'shot' (the first shot to fire on, from 0)")
+    out = {"shot": int(event["shot"])}
+    for key, default in EVENT_TRIGGER_DEFAULTS.items():
+        value = event.get(key)
+        out[key] = default if value is None else value
+    out["pin"] = int(out["pin"])
+    out["width_us"] = float(out["width_us"])
+    if out["every"] is not None:
+        out["every"] = int(out["every"])
+    return out
+
+
+def _with_event_trigger(cls):
+    """`cls` with the event trigger on: a class attribute, as pi_reference, so the program
+    without it reads no event_trigger_* key."""
+    return type(cls.__name__ + "Event", (cls,), {"event_trigger": True})
+
 
 class UndrivenSingleShotProgram(AveragerProgram):
-    """Readout-only single-shot program: probe the resonator, never touch the qubit."""
+    """Readout-only single-shot program: probe the resonator, never touch the qubit.
+
+    The subclass UndrivenSingleShotPiRefProgram (pi_reference = True) adds a second readout
+    after a pi pulse to each rep (docs/experiments/undriven_single_shot.md#parity-proof). The
+    flag is a class attribute, not a cfg read, so this program's cfg access is unchanged.
+    event_trigger = True (set by _with_event_trigger) adds a marker-pin pulse after the last
+    readout of the chosen shots (docs/experiments/undriven_single_shot.md#event-trigger).
+    """
+
+    pi_reference = False
+    event_trigger = False
 
     def initialize(self):
         cfg = self.cfg
@@ -66,34 +127,200 @@ class UndrivenSingleShotProgram(AveragerProgram):
             length=self.readout_tone_cycles,
         )
 
+        if self.pi_reference:
+            self._init_pi_reference()
+        if self.event_trigger:
+            self._init_event_trigger()
+
         self.sync_all(200)
 
-    def body(self):
-        self.sync_all()
+    def _init_event_trigger(self):
+        """Check the event_trigger_* cfg keys and load the first shot into the shot register."""
+        cfg = self.cfg
+        shot = int(cfg["event_trigger_shot"])
+        every = cfg["event_trigger_every"]
+        pin = int(cfg["event_trigger_pin"])
+        width_us = float(cfg["event_trigger_width_us"])
+        n_shots = int(cfg["shots"])
+        if not 0 <= shot < n_shots:
+            raise ValueError(f"event_trigger_shot {shot} is not a shot of 0..{n_shots - 1}")
+        if every is not None and int(every) < 1:
+            raise ValueError(f"event_trigger_every must be >= 1 shot (got {every})")
+        pins = self.soccfg["tprocs"][0]["output_pins"]
+        if not 0 <= pin < len(pins):
+            raise ValueError(f"event_trigger_pin {pin}: the board has pins 0..{len(pins) - 1}")
+        if pins[pin][0] != "output":
+            raise ValueError(f"event_trigger_pin {pin} is not an output pin: {pins[pin]}")
+        if self.pi_reference and pin == 0:
+            raise ValueError("pin 0 pulses before every pi pulse of pi_reference; use another pin")
+        if width_us <= 0:
+            raise ValueError(f"event_trigger_width_us must be positive (got {width_us})")
+        # the pulse shares output port 0 with the ADC triggers and trigger() rewrites the whole
+        # port, so it must be over before the next shot's readout trigger
+        if EVENT_TRIGGER_GAP_US + width_us >= cfg["relax_delay"]:
+            raise ValueError(
+                f"event trigger ({EVENT_TRIGGER_GAP_US} us after the readout + "
+                f"{width_us} us wide) must end inside relax_delay ({cfg['relax_delay']} us)"
+            )
+        self.event_shot = shot
+        self.event_every = None if every is None else int(every)
+        self.event_n_shots = n_shots
+        self.event_pin = pin
+        self.event_width_cycles = self.us2cycles(width_us)
+        self.event_gap_cycles = self.us2cycles(EVENT_TRIGGER_GAP_US)
+        self.regwi(0, _EVENT_REG, shot, "event trigger: next shot to fire on")
+
+    def _event_trigger(self):
+        """Pulse the event pin if this shot is the one in _EVENT_REG (then advance it by every).
+
+        Placed after the shot's last readout and before its relax_delay sync, EVENT_TRIGGER_GAP_US
+        after the readout window ends. A pin-only trigger moves no timestamp, so the sync that
+        follows, and with it the shot period, is the plain program's.
+        """
+        self.event_t_cycles = (
+            int(self.get_max_timestamp(gens=True, ros=True)) + self.event_gap_cycles
+        )
+        self.label("EVENT_TRIGGER")  # scheduled_event_offset_cycles() measures up to here
+        self.condj(0, _SHOT_COUNTER_REG, "!=", _EVENT_REG, "EVENT_SKIP")
+        self.trigger(pins=[self.event_pin], t=self.event_t_cycles, width=self.event_width_cycles)
+        if self.event_every is not None:
+            self.mathi(0, _EVENT_REG, _EVENT_REG, "+", self.event_every)
+        self.label("EVENT_SKIP")
+
+    def _init_pi_reference(self):
+        """Qubit generator + Gaussian pi pulse (4 sigma), as SingleShotProgram's."""
+        cfg = self.cfg
+        if cfg["sigma"] <= 0:
+            raise ValueError("cfg['sigma'] must be positive")
+        self.declare_gen(ch=cfg["qubit_ch"], nqz=cfg["qubit_nqz"])
+        sigma = self.us2cycles(cfg["sigma"], gen_ch=cfg["qubit_ch"])
+        self.add_gauss(ch=cfg["qubit_ch"], name="qubit", sigma=sigma, length=4 * sigma)
+        f_pi = cfg.get("pi_reference_freq")
+        self.pi_freq_mhz = float(cfg["f_ge"] if f_pi is None else f_pi)
+        self.pi_freq_reg = self.freq2reg(self.pi_freq_mhz, gen_ch=cfg["qubit_ch"])
+        trig_length = cfg["trig_buffer_start"] + cfg["trig_buffer_end"] + cfg["sigma"] * 4
+        self.flattop_cycles = None
+        if cfg.get("flattop_length") is not None:
+            self.flattop_cycles = self.us2cycles(cfg["flattop_length"], gen_ch=cfg["qubit_ch"])
+            trig_length += cfg["flattop_length"]
+        self.trig_length = self.us2cycles(trig_length)
+
+    def _readout(self, last=True):
+        """Readout + relax_delay. With the event trigger, the shot's last readout has the
+        trigger between measure and its sync: measure(syncdelay=X) is measure() + sync_all(X)."""
+        if not (last and self.event_trigger):
+            self.measure(
+                pulse_ch=self.cfg["res_ch"],
+                adcs=self.ro_chs,
+                adc_trig_offset=self.adc_trig_offset_cycles,
+                wait=True,
+                syncdelay=self.us2cycles(self.cfg["relax_delay"]),
+            )
+            return
         self.measure(
             pulse_ch=self.cfg["res_ch"],
             adcs=self.ro_chs,
             adc_trig_offset=self.adc_trig_offset_cycles,
             wait=True,
-            syncdelay=self.us2cycles(self.cfg["relax_delay"]),
         )
+        self._event_trigger()
+        self.sync_all(self.us2cycles(self.cfg["relax_delay"]))
+
+    def body(self):
+        self.sync_all()
+        self._readout(last=not self.pi_reference)
+        if self.pi_reference:
+            cfg = self.cfg
+            self.trigger(
+                pins=[0],
+                t=self.us2cycles(cfg["trig_delay"] - cfg["trig_buffer_start"]),
+                width=self.trig_length,
+            )
+            if self.flattop_cycles is not None:
+                self.setup_and_pulse(
+                    ch=cfg["qubit_ch"],
+                    style="flat_top",
+                    freq=self.pi_freq_reg,
+                    phase=0,
+                    gain=cfg["qubit_gain"],
+                    waveform="qubit",
+                    length=self.flattop_cycles,
+                )
+            else:
+                self.setup_and_pulse(
+                    ch=cfg["qubit_ch"],
+                    style="arb",
+                    freq=self.pi_freq_reg,
+                    phase=0,
+                    gain=cfg["qubit_gain"],
+                    waveform="qubit",
+                )
+            self.sync_all(self.us2cycles(0.05))
+            self.label("PI_READOUT")  # scheduled_pi_offset_cycles() measures up to here
+            self._readout()
 
     def acquire(self, soc, load_pulses=True, progress=False):
         super().acquire(soc, load_pulses=load_pulses, progress=progress)
         return self.collect_shots()
 
     def collect_shots(self):
+        """(all_i, all_q) of the undriven readouts; with pi_reference the pi-pulsed ones go to
+        self.pi_shots = (pi_i, pi_q), same layout."""
         all_i = []
         all_q = []
+        pi_i, pi_q = [], []
+        n_reads = 2 if self.pi_reference else 1
         # di_buf is rep-averaged in qick >= 0.2.29x; raw_shot_buffers returns the raw
         # per-shot stream (docs/architecture.md#readout-buffers).
         di_buf, dq_buf = raw_shot_buffers(self)
         for i in range(len(di_buf)):
             ro_ch = self.cfg["ro_chs"][i]
             norm = self.readout_window_cycles[ro_ch]
-            all_i.append(di_buf[i].reshape((1, self.cfg["reps"])) / norm)
-            all_q.append(dq_buf[i].reshape((1, self.cfg["reps"])) / norm)
+            # rep-major: [rep0 read0, rep0 read1, rep1 read0, ...]
+            di = np.asarray(di_buf[i]).reshape((self.cfg["reps"], n_reads)) / norm
+            dq = np.asarray(dq_buf[i]).reshape((self.cfg["reps"], n_reads)) / norm
+            all_i.append(di[:, 0].reshape((1, self.cfg["reps"])))
+            all_q.append(dq[:, 0].reshape((1, self.cfg["reps"])))
+            if self.pi_reference:
+                pi_i.append(di[:, 1].reshape((1, self.cfg["reps"])))
+                pi_q.append(dq[:, 1].reshape((1, self.cfg["reps"])))
+        if self.pi_reference:
+            self.pi_shots = (pi_i, pi_q)
         return all_i, all_q
+
+    def scheduled_pi_offset_cycles(self):
+        """tProc cycles from the undriven readout to the pi-pulsed one (same rep).
+
+        Both readouts sit at the same offset from their own sync point, so this is the sum of
+        the synci immediates from LOOP_J to the PI_READOUT label.
+        """
+        plist = self.prog_list
+        start = next(i for i, x in enumerate(plist) if x.get("label") == "LOOP_J")
+        end = next(i for i, x in enumerate(plist) if x.get("label") == "PI_READOUT")
+        return int(sum(x["args"][0] for x in plist[start:end] if x["name"] == "synci"))
+
+    def scheduled_pi_offset_us(self):
+        f_time = float(self.soccfg["tprocs"][0]["f_time"])
+        return self.scheduled_pi_offset_cycles() / f_time
+
+    def scheduled_event_offset_cycles(self):
+        """tProc cycles from the start of a shot to the event trigger's rising edge: the synci
+        immediates from LOOP_J to the EVENT_TRIGGER label plus the trigger's own time."""
+        plist = self.prog_list
+        start = next(i for i, x in enumerate(plist) if x.get("label") == "LOOP_J")
+        end = next(i for i, x in enumerate(plist) if x.get("label") == "EVENT_TRIGGER")
+        synced = sum(x["args"][0] for x in plist[start:end] if x["name"] == "synci")
+        return int(synced + self.event_t_cycles)
+
+    def scheduled_event_offset_us(self):
+        f_time = float(self.soccfg["tprocs"][0]["f_time"])
+        return self.scheduled_event_offset_cycles() / f_time
+
+    def event_trigger_shots(self):
+        """Indices of the shots the event trigger fires on in one acquisition."""
+        if self.event_every is None:
+            return np.array([self.event_shot], dtype=np.int64)
+        return np.arange(self.event_shot, self.event_n_shots, self.event_every, dtype=np.int64)
 
     def scheduled_rep_period_cycles(self):
         """Per-shot period of the emitted tProc schedule, in tProc cycles.
@@ -119,6 +346,14 @@ class UndrivenSingleShotProgram(AveragerProgram):
     def scheduled_rep_period_us(self):
         f_time = float(self.soccfg["tprocs"][0]["f_time"])
         return self.scheduled_rep_period_cycles() / f_time
+
+
+class UndrivenSingleShotPiRefProgram(UndrivenSingleShotProgram):
+    """Undriven readout, relax_delay, pi pulse, readout, relax_delay per rep: the pi-pulsed
+    reference of the parity proof. Reads qubit_ch, qubit_nqz, sigma, qubit_gain, f_ge (or
+    pi_reference_freq), the trig_* keys and flattop_length from cfg."""
+
+    pi_reference = True
 
 
 # Cloud scalars kept per point: also the *_raw columns and the sweep summary.
@@ -187,8 +422,8 @@ _SWEEP_TS_SCALARS = ("gamma_mean_hz", "acf_gamma_hz")
 # ts_index = arange(N // n) * n + (n - 1) / 2 with n = shot_average, ts_time_us = ts_index *
 # scheduled_rep_period_us. The ModifiedRamsey aliases shots_i/shots_q are SoftLinks to the
 # first read's i_raw/q_raw; shot_index (uint32) and shot_time_us stay one real copy each.
-_DISK_FLOAT32 = ("i_raw", "q_raw", "projection_raw", "i", "q", "projection")
-_DISK_UINT8 = ("labels", "ts_states")
+_DISK_FLOAT32 = ("i_raw", "q_raw", "projection_raw", "i", "q", "projection", "pi_i_raw", "pi_q_raw")
+_DISK_UINT8 = ("labels", "ts_states", "pr_states_undriven", "pr_states_pi")
 _DISK_DROPPED = ("shot_index", "shot_time_us", "ts_index", "ts_time_us")
 _DISK_TWINS = (("i", "i_raw"), ("q", "q_raw"), ("projection", "projection_raw"))
 _MR_LINKED = (("shots_i", "i_raw"), ("shots_q", "q_raw"))
@@ -237,7 +472,7 @@ def _disk_layout(payload):
                 key = prefix + name + tag
                 if key in datasets:
                     vals = np.asarray(datasets[key])
-                    if vals.size == 0 or (vals.min() >= 0 and vals.max() <= 1):
+                    if vals.size == 0 or (vals.min() >= 0 and vals.max() <= 3):
                         datasets[key] = vals.astype(np.uint8)
         if tags:
             for alias, raw in _MR_LINKED:
@@ -258,43 +493,35 @@ def _disk_layout(payload):
     return datasets, links
 
 
-# Showcase trace figure (`<data>_trace.png`): slide palette, slide width.
+def _write_disk_layout(exp, payload, config_text=None):
+    """Write `payload` to exp.fname in the _disk_layout form (+ provenance, + `config` attr).
+
+    Every key is converted before the file is opened, so one bad key raises TypeError naming
+    it and nothing is written; re-saving a key replaces it.
+    """
+    datasets, links = _disk_layout(payload)
+    arrays = {key: _disk_array(key, value) for key, value in datasets.items()}
+    with exp.datafile() as f:
+        for key, value in arrays.items():
+            if value.dtype in _DISK_NATIVE:
+                if key in f:
+                    del f[key]
+                f.create_dataset(key, data=value, maxshape=(None,) * value.ndim)
+            else:
+                f.add(key, value)
+        for key, target in links.items():
+            if key in f:
+                del f[key]
+            f[key] = h5py.SoftLink("/" + target)
+        if config_text is not None:
+            f.attrs["config"] = config_text
+        write_h5_provenance(f, exp)  # also on a partial save; never raises
+
+
+# Showcase trace figure (`<data>_trace.png`; the figure is qicklab.analysis.telegraph_trace's).
 _TRACE_WINDOW_MS = 20.0
 _TRACE_SMOOTH_US = 250.0
 _TRACE_MAX_SHOTS = 1_000_000
-_C_TEXT, _C_SEC, _C_LIGHT = "#3F3F3F", "#6E6E6E", "#9A9A9A"
-_C_ORANGE, _C_BROWN, _C_SLATE, _C_PEACH = "#D78835", "#B05E37", "#3D6B9E", "#F8E6D0"
-
-
-def _trace_rc():
-    """rcParams of the trace figure; Libre Franklin when installed, matplotlib's default otherwise."""
-    from matplotlib import font_manager
-
-    rc = {
-        "text.color": _C_TEXT,
-        "axes.labelcolor": _C_TEXT,
-        "xtick.color": _C_TEXT,
-        "ytick.color": _C_TEXT,
-        "axes.edgecolor": _C_SEC,
-        "axes.spines.top": False,
-        "axes.spines.right": False,
-        "xtick.labelsize": 14,
-        "ytick.labelsize": 14,
-        "axes.labelsize": 16,
-        "axes.formatter.useoffset": False,
-    }
-    if "Libre Franklin" in {f.name for f in font_manager.fontManager.ttflist}:
-        rc.update(
-            {
-                "font.family": "Libre Franklin",
-                "mathtext.fontset": "custom",
-                "mathtext.rm": "Libre Franklin",
-                "mathtext.it": "Libre Franklin:italic",
-                "mathtext.bf": "Libre Franklin:semibold",
-                "mathtext.fallback": "stixsans",
-            }
-        )
-    return rc
 
 
 def _trace_inputs(d, prefix, tag):
@@ -315,127 +542,115 @@ def _trace_inputs(d, prefix, tag):
     return i, q, np.asarray(t)
 
 
-def plot_trace_figure(quality, window, path, title, subtitle, footer):
-    """IQ histogram | `window` of the gated record | projection histogram, saved to `path`.
+def _best_trace_point(d, prefixes, tag):
+    """(quality, k) of the prefix with the highest trace_point_quality score, or (None, None)."""
+    best, best_k = None, None
+    for k, prefix in enumerate(prefixes):
+        shots = _trace_inputs(d, prefix, tag)
+        if shots is None:
+            continue
+        qual = trace_point_quality(*shots, max_shots=_TRACE_MAX_SHOTS)
+        if best is None or qual["score"] > best["score"]:
+            best, best_k = qual, k
+    return best, best_k
 
-    `quality` is a trace_point_quality() result, `window` a pick_trace_window() result.
+
+class _LiveFeed:
+    """Streams one acquisition's undriven reads to the live-rate monitor while qick acquires
+    (docs/experiments/undriven_single_shot.md#live-rate-monitor).
+
+    `link`: a LiveRateLink (anything with send(dict)). Hooked into the acquire through
+    StreamTap: on_start once per (re)started readout, on_chunk per poll_data. Keeps the wall
+    clock of every chunk (`walls`, `counts`: reps received by then) for the h5. `part`: the
+    charge-sweep bias (V<k>), which shares the file with the other biases; "" otherwise.
     """
-    from matplotlib import patheffects
-    from matplotlib.colors import LinearSegmentedColormap
 
-    i, q, t, keep, z = quality["i"], quality["q"], quality["t_us"], quality["keep"], quality["z"]
-    center, axis = quality["center"], quality["axis"]
-    zlo, zhi = quality["means_z"]
-    sd, w = quality["sigmas_z"], quality["weights"]
-    s0, n_win, k = window["start"], window["n_shots"], window["smooth_shots"]
-    sig_iq, mid_iq = quality["proj_sigma"], quality["proj_mid"]
-    cmap = LinearSegmentedColormap.from_list(
-        "trace", ["#FFFFFF", _C_PEACH, _C_ORANGE, _C_BROWN, "#4A2A14"]
-    )
-    ylim = (zlo - 3.6, zhi + 3.6)
+    def __init__(self, link, exp, progs, part=""):
+        self.link, self.exp, self.progs, self.part = link, exp, progs, part
+        self.count, self.walls, self.counts = 0, [], []
+        self.n_reads, self.norm = 1, 1.0
+        self.event_shots = np.zeros(0, dtype=np.int64)
 
-    with plt.rc_context(_trace_rc()):
-        fig = plt.figure(figsize=(13.333, 5.0))
-
-        a1 = fig.add_axes([0.08, 0.2, 0.215, 0.575])
-        ik, qk = i[keep] - center[0], q[keep] - center[1]
-        half = max(
-            np.percentile(np.abs(np.r_[ik, qk]), 99.7), abs(mid_iq) + (abs(zlo) + 3.6) * sig_iq
+    def on_start(self, total_count, *args, **kwargs):
+        prog = self.progs[-1]
+        cfg = self.exp.cfg
+        ro_ch = cfg["ro_chs"][0]
+        self.norm = float(prog.readout_window_cycles[ro_ch])
+        self.n_reads = 2 if getattr(prog, "pi_reference", False) else 1
+        # event trigger: a marker on each fired shot, placed by rep (not by arrival time)
+        self.event_shots = (
+            prog.event_trigger_shots()
+            if getattr(prog, "event_trigger", False)
+            else np.zeros(0, dtype=np.int64)
         )
-        h, _, _ = np.histogram2d(ik, qk, bins=140, range=[[-half, half], [-half, half]])
-        a1.imshow(
-            h.T,
-            origin="lower",
-            extent=[-half, half, -half, half],
-            cmap=cmap,
-            vmin=0,
-            vmax=max(np.percentile(h[h > 0], 99), 1) if np.any(h > 0) else 1,
-            interpolation="nearest",
-            rasterized=True,
-        )
-        for m_z, col in ((zlo, _C_SLATE), (zhi, _C_BROWN)):
-            m = mid_iq + m_z * sig_iq  # blob mean on the axis, measured from center
-            a1.plot(m * axis[0], m * axis[1], "o", ms=9, mfc=col, mec="white", mew=1.8)
-        a1.set_xlabel(r"$I - I_0$ (a.u.)")
-        a1.set_ylabel(r"$Q - Q_0$ (a.u.)", labelpad=2)
-        a1.set_title("IQ, gated shots", fontsize=15, color=_C_SEC, pad=8)
-        a1.set_aspect("equal")
-        a1.locator_params(nbins=4)
-
-        a2 = fig.add_axes([0.375, 0.2, 0.455, 0.575])
-        sl = slice(s0, s0 + n_win)
-        tt = (t[sl] - t[s0]) * 1e-3
-        a2.axhline(zlo, color=_C_SLATE, ls=(0, (5, 4)), lw=1.4)
-        a2.axhline(zhi, color=_C_BROWN, ls=(0, (5, 4)), lw=1.4)
-        a2.plot(tt, z[sl], "o", ms=3.2, mfc=_C_LIGHT, mec="none", alpha=0.75, rasterized=True)
-        a2.plot(
-            tt,
-            window["smoothed"][sl],
-            color=_C_ORANGE,
-            lw=2.2,
-            path_effects=[
-                patheffects.Stroke(linewidth=5, foreground="white"),
-                patheffects.Normal(),
-            ],
-        )
-        win_ms = float(n_win * np.median(np.diff(t[sl])) * 1e-3) if n_win > 1 else 1.0
-        a2.set_xlim(0, round(win_ms))
-        a2.set_xticks(np.arange(0, round(win_ms) + 0.1, 5))
-        a2.set_ylim(*ylim)
-        a2.set_xlabel("time (ms)")
-        a2.set_ylabel(r"projection ($\sigma$)")
-        a2.set_title(
-            f"{round(win_ms)} ms of the record",
-            fontsize=15,
-            color=_C_SEC,
-            pad=8,
-        )
-
-        a3 = fig.add_axes([0.85, 0.2, 0.13, 0.575], sharey=a2)
-        hb = np.linspace(*ylim, 121)
-        hh, _ = np.histogram(z[keep], hb, density=True)
-        a3.fill_betweenx(0.5 * (hb[1:] + hb[:-1]), 0, hh, color=_C_PEACH, step="mid", lw=0)
-        yy = np.linspace(*ylim, 600)
-        tot = np.zeros_like(yy)
-        for m_z, s_z, w_, col in zip((zlo, zhi), sd, w, (_C_SLATE, _C_BROWN)):
-            g = w_ * np.exp(-0.5 * ((yy - m_z) / s_z) ** 2) / (s_z * np.sqrt(2 * np.pi))
-            tot += g
-            a3.plot(g, yy, color=col, lw=2.0)
-        a3.plot(tot, yy, color=_C_TEXT, lw=1.0, ls=(0, (2, 2)))
-        xmax = max(hh.max(), tot.max()) * 1.15
-        a3.set_xlim(0, xmax)
-        for m_z, w_, off, col in ((zlo, w[0], -2.3, _C_SLATE), (zhi, w[1], 2.3, _C_BROWN)):
-            a3.text(
-                xmax * 0.5,
-                m_z + off,
-                f"P = {w_:.2f}",
-                ha="center",
-                va="center",
-                fontsize=14,
-                color=_C_TEXT,
-                bbox=dict(boxstyle="round,pad=0.25", fc="white", ec=col, lw=1.4),
+        self.count, self.walls, self.counts = 0, [], []
+        fname = str(self.exp.fname)
+        label = fname.replace("\\", "/").rsplit("/", 1)[-1].replace("_data.h5", "")
+        self.link.send(
+            dict(
+                kind="start",
+                label=label + (f"_{self.part}" if self.part else ""),
+                fname=fname,
+                part=self.part,
+                qubit=cfg.get("Read_Indeces"),
+                bias_v=cfg.get("current_voltage"),
+                rep_period_us=float(prog.scheduled_rep_period_us()),
+                shots=int(total_count),
+                pi_reference=self.n_reads == 2,
+                wall=time.time(),
             )
-        a3.set_xticks([])
-        a3.set_xlabel("shots", labelpad=10)
-        plt.setp(a3.get_yticklabels(), visible=False)
-        a3.set_title("histogram", fontsize=15, color=_C_SEC, pad=8)
-
-        footer = f"grey: single shots, orange: {k}-shot moving average  ·  " + footer
-        texts = (
-            fig.text(0.045, 0.945, title, fontsize=20, fontweight="semibold", va="center"),
-            fig.text(0.045, 0.875, subtitle, fontsize=15, color=_C_SEC, va="center"),
-            fig.text(0.045, 0.03, footer, fontsize=11, color=_C_LIGHT, va="center"),
         )
-        # shrink a header line that would run off the right edge (wider fallback fonts)
-        renderer = fig.canvas.get_renderer()
-        for txt in texts:
-            while txt.get_fontsize() > 9:
-                right = txt.get_window_extent(renderer).x1 / (fig.dpi * fig.get_figwidth())
-                if right <= 0.985:
-                    break
-                txt.set_fontsize(txt.get_fontsize() - 0.5)
-        fig.savefig(path, dpi=300)
-        plt.close(fig)
+
+    def on_chunk(self, new_data):
+        for new_points, (data, _stats) in new_data:
+            if not new_points:
+                continue
+            # rep-major [rep0 read0, rep0 read1, rep1 read0, ...] of the first readout channel;
+            # read 0 is the undriven one (collect_shots)
+            raw = np.asarray(data[0]).reshape(new_points, self.n_reads, 2)[:, 0, :] / self.norm
+            self.link.send(
+                dict(
+                    kind="chunk",
+                    n0=self.count,
+                    iu=raw[:, 0].astype(np.float32),
+                    qu=raw[:, 1].astype(np.float32),
+                    wall=time.time(),
+                )
+            )
+            n0, self.count = self.count, self.count + int(new_points)
+            ev = self.event_shots
+            for k in ev[(ev >= n0) & (ev < self.count)].tolist():
+                self.link.send(dict(kind="mark", label=f"trigger {k}", rep=k, wall=time.time()))
+        self.walls.append(time.time())
+        self.counts.append(self.count)
+
+    def stop(self, reason):
+        try:
+            self.link.send(dict(kind="stop", n=self.count, wall=time.time(), reason=reason))
+        except Exception:
+            traceback.print_exc()
+
+
+def best_charge_bias(d):
+    """The charge-sweep bias with the best blob separation, for charge_park_every.
+
+    `d`: a charge-sweep data dict (sweep_voltages, read_indices, V<k>_ raw shots). Scored on
+    the first read as the trace figure scores it: separation (mean blob sigma) x population
+    balance 4 w0 w1, after gating the readout dropout. Returns {index, voltage, separation_sigma,
+    weights, score}, or None when no bias has a two-blob fit.
+    """
+    volts = np.asarray(d["sweep_voltages"], dtype=float)
+    tag = str(int(np.atleast_1d(d["read_indices"])[0]))
+    best, k = _best_trace_point(d, [f"V{k}_" for k in range(volts.size)], tag)
+    if best is None or not (np.isfinite(best["separation_sigma"]) and best["score"] > 0):
+        return None
+    return {
+        "index": int(k),
+        "voltage": float(volts[k]),
+        "separation_sigma": float(best["separation_sigma"]),
+        "weights": np.asarray(best["weights"], dtype=float),
+        "score": float(best["score"]),
+    }
 
 
 class UndrivenSingleShot(ExperimentClass):
@@ -450,7 +665,29 @@ class UndrivenSingleShot(ExperimentClass):
     yoko=), acquiring at each bias and returning to the starting voltage. Per-point
     records are prefixed V<k>_ in one h5 beside sweep_* summary arrays, which
     display() plots against voltage. charge_settle_s waits after each ramp.
+
+    pi_reference=True (constructor argument): the parity proof, a pi-pulsed readout after
+    every undriven one and the pr_* analysis; cfg may add pi_reference_freq, charge_period_v,
+    parity_hmm_max_pairs (docs/experiments/undriven_single_shot.md#parity-proof).
+
+    live (constructor argument, a LiveRateLink): stream the undriven reads to the live-rate
+    monitor while acquiring and save the chunk wall clocks as live_chunk_wall_clock /
+    live_chunk_count (docs/experiments/undriven_single_shot.md#live-rate-monitor). None: off,
+    and nothing is set or saved.
+
+    event_trigger (constructor argument, {shot, every, pin, width_us}; event_trigger_settings
+    fills the defaults): a tProc marker-pin pulse after the readout of shot `shot` (and every
+    `every` shots after it) of each acquisition, to start an external instrument; written to the
+    cfg as event_trigger_*, and the fired shots and their times saved as event_trigger_*
+    (docs/experiments/undriven_single_shot.md#event-trigger). None: off, nothing set or saved.
     """
+
+    pi_reference = False
+    live = None
+    event_trigger = None
+
+    def _parity_results(self):
+        return getattr(self, "parity", {})
 
     def __init__(
         self,
@@ -463,6 +700,9 @@ class UndrivenSingleShot(ExperimentClass):
         config_file=None,
         progress=None,
         yoko=None,
+        pi_reference=False,
+        live=None,
+        event_trigger=None,
     ):
         super().__init__(
             soc=soc,
@@ -475,6 +715,22 @@ class UndrivenSingleShot(ExperimentClass):
             progress=progress,
         )
         self.yoko = yoko
+        # parity proof (docs/experiments/undriven_single_shot.md#parity-proof). Off by default
+        # and then nothing is set or read, so the off path is the plain experiment.
+        if pi_reference:
+            self.pi_reference = True
+            self.parity = {}
+            self.cfg["pi_reference"] = True  # for the record; not read back
+        if live is not None:
+            self.live = live  # the cfg is not touched: the live view changes no measurement
+        if event_trigger is not None:
+            ev = event_trigger_settings(event_trigger)
+            self.event_trigger = ev
+            # read back by the program (it compiles from the cfg) and kept in the record
+            self.cfg["event_trigger_shot"] = ev["shot"]
+            self.cfg["event_trigger_every"] = ev["every"]
+            self.cfg["event_trigger_pin"] = ev["pin"]
+            self.cfg["event_trigger_width_us"] = ev["width_us"]
 
     def _read_indices(self, n_reads):
         read_indices = self.cfg.get("Read_Indeces", None)
@@ -530,7 +786,7 @@ class UndrivenSingleShot(ExperimentClass):
                 if settle_s:
                     time.sleep(settle_s)
                 self.cfg["current_voltage"] = float(voltage)
-                for key, val in self._acquire_at_bias()["data"].items():
+                for key, val in self._acquire_at_bias(raw_prefix=f"V{k}_")["data"].items():
                     merged[f"V{k}_{key}"] = val
                 for read_index in self.results:
                     for name in _CLOUD_SCALARS:
@@ -541,6 +797,10 @@ class UndrivenSingleShot(ExperimentClass):
                         summary.setdefault(f"sweep_{name}{read_index}", []).append(
                             self.timeseries[read_index][name]
                         )
+                    for name in PR_SWEEP_SCALARS if read_index in self._parity_results() else ():
+                        summary.setdefault(f"sweep_pr_{name}{read_index}", []).append(
+                            self.parity[read_index][name]
+                        )
                 read_indices = sorted(self.results)
                 n_done = k + 1
         except BaseException as err:
@@ -550,11 +810,73 @@ class UndrivenSingleShot(ExperimentClass):
         finally:
             ramp_to(self.yoko, v_return)
 
-        self.data = {
-            "config": self.cfg,
-            "data": self._sweep_payload(merged, summary, voltages, read_indices, n_done),
-        }
+        payload = self._sweep_payload(merged, summary, voltages, read_indices, n_done)
+        if self.pi_reference:
+            payload.update(self._parity_period(payload))
+        self.data = {"config": self.cfg, "data": payload}
         return self.data
+
+    def _parity_period(self, payload):
+        """pr_period_<key><r>: the |g> and |e> splittings vs bias fitted with one 2e period.
+
+        Never raises: a failed fit prints and returns no keys for that read.
+        """
+        out = {}
+        hint = self.cfg.get("charge_period_v")
+        v = np.asarray(payload["sweep_voltages"], dtype=float)
+        for r in np.atleast_1d(payload["read_indices"]).tolist():
+            curves = {
+                q: payload.get(f"sweep_pr_sep_{q}_sigma{r}")
+                for q in ("g", "e")
+                if f"sweep_pr_sep_{q}_sigma{r}" in payload
+            }
+            if not curves:
+                continue
+            try:
+                fit = fit_parity_period(v, curves, period_hint=hint)
+            except Exception as err:
+                print(f"[UndrivenSingleShot] read {r}: 2e-period fit failed ({err!r})")
+                continue
+            names = list(curves)
+            out.update(
+                {
+                    f"pr_period_ok{r}": int(fit["ok"]),
+                    f"pr_period_periodic{r}": int(fit["periodic"]),
+                    f"pr_period_v{r}": fit["period_v"],
+                    f"pr_period_err_v{r}": fit["period_err_v"],
+                    f"pr_period_v0{r}": fit["v0"],
+                    f"pr_period_v0_err{r}": fit["v0_err"],
+                    f"pr_period_delta_bic{r}": fit["delta_bic"],
+                    f"pr_period_hint_v{r}": fit["period_hint_v"],
+                    f"pr_period_ratio{r}": fit["period_ratio"],
+                    f"pr_period_consistent{r}": int(fit["period_consistent"]),
+                    f"pr_period_nodes_v{r}": fit["nodes_v"],
+                    f"pr_period_curves{r}": np.array([ord(q) for q in names], dtype=np.uint8),
+                    f"pr_period_amp{r}": np.array([fit["amp"][q] for q in names]),
+                    f"pr_period_amp_err{r}": np.array([fit["amp_err"][q] for q in names]),
+                    f"pr_period_floor{r}": np.array([fit["floor"][q] for q in names]),
+                }
+            )
+            print(
+                f"[UndrivenSingleShot] read {r}: blob splitting vs bias "
+                + (
+                    f"follows |cos| with 2e period {fit['period_v'] * 1e3:.4g} +/- "
+                    f"{fit['period_err_v'] * 1e3:.2g} mV (nodes "
+                    + ", ".join(f"{x * 1e3:.4g}" for x in fit["nodes_v"])
+                    + f" mV; delta BIC vs flat {fit['delta_bic']:.1f})"
+                    if fit["periodic"]
+                    else f"is NOT periodic (delta BIC vs flat {fit['delta_bic']:.1f})"
+                )
+            )
+            if hint is not None and fit["ok"]:
+                print(
+                    f"    expected 2e period {float(hint) * 1e3:.4g} mV: ratio "
+                    f"{fit['period_ratio']:.3f} -> "
+                    + ("consistent" if fit["period_consistent"] else "INCONSISTENT")
+                )
+            for w in fit["warnings"]:
+                print(f"    WARNING: {w}")
+        return out
 
     @staticmethod
     def _sweep_payload(merged, summary, voltages, read_indices, n_done):
@@ -596,19 +918,46 @@ class UndrivenSingleShot(ExperimentClass):
             traceback.print_exc()
             print("[UndrivenSingleShot] partial save failed; re-raising the original error")
 
-    def _acquire_at_bias(self):
+    def _acquire_at_bias(self, raw_prefix=""):
+        """Acquire at the current bias, save the raw shots + schedule, then analyse.
+
+        The raw record (read_indices, scheduled_rep_period_us, i_raw/q_raw per read and the
+        ModifiedRamsey aliases) goes to the h5 under `raw_prefix` (V<k>_ in a charge sweep)
+        before any analysis, so a fit that raises (or a Ctrl-C) loses no shots. The final
+        save_data rewrites the same keys with the same values.
+        """
         self.data = {"config": self.cfg, "data": {}}
 
         progs = []
 
         def make_prog():
-            progs.append(UndrivenSingleShotProgram(self.soccfg, self.cfg))
+            cls = UndrivenSingleShotPiRefProgram if self.pi_reference else UndrivenSingleShotProgram
+            if self.event_trigger is not None:
+                cls = _with_event_trigger(cls)
+            progs.append(cls(self.soccfg, self.cfg))
             return progs[-1]
 
+        # live view: the shots go to the monitor as they stream in (off: the plain soc)
+        feed = soc = None
+        if self.live is not None:
+            if hasattr(self.live, "ensure_started"):
+                self.live.ensure_started()  # reopens a monitor closed by hand
+            feed = _LiveFeed(self.live, self, progs, part=raw_prefix.rstrip("_"))
+            soc = StreamTap(self.soc, on_start=feed.on_start, on_chunk=feed.on_chunk)
         # fresh program per attempt on the stale-shot-counter race (docs/concepts/averaging.md)
-        shots_i, shots_q = acquire_with_retry(
-            make_prog, self.soc, label="UndrivenSingleShot", load_pulses=True
-        )
+        try:
+            shots_i, shots_q = acquire_with_retry(
+                make_prog,
+                self.soc if soc is None else soc,
+                label="UndrivenSingleShot",
+                load_pulses=True,
+            )
+        except BaseException as err:
+            if feed is not None:
+                feed.stop(f"aborted: {err!r}")
+            raise
+        if feed is not None:
+            feed.stop("done")
         prog = progs[-1]
 
         read_indices = self._read_indices(len(shots_i))
@@ -626,8 +975,50 @@ class UndrivenSingleShot(ExperimentClass):
         d["timeseries_dt_us"] = rep_period_us * n_avg
         # no gaps (rounds == 1); kept empty so the ModifiedRamsey loader sees one schema
         d["gap_indices"] = np.zeros(0, dtype=int)
+        if feed is not None:
+            # wall clock [unix s] at which the reps up to live_chunk_count had arrived: maps
+            # shot index -> time of day, to line a marker or an external log up with the shots
+            d["live_chunk_wall_clock"] = np.asarray(feed.walls, dtype=float)
+            d["live_chunk_count"] = np.asarray(feed.counts, dtype=np.int64)
+        if getattr(prog, "event_trigger", False):
+            # rising edge of the marker pulse for shot k at shot_time_us[k] + offset
+            fired = prog.event_trigger_shots()
+            offset_us = float(prog.scheduled_event_offset_us())
+            d["event_trigger_shots"] = fired
+            d["event_trigger_offset_us"] = offset_us
+            d["event_trigger_time_us"] = fired * rep_period_us + offset_us
+            print(
+                f"[UndrivenSingleShot] event trigger on pin {prog.event_pin}: "
+                f"{fired.size} pulse(s), first at shot {fired[0]} "
+                f"(t = {fired[0] * rep_period_us + offset_us:.3f} us)"
+            )
+        for i, read_index in enumerate(read_indices):
+            tag = str(read_index)
+            d["i_raw" + tag] = np.asarray(shots_i[i][0])
+            d["q_raw" + tag] = np.asarray(shots_q[i][0])
+            shot_index = np.arange(d["i_raw" + tag].size, dtype=float)
+            d["shot_index" + tag] = shot_index
+            d["shot_time_us" + tag] = shot_index * rep_period_us
+        first = str(read_indices[0])
+        d["shots_i"] = d["i_raw" + first]
+        d["shots_q"] = d["q_raw" + first]
+        d["shot_index"] = d["shot_index" + first]
+        d["shot_time_us"] = d["shot_time_us" + first]
+        pi_offset_us = None
+        if getattr(prog, "pi_reference", False):
+            # pi-pulsed reads of the same reps: shot k at shot_time_us[k] + pi_shot_offset_us
+            pi_offset_us = float(prog.scheduled_pi_offset_us())
+            d["pi_shot_offset_us"] = pi_offset_us
+            d["pi_freq_mhz"] = prog.pi_freq_mhz
+            pi_i, pi_q = prog.pi_shots
+            for i, read_index in enumerate(read_indices):
+                d["pi_i_raw" + str(read_index)] = np.asarray(pi_i[i][0])
+                d["pi_q_raw" + str(read_index)] = np.asarray(pi_q[i][0])
+        self._save_raw_shots(raw_prefix)
         self.results = {}
         self.timeseries = {}
+        if self.pi_reference:
+            self.parity = {}
 
         print(
             f"[UndrivenSingleShot] shot period {rep_period_us:.3f} us "
@@ -635,10 +1026,10 @@ class UndrivenSingleShot(ExperimentClass):
             f"time-series sample period {rep_period_us * n_avg:.3f} us"
         )
 
-        for i, read_index in enumerate(read_indices):
-            i_shots = np.asarray(shots_i[i][0])
-            q_shots = np.asarray(shots_q[i][0])
+        for read_index in read_indices:
             tag = str(read_index)
+            i_shots = d["i_raw" + tag]
+            q_shots = d["q_raw" + tag]
 
             raw = analyze_undriven_cloud(i_shots, q_shots, min_separation_sigma=min_sep)
 
@@ -687,14 +1078,9 @@ class UndrivenSingleShot(ExperimentClass):
                 d[name + tag] = res[name]
             for name in _CLOUD_SCALARS:
                 d[name + "_raw" + tag] = raw[name]
-            d["i_raw" + tag] = i_shots
-            d["q_raw" + tag] = q_shots
             d["projection_raw" + tag] = raw_proj
             d["n_dropped" + tag] = n_dropped
 
-            shot_index = np.arange(i_shots.size, dtype=float)
-            d["shot_index" + tag] = shot_index
-            d["shot_time_us" + tag] = shot_index * rep_period_us
             d["ts_index" + tag] = idx_center
             d["ts_time_us" + tag] = idx_center * rep_period_us
 
@@ -705,13 +1091,72 @@ class UndrivenSingleShot(ExperimentClass):
 
             self._print_read_summary(read_index, raw, res, ts, min_sep, n_avg)
 
-        first = str(read_indices[0])
-        d["shots_i"] = d["i_raw" + first]
-        d["shots_q"] = d["q_raw" + first]
-        d["shot_index"] = d["shot_index" + first]
-        d["shot_time_us"] = d["shot_time_us" + first]
+            if pi_offset_us is not None:
+                self._analyze_parity_reference(d, tag, read_index, raw, rep_period_us, min_sep)
 
         return self.data
+
+    def _analyze_parity_reference(self, d, tag, read_index, raw_cloud, rep_period_us, min_sep):
+        """Four-blob fit, pair test and four-state HMM of one read; writes pr_<key><r>."""
+        print(
+            f"[UndrivenSingleShot] Read {read_index}: parity proof (pi reference at "
+            f"{d['pi_freq_mhz']:.4f} MHz, gain {self.cfg.get('qubit_gain')} DAC, "
+            f"{d['pi_shot_offset_us']:.2f} us after the undriven read)"
+        )
+        pr = analyze_parity_reference(
+            d["i_raw" + tag],
+            d["q_raw" + tag],
+            d["pi_i_raw" + tag],
+            d["pi_q_raw" + tag],
+            rep_period_us,
+            d["pi_shot_offset_us"],
+            undriven_cloud=raw_cloud,
+            min_separation_sigma=min_sep,
+            hmm_max_pairs=int(self.cfg.get("parity_hmm_max_pairs", 20_000)),
+        )
+        self.parity[read_index] = pr
+        for key, val in pr.items():
+            if key != "warnings":
+                d["pr_" + key + tag] = val
+        print(
+            f"    blob splitting |g> {pr['sep_g_sigma']:.2f} sigma, |e> {pr['sep_e_sigma']:.2f} "
+            f"sigma, |g>-|e> {pr['sep_ge_sigma']:.2f} sigma; P(e) after the pi pulse "
+            f"{pr['p_e_after_pi']:.2f}, in the undriven read "
+            f"{pr['weights_undriven'][2] + pr['weights_undriven'][3]:.2f}, pi contrast "
+            f"{pr['pi_contrast']:.2f}"
+        )
+        print(
+            f"    pair test: phi = {pr['pair_phi']:.3f} over {pr['pair_n']} flipped reps "
+            f"({pr['pair_z']:.1f} sigma above the shifted-record control "
+            f"{pr['pair_phi_control']:.3f} +/- {pr['pair_phi_control_std']:.3f}) -> "
+            + ("the blob survives the pi pulse: PARITY-LIKE" if pr["pair_ok"] else "NOT shown")
+        )
+        if pr["hmm_n_pairs"]:
+            eta = pr["hmm_eta"]
+            print(
+                f"    four-state HMM ({pr['hmm_n_pairs']} reps): parity "
+                f"gamma01={pr['hmm_gamma01_hz']:.1f} +/- {pr['hmm_gamma01_err_hz']:.1f} Hz, "
+                f"gamma10={pr['hmm_gamma10_hz']:.1f} +/- {pr['hmm_gamma10_err_hz']:.1f} Hz; "
+                f"qubit up {pr['hmm_gamma_up_hz']:.0f} / down {pr['hmm_gamma_down_hz']:.0f} Hz "
+                f"(T1 {pr['hmm_t1_us']:.1f} us, P_e {pr['hmm_p_e_thermal']:.3f}); "
+                f"pi flip {eta[0]:.3f} / {eta[1]:.3f}"
+            )
+        for w in pr["warnings"]:
+            print(f"    WARNING: {w}")
+
+    def _save_raw_shots(self, prefix=""):
+        """Write the raw keys of self.data["data"] (all of it, before analysis) and the cfg.
+
+        Writes to fname directly, not through save_data, and never raises: a failed early
+        write is printed and the acquisition goes on to its normal save.
+        """
+        try:
+            payload = {prefix + key: val for key, val in self.data["data"].items()}
+            print(f"[UndrivenSingleShot] raw shots -> {self.fname}")
+            _write_disk_layout(self, payload, json.dumps(self.cfg, cls=NumpyJSONEncoder))
+        except Exception:
+            traceback.print_exc()
+            print("[UndrivenSingleShot] raw-shot save failed; continuing to the analysis")
 
     def _print_read_summary(self, read_index, raw, res, ts, min_sep, n_avg):
         what = f"{n_avg}-shot averages" if n_avg > 1 else "raw shots"
@@ -987,6 +1432,7 @@ class UndrivenSingleShot(ExperimentClass):
         fig.tight_layout(rect=(0, 0, 1, 0.955))
         plt.savefig(self.iname)
         self._save_trace_figures(d)
+        self._save_parity_figure(d)
 
         if plotDisp:
             plt.show(block=True)
@@ -1038,6 +1484,7 @@ class UndrivenSingleShot(ExperimentClass):
         fig.tight_layout(rect=(0, 0, 1, 0.94))
         plt.savefig(self.iname)
         self._save_trace_figures(d)
+        self._save_parity_figure(d)
 
         if plotDisp:
             plt.show(block=True)
@@ -1067,14 +1514,7 @@ class UndrivenSingleShot(ExperimentClass):
                 else str(self.titlename)
             )
             for tag in reads:
-                best, best_k = None, None
-                for k, (prefix, _) in enumerate(points):
-                    shots = _trace_inputs(d, prefix, tag)
-                    if shots is None:
-                        continue
-                    qual = trace_point_quality(*shots, max_shots=_TRACE_MAX_SHOTS)
-                    if best is None or qual["score"] > best["score"]:
-                        best, best_k = qual, k
+                best, best_k = _best_trace_point(d, [prefix for prefix, _ in points], tag)
                 if best is None or not np.isfinite(best["separation_sigma"]):
                     print(f"[UndrivenSingleShot] trace figure skipped for read {tag}: no blob fit")
                     continue
@@ -1100,6 +1540,9 @@ class UndrivenSingleShot(ExperimentClass):
                 ]
                 if volt is not None:
                     bits.append(f"charge bias {volt * 1e3:.4g} mV")
+                cfg = getattr(self, "cfg", None) or {}
+                if cfg.get("pulse_gain") is not None:  # tells readout_gain_sweep points apart
+                    bits.append(f"readout gain {cfg['pulse_gain']}")
                 bits.append(f"shot period {best['dt_us']:.1f} µs")
                 w = best["weights"]
                 gate = (
@@ -1136,6 +1579,186 @@ class UndrivenSingleShot(ExperimentClass):
                 )
         except Exception as err:  # the trace is a by-product: never fail the run over it
             print(f"[UndrivenSingleShot] trace figure skipped: {err!r}")
+
+    def _parity_path(self):
+        stem = str(self.iname)
+        return (stem[: -len(".png")] if stem.endswith(".png") else stem) + "_parity.png"
+
+    def _save_parity_figure(self, d):
+        """`<data>_parity.png` of a pi_reference run (nothing otherwise); never raises.
+
+        Single bias: per read, the undriven and pi clouds with the four fitted blobs, the pair
+        table and the four-state HMM numbers. Charge sweep: per read, the |g> / |e> splittings
+        vs bias with the 2e-period fit, the pair phi and the HMM rates.
+        """
+        try:
+            reads = [str(int(r)) for r in np.atleast_1d(d["read_indices"])]
+            sweep = "sweep_voltages" in d
+            if sweep:
+                if not any(f"sweep_pr_sep_g_sigma{r}" in d for r in reads):
+                    return
+                fig = self._parity_sweep_figure(d, reads)
+            else:
+                if not any(f"pr_means{r}" in d for r in reads):
+                    return
+                fig = self._parity_point_figure(d, reads)
+            fig.savefig(self._parity_path(), dpi=150)
+            plt.close(fig)
+            print(f"[UndrivenSingleShot] parity figure: {self._parity_path()}")
+        except Exception as err:  # a by-product: never fail the run over it
+            print(f"[UndrivenSingleShot] parity figure skipped: {err!r}")
+
+    def _parity_point_figure(self, d, reads):
+        colours = ("tab:blue", "tab:red", "tab:cyan", "tab:orange")
+        names = ("g, p0", "g, p1", "e, p0", "e, p1")
+        fig, axes = plt.subplots(len(reads), 3, figsize=(15, 4.8 * len(reads)), squeeze=False)
+        for row, r in enumerate(reads):
+            ax = axes[row, 0]
+            rng = np.random.default_rng(0)
+            for key_i, key_q, colour, label in (
+                ("i_raw", "q_raw", "0.55", "undriven"),
+                ("pi_i_raw", "pi_q_raw", "tab:purple", "after pi"),
+            ):
+                i, q = np.asarray(d[key_i + r]), np.asarray(d[key_q + r])
+                sel = rng.choice(i.size, size=min(i.size, 20_000), replace=False)
+                ax.plot(i[sel], q[sel], ".", ms=1.5, alpha=0.25, color=colour, label=label)
+            means, cov = np.asarray(d["pr_means" + r]), np.asarray(d["pr_cov" + r])
+            w, v = np.linalg.eigh(cov)
+            t = np.linspace(0, 2 * np.pi, 100)
+            ring = (v * (2 * np.sqrt(np.maximum(w, 0)))) @ np.vstack([np.cos(t), np.sin(t)])
+            for k in range(4):
+                ax.plot(means[k, 0] + ring[0], means[k, 1] + ring[1], color=colours[k], lw=1.5)
+                ax.plot(*means[k], "x", color=colours[k], ms=9, mew=2, label=names[k])
+            ax.set_aspect("equal", adjustable="datalim")
+            ax.set_xlabel("I")
+            ax.set_ylabel("Q")
+            ax.legend(fontsize=7, ncol=3, loc="upper center", bbox_to_anchor=(0.5, -0.14))
+            ax.set_title(
+                f"read {r}: splitting |g> {float(d['pr_sep_g_sigma' + r]):.2f}, "
+                f"|e> {float(d['pr_sep_e_sigma' + r]):.2f} sigma (2-sigma rings)",
+                fontsize=10,
+            )
+
+            ax = axes[row, 1]
+            table = np.asarray(d["pr_pair_table" + r])
+            ax.imshow(table, cmap="Purples")
+            for (a, b), n in np.ndenumerate(table):
+                ax.text(b, a, str(int(n)), ha="center", va="center", fontsize=12)
+            ax.set_xticks([0, 1], ["p0 after pi", "p1 after pi"])
+            ax.set_yticks([0, 1], ["p0 before", "p1 before"])
+            ok = bool(np.asarray(d["pr_pair_ok" + r]))
+            ax.set_title(
+                f"reps whose pi pulse flipped the qubit\nphi = {float(d['pr_pair_phi' + r]):.3f}"
+                f" (control {float(d['pr_pair_phi_control' + r]):.3f} +/- "
+                f"{float(d['pr_pair_phi_control_std' + r]):.3f}, "
+                f"{float(d['pr_pair_z' + r]):.1f} sigma)\n"
+                + ("blob survives the pi pulse" if ok else "not shown"),
+                fontsize=10,
+            )
+
+            ax = axes[row, 2]
+            ax.axis("off")
+            lines = [
+                f"pi reference {float(d['pi_freq_mhz']):.4f} MHz, "
+                f"{float(d['pi_shot_offset_us']):.2f} us after the undriven read",
+                f"|g>-|e> separation {float(d['pr_sep_ge_sigma' + r]):.2f} sigma, "
+                f"P(e) after pi {float(d['pr_p_e_after_pi' + r]):.2f}, "
+                f"pi contrast {float(d['pr_pi_contrast' + r]):.2f}",
+            ]
+            if int(np.asarray(d["pr_hmm_n_pairs" + r])):
+                eta = np.asarray(d["pr_hmm_eta" + r])
+                lines += [
+                    f"four-state HMM, {int(np.asarray(d['pr_hmm_n_pairs' + r]))} reps:",
+                    f"  parity p0->p1 {float(d['pr_hmm_gamma01_hz' + r]):.1f} "
+                    f"+/- {float(d['pr_hmm_gamma01_err_hz' + r]):.1f} Hz",
+                    f"  parity p1->p0 {float(d['pr_hmm_gamma10_hz' + r]):.1f} "
+                    f"+/- {float(d['pr_hmm_gamma10_err_hz' + r]):.1f} Hz",
+                    f"  qubit g->e {float(d['pr_hmm_gamma_up_hz' + r]):.0f} Hz, "
+                    f"e->g {float(d['pr_hmm_gamma_down_hz' + r]):.0f} Hz",
+                    f"  T1 {float(d['pr_hmm_t1_us' + r]):.1f} us, "
+                    f"P_e {float(d['pr_hmm_p_e_thermal' + r]):.3f}",
+                    f"  pi flip p0 {eta[0]:.3f}, p1 {eta[1]:.3f}",
+                    "  fit ok" if int(np.asarray(d["pr_hmm_ok" + r])) else "  fit NOT ok",
+                ]
+            else:
+                lines.append("four-state HMM not run (see the printed warnings)")
+            ax.text(0, 1, "\n".join(lines), va="top", family="monospace", fontsize=9)
+        fig.suptitle(f"{self.titlename}: parity proof (pi-pulsed reference)")
+        fig.tight_layout(rect=(0, 0, 1, 0.95))
+        return fig
+
+    def _parity_sweep_figure(self, d, reads):
+        v = np.asarray(d["sweep_voltages"], dtype=float)
+        fig, axes = plt.subplots(3, len(reads), figsize=(8.5 * len(reads), 10), squeeze=False)
+        vv = np.linspace(v.min(), v.max(), 600)
+        for col, r in enumerate(reads):
+            ax = axes[0, col]
+            curves = [chr(c) for c in np.atleast_1d(d.get("pr_period_curves" + r, []))]
+            for q, colour in (("g", "tab:blue"), ("e", "tab:red")):
+                y = np.asarray(d[f"sweep_pr_sep_{q}_sigma{r}"], dtype=float)
+                ax.plot(v * 1e3, y, "o", color=colour, label=f"|{q}> splitting")
+                if q in curves and int(np.asarray(d.get("pr_period_ok" + r, 0))):
+                    j = curves.index(q)
+                    model = parity_split_model(
+                        vv,
+                        float(d["pr_period_v" + r]),
+                        float(d["pr_period_v0" + r]),
+                        float(np.asarray(d["pr_period_amp" + r])[j]),
+                        float(np.asarray(d["pr_period_floor" + r])[j]),
+                    )
+                    ax.plot(vv * 1e3, model, "-", color=colour, lw=1.2)
+            for x in np.atleast_1d(d.get("pr_period_nodes_v" + r, [])):
+                ax.axvline(float(x) * 1e3, color="k", ls=":", lw=1)
+            title = f"read {r}: blob splitting vs bias"
+            if int(np.asarray(d.get("pr_period_ok" + r, 0))):
+                title += (
+                    f"\n2e period {float(d['pr_period_v' + r]) * 1e3:.4g} +/- "
+                    f"{float(d['pr_period_err_v' + r]) * 1e3:.2g} mV, delta BIC "
+                    f"{float(d['pr_period_delta_bic' + r]):.1f}: "
+                    + (
+                        "periodic"
+                        if int(np.asarray(d["pr_period_periodic" + r]))
+                        else "NOT periodic"
+                    )
+                )
+                hint = float(np.asarray(d.get("pr_period_hint_v" + r, np.nan)))
+                if np.isfinite(hint):
+                    title += f" (expected {hint * 1e3:.4g} mV)"
+            ax.set_title(title, fontsize=10)
+            ax.set_ylabel("splitting (sigma)")
+            ax.legend(fontsize=8)
+
+            ax = axes[1, col]
+            ax.plot(v * 1e3, d["sweep_pr_pair_phi" + r], "o-", color="tab:purple")
+            ax.axhline(0, color="k", lw=0.8)
+            ax.set_ylabel("pair phi (blob kept across pi)")
+
+            ax = axes[2, col]
+            rate = np.asarray(d["sweep_pr_hmm_gamma_parity_mean_hz" + r], dtype=float)
+            if np.any(np.isfinite(rate)):
+                ax.plot(v * 1e3, rate, "o-", label="parity")
+                ax.set_ylabel("four-state HMM parity rate (Hz)")
+                ax2 = ax.twinx()
+                ax2.plot(v * 1e3, d["sweep_pr_hmm_t1_us" + r], "s--", color="0.5", label="T1")
+                ax2.set_ylabel("T1 (us)", color="0.4")
+            else:
+                ax.set_xlim(v.min() * 1e3, v.max() * 1e3)
+                ax.text(
+                    0.5,
+                    0.5,
+                    "four-state HMM not run at any bias",
+                    ha="center",
+                    va="center",
+                    transform=ax.transAxes,
+                    color="0.4",
+                )
+                ax.set_yticks([])
+            ax.set_xlabel("charge bias (mV)")
+            for a in axes[:, col]:
+                a.grid(True, alpha=0.3)
+        fig.suptitle(f"{self.titlename}: parity proof across the charge sweep")
+        fig.tight_layout(rect=(0, 0, 1, 0.96))
+        return fig
 
     def _plot_timeseries(self, ax, d, tag, read_index, n_avg, rep_period_us, max_points):
         t_avg_us = np.asarray(d.get("ts_time_us" + tag, np.zeros(0)))
@@ -1285,18 +1908,4 @@ class UndrivenSingleShot(ExperimentClass):
         if data is None:
             data = self.data
         print(f"Saving {self.fname}")
-        datasets, links = _disk_layout(data["data"])
-        arrays = {key: _disk_array(key, value) for key, value in datasets.items()}
-        with self.datafile() as f:
-            for key, value in arrays.items():
-                if value.dtype in _DISK_NATIVE:
-                    if key in f:
-                        del f[key]
-                    f.create_dataset(key, data=value, maxshape=(None,) * value.ndim)
-                else:
-                    f.add(key, value)
-            for key, target in links.items():
-                if key in f:
-                    del f[key]
-                f[key] = h5py.SoftLink("/" + target)
-            write_h5_provenance(f, self)  # also on a partial save; never raises
+        _write_disk_layout(self, data["data"])

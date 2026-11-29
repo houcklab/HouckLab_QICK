@@ -833,8 +833,13 @@ _recipe("auto_coherence", " ".join(_AC), own=_AC)
 _recipe("single_shot", "number_of_pulses pi2_ss",
         inherit=_from("session:single_shot", "number_of_pulses", "pi2_ss"))
 _recipe("undriven_single_shot",
-        "shots relax_delay relax_delay_sweep min_separation_sigma average_shots bin_sizes "
-        "charge_sweep voltage_start voltage_end voltage_step charge_settle_s repeat plot_disp",
+        "shots relax_delay relax_delay_sweep readout_gain_sweep min_separation_sigma "
+        "average_shots bin_sizes charge_sweep voltage_start voltage_end voltage_step "
+        "charge_settle_s charge_park_every charge_park_shots pi_reference pi_reference_freq "
+        "charge_period_v parity_hmm_max_pairs "
+        "live_rate live_window_ms live_history_s live_burst_llr live_burst_trace "
+        "event_trigger_shot event_trigger_every event_trigger_pin event_trigger_width_us "
+        "repeat plot_disp",
         own={
     "shots":                ("shots", "undriven single shots per acquisition"),
     "relax_delay":          ("us", "wait after each shot before the next", "runs",
@@ -842,6 +847,10 @@ _recipe("undriven_single_shot",
     "relax_delay_sweep":    ("us", "relax_delay values, one acquisition (own files) each, "
                              "swept inside every repeat pass", "runs",
                              "None: off; replaces relax_delay"),
+    "readout_gain_sweep":   ("DAC units", "readout gains (cfg pulse_gain), one acquisition "
+                             "(own files) each, swept inside every repeat pass", "runs",
+                             "None: off; replaces the device readout gain; with "
+                             "relax_delay_sweep the full grid, gain-major"),
     "min_separation_sigma": ("1", "blob separation (combined sigma) to call two blobs",
                              "analysis"),
     "average_shots":        ("shots", "consecutive shots averaged per time-series point",
@@ -854,6 +863,48 @@ _recipe("undriven_single_shot",
     "voltage_end":          ("V", "end of the bias grid (excluded)"),
     "voltage_step":         ("V", "step of the bias grid"),
     "charge_settle_s":      ("s", "wait after each bias ramp"),
+    "charge_park_every":    ("1", "passes per tracking charge sweep over the voltage_* grid, "
+                             "after which the yoko parks at the best-separated bias", "runs",
+                             "None: off; excludes charge_sweep; the start bias is restored"),
+    "charge_park_shots":    ("shots", "shots per bias of the tracking charge sweep", "runs",
+                             "None: shots"),
+    "pi_reference":        ("flag", "parity proof: a pi-pulsed readout after every undriven "
+                             "one, four-blob pair test, four-state HMM"),
+    "pi_reference_freq":    ("MHz", "frequency of the reference pi pulse", "experiments",
+                             "None: the device f_ge"),
+    "charge_period_v":      ("V", "expected 2e period of the charge bias; the splitting-vs-"
+                             "bias fit is checked against it", "analysis",
+                             "None: period fitted freely; needs charge_sweep"),
+    "parity_hmm_max_pairs": ("shots", "reps (undriven + pi shot pairs) fed to the "
+                             "four-state HMM", "analysis", "None: 20000; 0: no HMM"),
+    "live_rate":            ("flag", "live-rate monitor: a window showing the switching rate "
+                             "(parity x blob HMM) and burst evidence while the shots stream in; "
+                             "key m marks an event", "runs",
+                             "None: off; the measurement and its cfg are unchanged either way"),
+    "live_window_ms":       ("ms", "live-rate monitor: window of the fast rate trace", "analysis",
+                             "None: 100"),
+    "live_history_s":       ("s", "live-rate monitor: span of the strip chart", "analysis",
+                             "None: 120"),
+    "live_burst_llr":       ("1", "live-rate monitor: log-likelihood ratio [nats] above which "
+                             "a burst (rate >= 4x the calibrated one) is flagged", "analysis",
+                             "None: 15"),
+    "live_burst_trace":     ("flag", "live-rate monitor: decode each flagged burst into its own "
+                             "burst-trace window + png (1-3 s of monitor time per burst; "
+                             "False keeps the plot from lagging, bursts are still flagged)",
+                             "analysis", "None: on"),
+    "event_trigger_shot":  ("shots", "event trigger: shot (from 0) of each acquisition after "
+                             "whose readout a tProc marker pin pulses, to start an external "
+                             "instrument; the live-rate monitor marks it", "experiments",
+                             "None: off; main acquisitions only, not the charge-tracking "
+                             "sweeps"),
+    "event_trigger_every":  ("shots", "event trigger: pulse again every this many shots after "
+                             "event_trigger_shot", "experiments", "None: once per acquisition"),
+    "event_trigger_pin":    ("1", "event trigger: tProc marker pin (index in the soccfg "
+                             "output_pins; pin 0 is the qubit-pulse trigger)", "experiments",
+                             "None: 1"),
+    "event_trigger_width_us": ("us", "event trigger: pulse width; starts 1 us after the readout "
+                               "window and must end inside relax_delay", "experiments",
+                               "None: 1"),
     "repeat":               ("1", "whole acquisitions back to back, each its own files",
                              "runs", "legacy Repeat"),
     "plot_disp":            ("flag", "show the last acquisition's plot"),
@@ -1285,6 +1336,15 @@ UNRECORDED_CFG = {
     ("voltage_end", "cfg"): "undriven_single_shot.py: charge_sweep=True",
     ("voltage_step", "cfg"): "undriven_single_shot.py: charge_sweep=True",
     ("current_voltage", "cfg"): "undriven_single_shot.py: charge_sweep=True",
+    ("charge_park_sweep", "cfg"): "single_shot.py: charge_park_every",
+    ("pi_reference", "cfg"): "undriven_single_shot.py: pi_reference=True",
+    ("pi_reference_freq", "cfg"): "undriven_single_shot.py: pi_reference=True",
+    ("charge_period_v", "cfg"): "undriven_single_shot.py: pi_reference=True",
+    ("parity_hmm_max_pairs", "cfg"): "undriven_single_shot.py: pi_reference=True",
+    ("event_trigger_shot", "cfg"): "undriven_single_shot.py: event_trigger",
+    ("event_trigger_every", "cfg"): "undriven_single_shot.py: event_trigger",
+    ("event_trigger_pin", "cfg"): "undriven_single_shot.py: event_trigger",
+    ("event_trigger_width_us", "cfg"): "undriven_single_shot.py: event_trigger",
     ("thermal_pi_calibration", "cfg"): "single_shot.py: number_of_pulses=0 (thermal mode)",
     ("thermal_e_center", "cfg"): "single_shot.py: number_of_pulses=0 (thermal mode)",
     ("thermal_tail_md2_threshold", "cfg"): "readout.py: classify_thermal_tail (thermal mode)",
@@ -1329,6 +1389,23 @@ _UNRECORDED = (
     ("current_voltage", "V", "charge-line bias this file was taken at; the charge sweep "
      "restores it afterwards", _US, "build_context sets Session.bias_v; the charge, "
      "charge-dispersion, single-shot and Modified Ramsey runs set it per point"),
+    ("charge_park_sweep", "text","charge_park_every: the tracking-sweep file whose best bias "
+     "this acquisition was parked at (current_voltage)", _US, "absent: not parked"),
+    ("pi_reference", "flag", "the pi-pulsed readout of the parity proof was on", _US,
+     "written by UndrivenSingleShot(pi_reference=True) for the record, never read; absent: off"),
+    ("pi_reference_freq", "MHz", "frequency of the reference pi pulse", _US,
+     "absent: f_ge"),
+    ("charge_period_v", "V", "expected 2e period of the charge bias (parity proof)", _US,
+     "absent: the period is fitted freely"),
+    ("parity_hmm_max_pairs", "shots", "reps (shot pairs) fed to the four-state HMM (0: no "
+     "HMM)", _US, "default 20000"),
+    ("event_trigger_shot", "shots", "event trigger: first shot (from 0) whose readout is "
+     "followed by the marker-pin pulse", _US, "written by UndrivenSingleShot(event_trigger=...); "
+     "absent: off"),
+    ("event_trigger_every", "shots", "event trigger: shots between pulses", _US,
+     "None: once per acquisition"),
+    ("event_trigger_pin", "1", "event trigger: tProc marker pin", _US, "default 1"),
+    ("event_trigger_width_us", "us", "event trigger: pulse width", _US, "default 1"),
     ("thermal_pi_calibration", "flag", "thermal mode: acquire a pi-pulse |e> reference", _SS,
      "default True"),
     ("thermal_e_center", "a.u.", "thermal mode: fixed |e> centre when there is no pi "

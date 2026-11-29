@@ -152,6 +152,70 @@ def test_sweep_display_saves_the_best_bias_trace(tmp_path, _fakes, capsys):
     assert "bias 1" in capsys.readouterr().out  # balanced and split beats merged and 90/10
 
 
+class _GainProg(_Prog):
+    """Blob separation grows with the readout gain: 3 sigma at 8000 DAC units."""
+
+    def acquire(self, soc, load_pulses=True):
+        i, q, _, _ = _telegraph(60_000, seed=3, sep_sigma=3.0 * self.cfg["pulse_gain"] / 8000)
+        return [[i]], [[q]]
+
+
+def test_readout_gain_sweep_writes_a_trace_per_point(tmp_path, monkeypatch, capsys):
+    """run_undriven_single_shot's gain sweep through the real experiment, finish() and trace."""
+    from qicklab.runs import single_shot
+
+    monkeypatch.setattr(us_mod, "UndrivenSingleShotProgram", _GainProg)
+    titles, real_plot = [], us_mod.plot_trace_figure
+
+    def plot(quality, window, path, title, *rest):
+        titles.append(title)
+        real_plot(quality, window, path, title, *rest)  # still draw and save the png
+
+    monkeypatch.setattr(us_mod, "plot_trace_figure", plot)
+    base = {"ts_bin_sizes": (1, 2), "readout_length": 3.0, "pulse_freq": 6842.9}
+    base |= {"pulse_gain": 1000, "relax_delay": 20.0}
+    ctx = types.SimpleNamespace(
+        outerFolder=str(tmp_path) + "/",
+        soc=types.SimpleNamespace(stop_tproc=lambda: None),
+        soccfg=None,
+        yoko=None,
+        working_config=lambda o=None: base | (o or {}),
+    )
+    runs = single_shot.run_undriven_single_shot(
+        ctx, {"readout_gain_sweep": (4000, 8000), "plotDisp": False}
+    )
+    assert [r["config"]["pulse_gain"] for r in runs] == [4000, 8000]
+    pngs = sorted(
+        p
+        for p in os.listdir(
+            tmp_path / "UndrivenSingleShot" / os.listdir(tmp_path / "UndrivenSingleShot")[0]
+        )
+        if p.endswith(".png")
+    )
+    traces = [p for p in pngs if p.endswith("_trace.png")]
+    assert len(pngs) == 4 and len(traces) == 2  # main + trace png per gain, none overwritten
+    out = capsys.readouterr().out
+    assert out.count("[UndrivenSingleShot] trace figure:") == 2
+    assert "trace figure skipped" not in out
+    assert "readout gain sweep summary" in out
+    # the title names each point's readout gain, so the pngs are told apart on a slide
+    assert ["readout gain 4000" in titles[0], "readout gain 8000" in titles[1]] == [True, True]
+
+
+def test_trace_title_without_pulse_gain_still_draws(tmp_path, _fakes, capsys):
+    """A cfg without pulse_gain (an old file re-displayed) leaves the gain out of the title."""
+    exp = us_mod.UndrivenSingleShot(
+        path="Undriven",
+        outerFolder=str(tmp_path) + "/",
+        cfg={"ts_bin_sizes": (1, 2), "readout_length": 3.0, "current_voltage": 0.001},
+        soc=types.SimpleNamespace(stop_tproc=lambda: None),
+    )
+    exp.acquire()
+    exp._save_trace_figures(exp.data["data"])
+    out = capsys.readouterr().out
+    assert "trace figure:" in out and "skipped" not in out
+
+
 def test_trace_failure_never_raises(tmp_path, capsys):
     exp = us_mod.UndrivenSingleShot(
         path="Undriven",

@@ -23,6 +23,46 @@ def raw_shot_buffers(prog):
     return di_buf, dq_buf
 
 
+class StreamTap:
+    """Stands in for `soc` during one acquire and hands the streamed readout chunks to callbacks.
+
+    qick's acquire loop calls ``soc.start_readout(total_count, ...)`` once per round and then
+    ``soc.poll_data()`` until every shot has arrived (~10 chunks a second). The tap forwards both
+    unchanged and calls ``on_start(total_count, **kwargs)`` / ``on_chunk(new_data)`` with what the
+    board returned (a list of ``(new_points, (data_per_channel, stats))``), so a live view sees
+    the shots while they are taken, with no dead time. Every other attribute is the real soc's.
+    A callback that raises is reported once and switched off; the acquisition never sees it.
+    """
+
+    def __init__(self, soc, on_start=None, on_chunk=None):
+        self._soc = soc
+        self._on_start = on_start
+        self._on_chunk = on_chunk
+        self.callback_error = None
+
+    def __getattr__(self, name):
+        return getattr(self._soc, name)
+
+    def _call(self, fn, *args, **kwargs):
+        if fn is None or self.callback_error is not None:
+            return
+        try:
+            fn(*args, **kwargs)
+        except Exception as err:
+            self.callback_error = err
+            print(f"[StreamTap] live callback failed, switched off for this acquisition: {err!r}")
+
+    def start_readout(self, total_count, *args, **kwargs):
+        out = self._soc.start_readout(total_count, *args, **kwargs)
+        self._call(self._on_start, total_count, *args, **kwargs)
+        return out
+
+    def poll_data(self, *args, **kwargs):
+        new_data = self._soc.poll_data(*args, **kwargs)
+        self._call(self._on_chunk, new_data)
+        return new_data
+
+
 # Stale tProc shot counter only; "Overflowed the averages buffer" is deliberately not retried
 # (docs/concepts/averaging.md#overflowed-the-averages-buffer-is-different)
 _TRANSIENT_READOUT_MARKERS = ("could not broadcast input array", "got too much data")

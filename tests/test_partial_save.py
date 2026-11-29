@@ -185,8 +185,8 @@ def test_undriven_abort_mid_summary_drops_the_unfinished_bias(tmp_path, monkeypa
     orig = exp._acquire_at_bias
     seen = {"n": 0}
 
-    def acquire_at_bias():
-        out = orig()
+    def acquire_at_bias(**kwargs):
+        out = orig(**kwargs)
         seen["n"] += 1
         if seen["n"] == 3:  # bias 2: its data is complete, the summary loop then aborts
             exp.timeseries = _RaisingLookup(abort)
@@ -203,6 +203,8 @@ def test_undriven_abort_mid_summary_drops_the_unfinished_bias(tmp_path, monkeypa
     # on disk the per-read index/time axes are dropped (regenerable, F74); the rest is kept
     axes = ("shot_index0", "shot_time_us0", "ts_index0", "ts_time_us0")
     on_disk = {k for k in expected if not (k.startswith(("V0_", "V1_")) and k[3:] in axes)}
+    # bias 2's raw shots were written before its analysis, and stay (RAW_KEYS_ON_DISK)
+    on_disk |= {"V2_" + k for k in RAW_KEYS_ON_DISK}
     with h5py.File(exp.fname, "r") as f:
         assert set(f) == on_disk
         assert f["sweep_completed"][()] == 2
@@ -213,6 +215,89 @@ def test_undriven_abort_mid_summary_drops_the_unfinished_bias(tmp_path, monkeypa
 
 def _disk_full(*args, **kwargs):
     raise OSError("disk full")
+
+
+# What _acquire_at_bias writes before any analysis, as it lands on disk (one read, tag 0;
+# shot_index0 / shot_time_us0 are dropped by _disk_layout, shots_i/shots_q are SoftLinks).
+RAW_KEYS_ON_DISK = {
+    "read_indices",
+    "scheduled_rep_period_us",
+    "shot_average",
+    "timeseries_dt_us",
+    "gap_indices",
+    "i_raw0",
+    "q_raw0",
+    "shots_i",
+    "shots_q",
+    "shot_index",
+    "shot_time_us",
+}
+
+
+def _fit_breaks(*args, **kwargs):
+    raise np.linalg.LinAlgError("fit broke")
+
+
+def test_undriven_analysis_error_keeps_the_raw_shots(tmp_path, monkeypatch):
+    prog_cls, _ = _program_factory([], _undriven_shots)
+    monkeypatch.setattr(us_mod, "UndrivenSingleShotProgram", prog_cls)
+    monkeypatch.setattr(us_mod, "analyze_undriven_cloud", _fit_breaks)
+    exp = us_mod.UndrivenSingleShot(
+        path="Undriven", outerFolder=str(tmp_path) + "/", cfg={"shots": 400}, soc=_fake_soc()
+    )
+    with pytest.raises(np.linalg.LinAlgError, match="fit broke"):
+        exp.acquire()
+
+    i_ref, q_ref = _undriven_shots({})
+    with h5py.File(exp.fname, "r") as f:
+        assert set(f) == RAW_KEYS_ON_DISK
+        np.testing.assert_allclose(f["i_raw0"][()], i_ref[0][0], rtol=1e-6)
+        np.testing.assert_allclose(f["q_raw0"][()], q_ref[0][0], rtol=1e-6, atol=1e-7)
+        np.testing.assert_array_equal(f["shots_i"][()], f["i_raw0"][()])
+        assert f["scheduled_rep_period_us"][()] == 10.0
+        np.testing.assert_allclose(f["shot_time_us"][()], 10.0 * np.arange(400))
+        assert json.loads(f.attrs["config"])["shots"] == 400
+
+
+def test_undriven_sweep_analysis_error_keeps_the_raw_shots_of_that_bias(tmp_path, monkeypatch):
+    prog_cls, _ = _program_factory([], _undriven_shots)
+    monkeypatch.setattr(us_mod, "UndrivenSingleShotProgram", prog_cls)
+    real, n = us_mod.analyze_undriven_cloud, {"calls": 0}
+
+    def breaks_at_bias_1(*args, **kwargs):
+        n["calls"] += 1
+        if n["calls"] > 1:  # one call per bias (shot_average == 1)
+            _fit_breaks()
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(us_mod, "analyze_undriven_cloud", breaks_at_bias_1)
+    yoko = _FakeYoko(level=START_V)
+    exp = _undriven(tmp_path, yoko)
+    with pytest.raises(np.linalg.LinAlgError):
+        exp.acquire()
+    assert yoko.level == pytest.approx(START_V)
+
+    i_ref, _ = _undriven_shots({"current_voltage": 0.001})
+    with h5py.File(exp.fname, "r") as f:
+        assert f["sweep_completed"][()] == 1
+        assert {"V1_" + k for k in RAW_KEYS_ON_DISK} <= set(f)
+        assert not any(k.startswith("V1_ts_") for k in f)
+        np.testing.assert_allclose(f["V1_i_raw0"][()], i_ref[0][0], rtol=1e-6)
+
+
+def test_undriven_raw_save_failure_does_not_stop_the_acquisition(tmp_path, monkeypatch, capsys):
+    prog_cls, _ = _program_factory([], _undriven_shots)
+    monkeypatch.setattr(us_mod, "UndrivenSingleShotProgram", prog_cls)
+    monkeypatch.setattr(us_mod, "_write_disk_layout", _disk_full)
+    exp = us_mod.UndrivenSingleShot(
+        path="Undriven",
+        outerFolder=str(tmp_path) + "/",
+        cfg={"ts_bin_sizes": (1, 2)},
+        soc=_fake_soc(),
+    )
+    d = exp.acquire()["data"]
+    assert "ts_gamma_mean_hz0" in d and "i_raw0" in d
+    assert "raw-shot save failed" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("abort", [ValueError("readout broke"), KeyboardInterrupt()])

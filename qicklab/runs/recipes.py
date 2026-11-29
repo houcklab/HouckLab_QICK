@@ -454,6 +454,7 @@ _US = _Slot(
         ("Shots", "shots"),
         ("relax_delay", "relax_delay"),
         ("relax_delay_sweep", "relax_delay_sweep"),
+        ("readout_gain_sweep", "readout_gain_sweep"),
         ("min_separation_sigma", "min_separation_sigma"),
         ("average_shots", "average_shots"),
         ("bin_sizes", "bin_sizes"),
@@ -462,11 +463,35 @@ _US = _Slot(
         ("voltage_end", "voltage_end"),
         ("voltage_step", "voltage_step"),
         ("charge_settle_s", "charge_settle_s"),
+        ("charge_park_every", "charge_park_every"),
+        ("charge_park_shots", "charge_park_shots"),
+        ("pi_reference", "pi_reference"),
+        ("pi_reference_freq", "pi_reference_freq"),
+        ("charge_period_v", "charge_period_v"),
+        ("parity_hmm_max_pairs", "parity_hmm_max_pairs"),
+        ("live_rate", "live_rate"),
+        ("live_window_ms", "live_window_ms"),
+        ("live_history_s", "live_history_s"),
+        ("live_burst_llr", "live_burst_llr"),
+        ("live_burst_trace", "live_burst_trace"),
+        ("event_trigger_shot", "event_trigger_shot"),
+        ("event_trigger_every", "event_trigger_every"),
+        ("event_trigger_pin", "event_trigger_pin"),
+        ("event_trigger_width_us", "event_trigger_width_us"),
         ("Repeat", "repeat"),
         ("plotDisp", "plot_disp"),
     ),
     drop_none=frozenset(
         {
+            "event_trigger_shot",
+            "event_trigger_every",
+            "event_trigger_pin",
+            "event_trigger_width_us",
+            "live_rate",
+            "live_window_ms",
+            "live_history_s",
+            "live_burst_llr",
+            "live_burst_trace",
             "Shots",
             "relax_delay",
             "min_separation_sigma",
@@ -476,6 +501,11 @@ _US = _Slot(
             "voltage_end",
             "voltage_step",
             "charge_settle_s",
+            "charge_park_every",
+            "charge_park_shots",
+            "pi_reference_freq",
+            "charge_period_v",
+            "parity_hmm_max_pairs",
             "Repeat",
             "plotDisp",
         }
@@ -488,6 +518,7 @@ def undriven_single_shot(
     shots=1_000_000,
     relax_delay=300,
     relax_delay_sweep=None,
+    readout_gain_sweep=None,
     min_separation_sigma=2.0,
     average_shots=1,
     bin_sizes=(1, 2, 4, 8, 16, 32, 64),
@@ -496,6 +527,21 @@ def undriven_single_shot(
     voltage_end=0.05,
     voltage_step=0.005,
     charge_settle_s=1.0,
+    charge_park_every=None,
+    charge_park_shots=None,
+    pi_reference=False,
+    pi_reference_freq=None,
+    charge_period_v=None,
+    parity_hmm_max_pairs=None,
+    live_rate=None,
+    live_window_ms=None,
+    live_history_s=None,
+    live_burst_llr=None,
+    live_burst_trace=None,
+    event_trigger_shot=None,
+    event_trigger_every=None,
+    event_trigger_pin=None,
+    event_trigger_width_us=None,
     repeat=1,
     plot_disp=True,
 ):
@@ -503,11 +549,29 @@ def undriven_single_shot(
 
     shots; relax_delay [us] (None: the single_shot group's); relax_delay_sweep: relax_delay
     values [us], one acquisition (own files) each, swept inside every repeat pass and
-    replacing relax_delay (None: off); min_separation_sigma: blob
+    replacing relax_delay (None: off); readout_gain_sweep: readout gains [DAC units], likewise
+    one acquisition each, replacing the device readout gain (None: off; with relax_delay_sweep
+    the full grid, gain-major); min_separation_sigma: blob
     separation (combined sigma) to call two blobs; average_shots: consecutive shots averaged
     per time-series point; bin_sizes: rate-vs-averaging sweep. charge_sweep: one acquisition per
     bias np.arange(voltage_start, voltage_end, voltage_step) [V], charge_settle_s [s] after each
-    ramp. repeat: whole acquisitions back to back; plot_disp: show the last.
+    ramp. charge_park_every: N passes per tracking charge sweep over the same grid (own files,
+    charge_park_shots shots per bias, None: shots), after which the yoko parks at the bias with
+    the best blob separation x population balance (None: off; excludes charge_sweep; the start
+    bias is restored at the end). pi_reference: parity proof, a pi-pulsed readout after every undriven one (pi at
+    pi_reference_freq [MHz], None: the device f_ge), four-blob pair test, four-state HMM on the
+    first parity_hmm_max_pairs reps (None: 20000; 0: off) and, with charge_sweep, the splitting-vs-bias fit
+    checked against charge_period_v [V] (the 2e period; None: fitted freely).
+    live_rate: True opens the live-rate monitor, a window that shows the switching rate while
+    the shots stream in (fast window live_window_ms [ms], strip chart live_history_s [s], bursts
+    flagged above live_burst_llr [nats]; None: the monitor's 100 ms / 120 s / 15);
+    live_burst_trace=False skips the per-burst trace window (bursts are still flagged), which
+    otherwise costs the monitor 1-3 s per burst and can make the plot lag (None: on).
+    event_trigger_shot: pulse tProc marker pin event_trigger_pin (None: 1) for
+    event_trigger_width_us [us] (None: 1) 1 us after the readout of this shot (from 0) of every
+    acquisition, and of every event_trigger_every-th shot after it (None: once), to trigger an
+    external instrument; the live-rate monitor marks those shots (None: off).
+    repeat: whole acquisitions back to back; plot_disp: show the last.
     docs/experiments/undriven_single_shot.md
     """
     return _step("undriven_single_shot", locals())
