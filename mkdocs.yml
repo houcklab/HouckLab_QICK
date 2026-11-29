@@ -200,6 +200,7 @@ nav:
           - Modified Ramsey: experiments/modified_ramsey.md
           - Modified Ramsey control: experiments/modified_ramsey_control.md
           - Undriven single shot: experiments/undriven_single_shot.md
+          - Undriven readout optimizer: experiments/undriven_readout_optimize.md
           - Zero-span parity: experiments/zero_span_parity.md
   - Reference:
       - Parameters: parameters.md

@@ -1,0 +1,563 @@
+"""Undriven readout optimizer: the parity-blob separation over readout frequency x readout gain.
+
+One short undriven single-shot acquisition per (frequency, gain) point, scored by
+qicklab.analysis.uss_readout.score_uss_point (gated two-blob separation in blob sigma). The map is
+taken at the best-separated charge bias (a charge scan first). The offset charge drifts while the
+map is taken and that scales every point's separation alike, so a reference point (the working
+readout frequency and gain) is re-measured every `ref_every` points and the map is divided by it,
+interpolated in time; when the reference falls below `repark_below` of its best since the last
+park, the charge scan runs again. The recommendation is the argmax of the 3x3-smoothed relative
+map over the parity-like points; a charge scan there and an A/B/A comparison with the reference
+close the run. Nothing is written back. docs/experiments/undriven_readout_optimize.md
+"""
+
+import time
+import traceback
+
+import matplotlib.pyplot as plt
+import numpy as np
+
+from qicklab.analysis.uss_readout import (
+    PARITY_LIKE_MIN,
+    POINT_SCALARS,
+    interpolate_reference,
+    score_uss_point,
+)
+from qicklab.core.acquisition import acquire_with_retry
+from qicklab.core.experiment import ExperimentClass, h5_array, write_h5_provenance
+from qicklab.experiments.readout_optimize import (
+    SMOOTH_SIZE,
+    contrast_optimum_edges,
+    summarize_contrast_map,
+)
+from qicklab.experiments.undriven_single_shot import UndrivenSingleShotProgram
+from qicklab.hardware.yoko import ramp_to
+
+PLAN_KEYS = (
+    "freqs",
+    "gains",
+    "ref_freq",
+    "ref_gain",
+    "voltages",
+    "shots",
+    "charge_shots",
+    "settle_s",
+    "ref_every",
+    "repark_below",
+    "confirm_shots",
+    "shuffle",
+    "save_shots",
+)
+# per-point bookkeeping saved next to the POINT_SCALARS
+_POINT_EXTRA = ("t_s", "voltage", "segment", "period_us")
+_SCAN_KEYS = ("sep_sigma", "sep_err", "score", "w_minor", "slow_fraction", "spacing_iq",
+              "blob_sigma_iq", "t_s")  # fmt: skip
+_LOG = "[UndrivenReadoutOptimize]"
+
+
+class UndrivenReadoutOptimizeProgram(UndrivenSingleShotProgram):
+    """UndrivenSingleShotProgram under its own name: one optimizer point, the readout tone at the
+    cfg's pulse_freq / pulse_gain, no qubit pulse."""
+
+
+def check_plan(plan):
+    """The optimizer plan with its arrays as numpy arrays; ValueError on a missing key or an
+    empty grid. Built by qicklab.runs.single_shot.run_undriven_readout_optimize."""
+    missing = [k for k in PLAN_KEYS if k not in (plan or {})]
+    if missing:
+        raise ValueError(f"UndrivenReadoutOptimize plan misses {missing}")
+    out = dict(plan)
+    out["freqs"] = np.atleast_1d(np.asarray(plan["freqs"], dtype=float))
+    out["gains"] = np.atleast_1d(np.asarray(plan["gains"], dtype=int))
+    if out["freqs"].size == 0 or out["gains"].size == 0:
+        raise ValueError("UndrivenReadoutOptimize needs at least one frequency and one gain")
+    if plan["voltages"] is not None:
+        out["voltages"] = np.atleast_1d(np.asarray(plan["voltages"], dtype=float))
+        if out["voltages"].size == 0:
+            raise ValueError("UndrivenReadoutOptimize: empty charge grid (voltages)")
+    if int(plan["ref_every"]) < 1:
+        raise ValueError(f"ref_every must be >= 1 point, got {plan['ref_every']}")
+    return out
+
+
+class UndrivenReadoutOptimize(ExperimentClass):
+    """Readout frequency x gain map of the undriven parity-blob separation (see the module doc).
+
+    `plan` (check_plan): freqs [MHz], gains [DAC], the reference ref_freq / ref_gain, voltages
+    [V] of the charge scans (None: no scan, the bias stays put), shots per point, charge_shots per
+    bias, settle_s after each ramp, ref_every, repark_below, confirm_shots (0: no A/B/A), shuffle
+    (random point order), save_shots (raw shots of every acquisition, float32). The cfg is the
+    regime-B working config; every acquisition is a copy with its own pulse_freq / pulse_gain /
+    shots, and the saved cfg keeps the reference's. `yoko` is needed with voltages.
+    """
+
+    def __init__(
+        self,
+        soc=None,
+        soccfg=None,
+        path="",
+        outerFolder="",
+        prefix="data",
+        cfg=None,
+        config_file=None,
+        progress=None,
+        yoko=None,
+        plan=None,
+    ):
+        super().__init__(
+            soc=soc,
+            soccfg=soccfg,
+            path=path,
+            outerFolder=outerFolder,
+            prefix=prefix,
+            cfg=cfg,
+            config_file=config_file,
+            progress=progress,
+        )
+        self.plan = check_plan(plan)
+        if self.plan["voltages"] is not None and yoko is None:
+            raise ValueError("UndrivenReadoutOptimize: a charge scan (voltages) needs the yoko")
+        self.yoko = yoko
+        self._shots = {}
+
+    # -- acquisition ------------------------------------------------------------------------
+
+    def _acquire_point(self, freq, gain, shots, tag):
+        """One undriven acquisition at (freq, gain) and the current bias, scored; the shots go to
+        self._shots[tag] when save_shots."""
+        cfg = dict(self.cfg)
+        cfg["pulse_freq"] = float(freq)
+        cfg["pulse_gain"] = int(gain)
+        cfg["shots"] = int(shots)
+        progs = []
+
+        def make_prog():  # fresh program per attempt (stale-shot-counter retry)
+            progs.append(UndrivenReadoutOptimizeProgram(self.soccfg, dict(cfg)))
+            return progs[-1]
+
+        t_a = time.time()
+        shots_i, shots_q = acquire_with_retry(
+            make_prog, self.soc, label="UndrivenReadoutOptimize", load_pulses=True
+        )
+        t_b = time.time()
+        i = np.asarray(shots_i[0][0], dtype=float)
+        q = np.asarray(shots_q[0][0], dtype=float)
+        period = float(progs[-1].scheduled_rep_period_us())
+        res = score_uss_point(i, q, np.arange(i.size) * period)
+        res.update(
+            t_s=0.5 * (t_a + t_b) - self._t0,
+            voltage=np.nan if self._v is None else float(self._v),
+            segment=self._segment,
+            period_us=period,
+            freq=float(freq),
+            gain=int(gain),
+        )
+        if self.plan["save_shots"]:
+            self._shots[tag] = (i.astype(np.float32), q.astype(np.float32))
+        return res
+
+    def _charge_scan(self, freq, gain, label):
+        """Acquire at every bias of the charge grid at (freq, gain), then park the yoko at the bias
+        with the best separation x balance (the charge-tracking score); no two-blob bias keeps the
+        previous park. Returns the scan record."""
+        p = self.plan
+        volts = p["voltages"]
+        n = len(self._scans)
+        print(
+            f"\n{_LOG} charge scan {n} ({label}) at {freq:.4f} MHz, gain {int(gain)}: "
+            f"{volts.size} biases {volts[0] * 1e3:.3f} to {volts[-1] * 1e3:.3f} mV"
+        )
+        rows = []
+        for k, v in enumerate(volts):
+            ramp_to(self.yoko, float(v))
+            if p["settle_s"]:
+                time.sleep(p["settle_s"])
+            self._v = float(v)
+            r = self._acquire_point(freq, gain, p["charge_shots"], f"chg{n}_v{k}")
+            rows.append(r)
+            print(
+                f"    {v * 1e3:8.3f} mV: separation {r['sep_sigma']:5.2f} sigma, minority "
+                f"{r['w_minor']:.2f}, slow fraction {r['slow_fraction']:.2f}"
+            )
+        score = np.array([r["score"] for r in rows], dtype=float)
+        ok = np.isfinite(score) & (score > 0)
+        if ok.any():
+            best = int(np.argmax(np.where(ok, score, -np.inf)))
+            v_best = float(volts[best])
+            print(
+                f"{_LOG} parked at {v_best * 1e3:.3f} mV (separation "
+                f"{rows[best]['sep_sigma']:.2f} sigma)"
+            )
+        else:
+            best = -1
+            v_best = self._v_park if self._v_park is not None else self._v_home
+            print(f"{_LOG} no bias shows two blobs; staying at {v_best * 1e3:.3f} mV")
+        ramp_to(self.yoko, v_best)
+        if p["settle_s"]:
+            time.sleep(p["settle_s"])
+        self._v = self._v_park = v_best
+        scan = {"label": label, "freq": float(freq), "gain": int(gain), "voltages": volts}
+        scan.update({key: np.array([r[key] for r in rows], dtype=float) for key in _SCAN_KEYS})
+        scan.update(best_index=best, best_v=v_best)
+        self._scans.append(scan)
+        return scan
+
+    def _reference(self):
+        p = self.plan
+        r = self._acquire_point(p["ref_freq"], p["ref_gain"], p["shots"], f"ref{len(self._refs)}")
+        self._refs.append(r)
+        print(
+            f"    reference {p['ref_freq']:.4f} MHz / gain {p['ref_gain']}: separation "
+            f"{r['sep_sigma']:.2f} +/- {r['sep_err']:.2f} sigma (park {self._segment})"
+        )
+        return r
+
+    def _needs_repark(self, ref):
+        """The reference fell below repark_below of the best reference since the last park."""
+        seg = [r["sep_sigma"] for r in self._refs if r["segment"] == self._segment]
+        best = np.nanmax(seg) if np.any(np.isfinite(seg)) else np.nan
+        floor = self.plan["repark_below"] * best
+        return not (np.isfinite(ref["sep_sigma"]) and ref["sep_sigma"] >= floor)
+
+    def acquire(self, progress=False):
+        p = self.plan
+        freqs, gains = p["freqs"], p["gains"]
+        shape = (gains.size, freqs.size)
+        self._t0 = time.time()
+        self._v = self._v_park = None
+        self._v_home = float(self.yoko.query(":SOUR:LEV?")) if self.yoko is not None else None
+        self._segment = 0
+        self._refs, self._scans, self._confirm = [], [], {}
+        self._grid = {k: np.full(shape, np.nan) for k in (*POINT_SCALARS, *_POINT_EXTRA)}
+        order = [(r, c) for r in range(shape[0]) for c in range(shape[1])]
+        if p["shuffle"]:
+            order = [order[k] for k in np.random.default_rng(0).permutation(len(order))]
+        self._order = np.array([r * shape[1] + c for r, c in order], dtype=int)
+        self._n_done = 0
+        self.data = {"config": self.cfg, "data": {}}
+        try:
+            if p["voltages"] is not None:
+                self._charge_scan(p["ref_freq"], p["ref_gain"], "start")
+            print(f"\n{_LOG} map: {len(order)} points ({shape[0]} gains x {shape[1]} freqs)")
+            t_map = time.time()
+            self._reference()
+            for n, (r, c) in enumerate(order):
+                if n and n % p["ref_every"] == 0:
+                    ref = self._reference()
+                    if self._needs_repark(ref):
+                        if p["voltages"] is not None:
+                            print(f"{_LOG} reference below {p['repark_below']:.2f} of its best")
+                            self._charge_scan(p["ref_freq"], p["ref_gain"], f"re-park at {n}")
+                            self._segment += 1
+                            self._reference()
+                        else:
+                            print(f"{_LOG} WARNING: the reference dropped (no charge scan set)")
+                pt = self._acquire_point(freqs[c], gains[r], p["shots"], f"g{r}_f{c}")
+                for key in self._grid:
+                    self._grid[key][r, c] = pt[key]
+                self._n_done = n + 1
+                print(
+                    f"  [{n + 1}/{len(order)}] {freqs[c]:.4f} MHz, gain {gains[r]}: "
+                    f"separation {pt['sep_sigma']:5.2f} +/- {pt['sep_err']:.2f} sigma, minority "
+                    f"{pt['w_minor']:.2f}, slow fraction {pt['slow_fraction']:.2f}"
+                )
+                if n == 0:
+                    per = (time.time() - t_map) / 2  # reference + first point
+                    eta = per * len(order) * (1 + 1 / p["ref_every"])
+                    print(
+                        f"{_LOG} ~{per:.1f} s per acquisition: map done in ~{eta / 60:.0f} min "
+                        f"({time.strftime('%H:%M', time.localtime(time.time() + eta))})"
+                    )
+            self._reference()  # closing reference: every point is bracketed
+            self._confirm_stage(self._payload())
+            payload = self._payload() | self._confirm_payload()  # + the confirm charge scan
+        except BaseException as err:
+            self._save_partial(err)
+            raise
+        finally:
+            if self._v_home is not None:
+                ramp_to(self.yoko, self._v_home)
+        self.cfg["pulse_freq"], self.cfg["pulse_gain"] = float(p["ref_freq"]), int(p["ref_gain"])
+        self.data = {"config": self.cfg, "data": payload}
+        self._report(payload)
+        return self.data
+
+    def _confirm_stage(self, payload):
+        """Charge scan at the recommendation, then new / reference / new with confirm_shots."""
+        p = self.plan
+        f_best, g_best = payload["best_freq"], payload["best_gain"]
+        if not (p["confirm_shots"] > 0 and np.isfinite(f_best) and np.isfinite(g_best)):
+            return
+        g_best = int(g_best)
+        if p["voltages"] is not None:
+            self._charge_scan(f_best, g_best, "confirm")
+        cs = p["confirm_shots"]
+        print(f"\n{_LOG} confirm: recommendation, reference, recommendation ({cs} shots each)")
+        new_1 = self._acquire_point(f_best, g_best, cs, "confirm_new_1")
+        ref = self._acquire_point(p["ref_freq"], p["ref_gain"], cs, "confirm_ref")
+        new_2 = self._acquire_point(f_best, g_best, cs, "confirm_new_2")
+        self._confirm = {"new_1": new_1, "ref": ref, "new_2": new_2}
+
+    # -- results ----------------------------------------------------------------------------
+
+    def _payload(self):
+        """Every result array of the map so far (also on a partial save)."""
+        p = self.plan
+        d = {
+            "freqs": p["freqs"],
+            "gains": p["gains"],
+            "ref_freq": float(p["ref_freq"]),
+            "ref_gain": int(p["ref_gain"]),
+            "voltages": np.zeros(0) if p["voltages"] is None else p["voltages"],
+            "point_order": self._order,
+            "n_points_done": self._n_done,
+        }
+        for key, mat in self._grid.items():
+            d[key + "_mat"] = mat
+        for key in (*POINT_SCALARS, *_POINT_EXTRA):
+            d["ref_" + key] = np.array([r[key] for r in self._refs], dtype=float)
+        for n, scan in enumerate(self._scans):
+            d[f"chg{n}_label"] = scan["label"]
+            for key in ("freq", "gain", "voltages", "best_index", "best_v", *_SCAN_KEYS):
+                d[f"chg{n}_{key}"] = scan[key]
+        d["n_charge_scans"] = len(self._scans)
+
+        g = self._grid
+        ref = interpolate_reference(
+            g["t_s"], g["segment"], d["ref_t_s"], d["ref_sep_sigma"], d["ref_segment"]
+        )
+        ref_err = interpolate_reference(
+            g["t_s"], g["segment"], d["ref_t_s"], d["ref_sep_err"], d["ref_segment"]
+        )
+        with np.errstate(divide="ignore", invalid="ignore"):
+            ratio = g["sep_sigma"] / ref
+            rel = np.hypot(
+                np.nan_to_num(g["sep_err"] / g["sep_sigma"]), np.nan_to_num(ref_err / ref)
+            )
+        relative = bool(np.any(np.isfinite(ratio)))
+        objective = ratio if relative else g["sep_sigma"]
+        objective_err = np.abs(ratio) * rel if relative else g["sep_err"]
+        parity_like = np.nan_to_num(g["slow_fraction"], nan=-1.0) >= PARITY_LIKE_MIN
+        masked = np.where(parity_like, objective, np.nan)
+        mask_used = bool(np.any(np.isfinite(masked)))
+        if not mask_used:
+            masked = objective
+        summary = summarize_contrast_map(masked, objective_err, p["gains"], p["freqs"])
+        self._edges = contrast_optimum_edges(summary, p["gains"], p["freqs"])
+        d.update(
+            ref_interp_mat=ref,
+            ratio_mat=ratio,
+            objective=("separation relative to the reference" if relative else "separation"),
+            objective_mat=objective,
+            objective_err_mat=objective_err,
+            parity_like_mat=parity_like,
+            parity_mask_used=mask_used,
+            objective_smooth_mat=summary["fid_smooth_mat"],
+            tied_mask=summary["tied_mask"],
+            best_freq=summary["best_freq"],
+            best_gain=summary["best_gain"],
+            best_objective=summary["best_fid"],
+            best_objective_err=summary["best_fid_err"],
+            best_objective_smooth=summary["best_fid_smooth"],
+            median_objective_err=summary["median_fid_err"],
+        )
+        best = np.nan
+        if np.isfinite(summary["best_freq"]):
+            r = int(np.flatnonzero(p["gains"] == int(summary["best_gain"]))[0])
+            c = int(np.flatnonzero(p["freqs"] == summary["best_freq"])[0])
+            best = g["sep_sigma"][r, c]
+        d["best_sep_sigma"] = best
+        return d
+
+    def _confirm_payload(self):
+        c = self._confirm
+        if not c:
+            return {"confirm_done": False}
+        out = {"confirm_done": True}
+        for key in ("sep_sigma", "sep_err", "spacing_iq", "blob_sigma_iq", "across_sigma_iq",
+                    "voltage"):  # fmt: skip
+            out[f"confirm_new_{key}"] = np.array([c["new_1"][key], c["new_2"][key]])
+            out[f"confirm_ref_{key}"] = c["ref"][key]
+        out["confirm_gain_factor"] = float(
+            np.nanmean(out["confirm_new_sep_sigma"]) / out["confirm_ref_sep_sigma"]
+        )
+        return out
+
+    def _report(self, d):
+        p = self.plan
+        print(f"\n{_LOG} summary")
+        refs = d["ref_sep_sigma"]
+        print(
+            f"  reference {p['ref_freq']:.4f} MHz / gain {p['ref_gain']}: separation "
+            f"{np.nanmin(refs):.2f} to {np.nanmax(refs):.2f} sigma over {refs.size} checks, "
+            f"{d['n_charge_scans']} charge scans"
+        )
+        measured = np.isfinite(d["sep_sigma_mat"])
+        n_out = int(np.sum(measured & ~d["parity_like_mat"]))
+        if not d["parity_mask_used"]:
+            print(
+                f"  WARNING: no point is parity-like (slow fraction >= {PARITY_LIKE_MIN}; NaN: "
+                "no shot-to-shot correlation at all), so the recommendation uses every point"
+            )
+        elif n_out:
+            print(
+                f"  {n_out} point(s) left out of the recommendation as not parity-like (slow "
+                f"fraction < {PARITY_LIKE_MIN}: the split is mostly qubit |g>/|e>; or NaN: no "
+                "telegraph at all); marked x on the relative map"
+            )
+        if not np.isfinite(d["best_freq"]):
+            print("  no finite point in the map: no recommendation")
+            return
+        print(
+            f"  recommended (argmax of the {SMOOTH_SIZE}x{SMOOTH_SIZE}-smoothed {d['objective']}; "
+            f"NOT written back): {d['best_freq']:.4f} MHz, gain {int(d['best_gain'])}: "
+            f"{d['best_objective']:.2f} +/- {d['best_objective_err']:.2f} "
+            f"(separation {d['best_sep_sigma']:.2f} sigma); {int(np.sum(d['tied_mask']))} "
+            "point(s) tied within one standard error"
+        )
+        if self._edges:
+            print(
+                f"  WARNING: on the edge of the {' and '.join(self._edges)} range: extend the "
+                "sweep if the map still rises toward it"
+            )
+        if d["confirm_done"]:
+            new, ref = d["confirm_new_sep_sigma"], d["confirm_ref_sep_sigma"]
+            v = d["confirm_ref_voltage"]
+            where = f" at {v * 1e3:.3f} mV" if np.isfinite(v) else ""
+            print(
+                f"  confirm{where}: recommendation "
+                f"{new[0]:.2f} / {new[1]:.2f} sigma vs reference {ref:.2f} sigma "
+                f"(x{d['confirm_gain_factor']:.2f}); blob spacing x"
+                f"{np.nanmean(d['confirm_new_spacing_iq']) / d['confirm_ref_spacing_iq']:.2f}, "
+                f"blob width x"
+                f"{np.nanmean(d['confirm_new_blob_sigma_iq']) / d['confirm_ref_blob_sigma_iq']:.2f}"
+            )
+        print(
+            f"  device file: readout=Readout(freq={d['best_freq']:.4f}, gain={int(d['best_gain'])})"
+        )
+
+    def _save_partial(self, err):
+        """Save what was measured before `err` (h5 + json, no png), marked aborted; never raises."""
+        try:
+            print(f"{_LOG} aborted after {self._n_done} points ({err!r}); saving them")
+            self.cfg["aborted"] = repr(err)
+            self.data = {"config": self.cfg, "data": self._payload()}
+            self.save_data()
+            self.save_config()
+        except Exception:
+            traceback.print_exc()
+            print(f"{_LOG} partial save failed; re-raising the original error")
+
+    def save_data(self, data=None):
+        """The result arrays via h5_array, the raw shots (save_shots) as float32 shots_<tag>_i/q."""
+        if data is None:
+            data = self.data
+        print(f"Saving {self.fname}")
+        arrays = {k: h5_array(k, v) for k, v in data["data"].items()}
+        with self.datafile() as f:
+            for key, value in arrays.items():
+                f.add(key, value)
+            for tag, pair in getattr(self, "_shots", {}).items():
+                for part, arr in zip(("i", "q"), pair, strict=True):
+                    key = f"shots_{tag}_{part}"
+                    if key in f:
+                        del f[key]
+                    f.create_dataset(key, data=arr)
+            write_h5_provenance(f, self)
+
+    # -- figure -----------------------------------------------------------------------------
+
+    def display(self, data=None, plotDisp=False, figNum=1, **kwargs):
+        d = (data or self.data)["data"]
+        freqs, gains = np.asarray(d["freqs"], float), np.asarray(d["gains"], float)
+        while plt.fignum_exists(num=figNum):
+            figNum += 1
+        fig, axs = plt.subplots(2, 3, figsize=(18, 10), num=figNum)
+        df = freqs[1] - freqs[0] if freqs.size > 1 else 0.05
+        dg = gains[1] - gains[0] if gains.size > 1 else 100.0
+        extent = [freqs[0] - df / 2, freqs[-1] + df / 2, gains[0] - dg / 2, gains[-1] + dg / 2]
+        best = (float(d["best_freq"]), float(d["best_gain"]))
+
+        def show(ax, z, title, label):
+            im = ax.imshow(z, origin="lower", aspect="auto", extent=extent, interpolation="none")
+            fig.colorbar(im, ax=ax).set_label(label)
+            ax.plot(d["ref_freq"], d["ref_gain"], "o", mfc="none", mec="w", ms=11, mew=2)
+            if np.isfinite(best[0]):
+                ax.plot(*best, "*", color="tab:red", mec="k", ms=15)
+            ax.set_xlabel("readout frequency (MHz)")
+            ax.set_ylabel("readout gain (DAC)")
+            ax.set_title(title, fontsize=10)
+
+        show(axs[0, 0], d["sep_sigma_mat"], "two-blob separation (raw)", "separation (blob sigma)")
+        show(
+            axs[0, 1],
+            d["objective_mat"],
+            f"{d['objective']}\n(star: recommendation, circle: reference, x: qubit-like)",
+            "relative separation" if "relative" in d["objective"] else "separation (blob sigma)",
+        )
+        tied = np.asarray(d["tied_mask"], dtype=float)
+        if tied.shape[0] > 1 and tied.shape[1] > 1 and 0 < tied.sum() < tied.size:
+            axs[0, 1].contour(freqs, gains, tied, levels=[0.5], colors="w", linewidths=1)
+        qubit = np.isfinite(d["sep_sigma_mat"]) & ~np.asarray(d["parity_like_mat"], bool)
+        if qubit.any():
+            ff, gg = np.meshgrid(freqs, gains)
+            axs[0, 1].plot(ff[qubit], gg[qubit], "x", color="0.2", ms=7)
+        show(axs[1, 0], d["spacing_iq_mat"], "blob spacing (signal)", "IQ units")
+        show(axs[1, 1], d["blob_sigma_iq_mat"], "blob width along the axis (noise)", "IQ units")
+
+        ax = axs[0, 2]
+        for n in range(int(d["n_charge_scans"])):
+            v = np.asarray(d[f"chg{n}_voltages"]) * 1e3
+            ax.plot(
+                v,
+                d[f"chg{n}_sep_sigma"],
+                "o-",
+                ms=4,
+                label=f"{d[f'chg{n}_label']}: {float(d[f'chg{n}_freq']):.3f} MHz, "
+                f"gain {int(d[f'chg{n}_gain'])}",
+            )
+        if int(d["n_charge_scans"]):
+            ax.legend(fontsize=8)
+        ax.set_xlabel("charge bias (mV)")
+        ax.set_ylabel("separation (blob sigma)")
+        ax.set_title("charge scans (the park is the best separation x balance)", fontsize=10)
+
+        ax = axs[1, 2]
+        t = np.asarray(d["ref_t_s"]) / 60
+        ax.errorbar(t, d["ref_sep_sigma"], yerr=d["ref_sep_err"], fmt="o-", ms=4, label="reference")
+        t_map = np.asarray(d["t_s_mat"]).ravel() / 60
+        ax.plot(t_map, np.asarray(d["sep_sigma_mat"]).ravel(), ".", color="0.6", ms=3,
+                label="map points")  # fmt: skip
+        for n in range(1, int(d["n_charge_scans"])):
+            ax.axvline(float(np.nanmin(d[f"chg{n}_t_s"])) / 60, color="k", ls=":", lw=1)
+        ax.set_xlabel("time since start (min); dotted: charge scans")
+        ax.set_ylabel("separation (blob sigma)")
+        title = "reference drift"
+        if d.get("confirm_done"):
+            new = np.asarray(d["confirm_new_sep_sigma"])
+            title += (
+                f"\nconfirm: recommendation {new[0]:.2f} / {new[1]:.2f} vs reference "
+                f"{float(d['confirm_ref_sep_sigma']):.2f} sigma "
+                f"(x{float(d['confirm_gain_factor']):.2f})"
+            )
+        ax.set_title(title, fontsize=10)
+        ax.legend(fontsize=8)
+        for a in axs.ravel():
+            a.grid(alpha=0.25)
+
+        rec = (
+            f"recommended {best[0]:.4f} MHz, gain {int(best[1])}"
+            if np.isfinite(best[0])
+            else "no recommendation"
+        )
+        fig.suptitle(
+            f"{self.titlename}: undriven readout optimizer\nreference {float(d['ref_freq']):.4f} "
+            f"MHz / gain {int(d['ref_gain'])}; {rec}"
+        )
+        fig.tight_layout(rect=(0, 0, 1, 0.95))
+        plt.savefig(self.iname)
+        if plotDisp:
+            plt.show(block=True)
+            plt.pause(0.1)
+        else:
+            plt.close(fig)

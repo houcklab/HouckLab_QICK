@@ -11,6 +11,7 @@ from qicklab.core.experiment import finish
 from qicklab.experiments.readout_optimize import QubitPulseOpt_wSingleShotFF, ReadOpt_wSingleShotFF
 from qicklab.experiments.single_shot import SingleShotProgramFFMUX
 from qicklab.experiments.t1_single_shot import T1_SS
+from qicklab.experiments.undriven_readout_optimize import UndrivenReadoutOptimize
 from qicklab.experiments.undriven_single_shot import UndrivenSingleShot, best_charge_bias
 from qicklab.hardware.yoko import ramp_to
 
@@ -480,6 +481,101 @@ _SWEEP_COLUMNS = {
     "pulse_gain": ("readout gain", "readout gain [DAC]", "readout gain {}"),
     "relax_delay": ("relax_delay", "relax_delay [us]", "relax_delay {} us"),
 }
+
+
+def run_undriven_readout_optimize(ctx, USRO_params):
+    """Readout frequency x gain map of the undriven parity-blob separation, at the best charge bias.
+
+    The reference point is the working config's readout (Readout.freq / gain of the readout
+    qubit); the frequency grid is centered on freq_center (None: that freq). With charge_scan the
+    yoko returns to the bias the step started at, also on error or Ctrl-C. Everything is checked
+    before anything is acquired. Returns the data dict; the recommendation is printed, not
+    written back. Keys: docs/experiments/undriven_readout_optimize.md
+    """
+    overrides = {"shots": _whole(USRO_params["shots"], "shots", 1)}
+    if USRO_params["relax_delay"] is not None:
+        overrides["relax_delay"] = float(USRO_params["relax_delay"])
+    cfg = ctx.working_config(overrides)
+    ref_freq, ref_gain = float(cfg["pulse_freq"]), int(cfg["pulse_gain"])
+    center = ref_freq if USRO_params["freq_center"] is None else float(USRO_params["freq_center"])
+    span = float(USRO_params["freq_span"])
+    n_freq = _whole(USRO_params["freq_pts"], "freq_pts", 1)
+    if not span >= 0:
+        raise ValueError(f"freq_span must be >= 0 MHz, got {span}")
+    freqs = np.linspace(center - span / 2, center + span / 2, n_freq) if n_freq > 1 else [center]
+    gains = np.rint(
+        np.linspace(
+            float(USRO_params["gain_start"]),
+            float(USRO_params["gain_stop"]),
+            _whole(USRO_params["gain_pts"], "gain_pts", 1),
+        )
+    )
+    if not all(0 <= g <= GAIN_MAX for g in gains):
+        raise ValueError(f"readout gains must lie in 0..{GAIN_MAX} DAC units, got {gains.tolist()}")
+    if len(set(gains.tolist())) < gains.size:
+        raise ValueError(f"readout gains repeat after rounding to DAC units: {gains.tolist()}")
+    voltages = None
+    if USRO_params["charge_scan"]:
+        if ctx.yoko is None:
+            raise ValueError("charge_scan needs the charge yoko (ctx.yoko is None)")
+        voltages = _charge_grid(
+            USRO_params["voltage_start"], USRO_params["voltage_end"], USRO_params["voltage_step"]
+        )
+    charge_shots = USRO_params["charge_shots"]
+    repark_below = float(USRO_params["repark_below"])
+    if not 0 <= repark_below < 1:
+        raise ValueError(f"repark_below must be in [0, 1), got {repark_below}")
+    plan = {
+        "freqs": freqs,
+        "gains": gains.astype(int),
+        "ref_freq": ref_freq,
+        "ref_gain": ref_gain,
+        "voltages": voltages,
+        "shots": overrides["shots"],
+        "charge_shots": overrides["shots"]
+        if charge_shots is None
+        else _whole(charge_shots, "charge_shots", 1),
+        "settle_s": float(USRO_params["charge_settle_s"]),
+        "ref_every": _whole(USRO_params["ref_every"], "ref_every", 1),
+        "repark_below": repark_below,
+        "confirm_shots": _whole(USRO_params["confirm_shots"], "confirm_shots", 0),
+        "shuffle": bool(USRO_params["shuffle"]),
+        "save_shots": bool(USRO_params["save_shots"]),
+    }
+    inst = UndrivenReadoutOptimize(
+        path="UndrivenReadoutOptimize",
+        outerFolder=ctx.outerFolder,
+        cfg=cfg,
+        soc=ctx.soc,
+        soccfg=ctx.soccfg,
+        yoko=ctx.yoko if voltages is not None else None,
+        plan=plan,
+    )
+    data = UndrivenReadoutOptimize.acquire(inst)
+    finish(UndrivenReadoutOptimize, inst, data, plotDisp=USRO_params["plot_disp"])
+    return data
+
+
+def _whole(value, name, minimum):
+    """`value` as an int >= minimum; ValueError naming the keyword otherwise."""
+    if isinstance(value, bool) or not float(value) == int(value) or int(value) < minimum:
+        raise ValueError(f"{name} must be a whole number >= {minimum}, got {value!r}")
+    return int(value)
+
+
+def _charge_grid(start, end, step):
+    """np.arange(start, end, step) [V] of a charge scan, checked before the yoko moves."""
+    if step == 0:
+        raise ValueError("voltage_step must be non-zero")
+    v = np.arange(float(start), float(end), float(step))
+    if v.size == 0:
+        raise ValueError(
+            f"empty charge grid: voltage_start={start} voltage_end={end} voltage_step={step} "
+            "(check the step sign)"
+        )
+    if np.any(np.abs(v) > 10):
+        raise ValueError(f"charge grid exceeds +-10 V: {v.min()} to {v.max()}")
+    return v
 
 
 def run_readout_optimize(ctx, SS_R_params):

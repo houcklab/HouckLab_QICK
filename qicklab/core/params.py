@@ -422,6 +422,7 @@ STEP_FUNCTIONS = {
     "undriven_single_shot": "run_undriven_single_shot",
     "t1_single_shot": "run_t1_ss",
     "readout_optimize": "run_readout_optimize",
+    "undriven_readout_optimize": "run_undriven_readout_optimize",
     "qubit_optimize": "run_qubit_optimize",
     "active_reset_verify": "run_active_reset_verify",
     "modified_ramsey": "run_modified_ramsey",
@@ -927,6 +928,42 @@ _recipe("readout_optimize", "gain_start gain_stop gain_pts span trans_pts", own=
     "span":       ("MHz", "full width of the readout-frequency scan, centred on pulse_freq"),
     "trans_pts":  ("points", "readout frequency points"),
 })
+_recipe("undriven_readout_optimize",
+        "freq_span freq_pts freq_center gain_start gain_stop gain_pts shots relax_delay "
+        "charge_scan voltage_start voltage_end voltage_step charge_settle_s charge_shots "
+        "ref_every repark_below confirm_shots shuffle save_shots plot_disp", own={
+    "freq_span":       ("MHz", "full width of the readout-frequency grid, centered on freq_center"),
+    "freq_pts":        ("points", "readout frequency points"),
+    "freq_center":     ("MHz", "centre of the readout-frequency grid", "runs",
+                        "None: the readout qubit's Readout.freq (the reference point)"),
+    "gain_start":      ("DAC units", "first readout gain of the grid"),
+    "gain_stop":       ("DAC units", "last readout gain of the grid (included)"),
+    "gain_pts":        ("points", "readout gain points (rounded to whole DAC units)"),
+    "shots":           ("shots", "undriven single shots per map point and per reference"),
+    "relax_delay":     ("us", "wait after each shot before the next", "runs",
+                        "None: the single_shot group's relax_delay"),
+    "charge_scan":     ("flag", "park at the best-separated bias of the voltage_* grid first, "
+                        "again when the reference drops, and at the recommendation", "runs",
+                        "False: the bias stays where the session put it"),
+    "voltage_start":   ("V", "first bias of the charge scans, np.arange(voltage_start, "
+                        "voltage_end, voltage_step)", "runs", "cover >= one 2e period"),
+    "voltage_end":     ("V", "end of the charge-scan grid (excluded)"),
+    "voltage_step":    ("V", "step of the charge-scan grid"),
+    "charge_settle_s": ("s", "wait after each bias ramp"),
+    "charge_shots":    ("shots", "shots per bias of a charge scan", "runs", "None: shots"),
+    "ref_every":       ("points", "map points between two measurements of the reference point "
+                        "(the device readout freq and gain)", "runs",
+                        "the map is divided by the reference, interpolated in time"),
+    "repark_below":    ("1", "repeat the charge scan when the reference separation falls below "
+                        "this fraction of its best since the last park", "runs",
+                        "needs charge_scan"),
+    "confirm_shots":   ("shots", "shots of each of the recommendation / reference / "
+                        "recommendation acquisitions that close the run", "runs", "0: no confirm"),
+    "shuffle":         ("flag", "measure the map points in a random (seeded) order, so a slow "
+                        "drift does not paint a gradient along an axis"),
+    "save_shots":      ("flag", "save the raw shots of every acquisition (float32) in the h5"),
+    "plot_disp":       ("flag", "show the result figure (blocks until closed)"),
+})
 _recipe("qubit_optimize", "q_gain_span q_gain_pts q_freq_span q_freq_pts number_of_pulses", own={
     "q_gain_span":      ("DAC units", "half-width of the qubit-gain scan around the pi gain"),
     "q_gain_pts":       ("points", "qubit gain points"),
@@ -1174,7 +1211,7 @@ _CFG = (
      "AveragerProgram reads it at construction"),
     ("reps", "cfg:single_shot", "shots", "single shots, one IQ point each", "experiments",
      "ActiveResetVerify ChargeDispersionQuasiCW ModifiedRamsey T1_SS UndrivenSingleShot "
-     "ZeroSpanParity " + _SS_OPT,
+     "UndrivenReadoutOptimize ZeroSpanParity " + _SS_OPT,
      "single-shot programs set it from shots; ZeroSpanParity from reps_per_chunk"),
     ("rounds", "cfg", "1", "software repeats of the program, averaged in Python",
      "experiments", _but("ConstantTwoTone", "SingleTone"),
@@ -1458,6 +1495,9 @@ UNREACHED_CLASSES = {
     "ChargeDispersion": ("charge_dispersion.py", "ChargeDispersionProgram",
                          "run_charge_dispersion_ramsey: RunChargeDispersionRamsey raises "
                          "KeyError 'df' before the class is built"),
+    "UndrivenReadoutOptimize": ("undriven_readout_optimize.py", "UndrivenReadoutOptimizeProgram",
+                                "added 2026-11 after the golden was frozen: no regression label "
+                                "runs undriven_readout_optimize"),
 }
 _UNREACHED_READS = {
     # class: the cfg keys it reads in their plain "cfg" meaning (its cfg:<variant> and
@@ -1470,6 +1510,10 @@ _UNREACHED_READS = {
     "ChargeDispersion": (
         "res_ch qubit_ch ro_chs nqz qubit_nqz pulse_freq pulse_gain length readout_length "
         "adc_trig_offset res_phase f_ge pi2_gain sigma df reps rounds soft_avgs relax_delay"),
+    # its program is UndrivenSingleShotProgram's (reps in the cfg:single_shot meaning)
+    "UndrivenReadoutOptimize": (
+        "res_ch ro_chs nqz pulse_freq pulse_gain length readout_length adc_trig_offset "
+        "res_phase rounds soft_avgs relax_delay shots aborted"),
 }
 for _cls, _cfg_keys in _UNREACHED_READS.items():
     for _key in _cfg_keys.split():

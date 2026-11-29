@@ -87,6 +87,7 @@ consecutive steps differ in regime. Details in
 | undriven_single_shot | `UndrivenSingleShot` | B | IQ clouds and switching with no qubit drive | [undriven_single_shot.md](undriven_single_shot.md) |
 | t1_single_shot | `T1_SS` | B | Single-shot (thresholded) T1 | [t1_single_shot.md](t1_single_shot.md) |
 | readout_optimize | `ReadOpt_wSingleShotFF` | B | Readout gain x frequency map | [readout_optimize.md](readout_optimize.md) |
+| undriven_readout_optimize | `UndrivenReadoutOptimize` | B | Undriven parity-blob separation over readout freq x gain, at the best charge park | [undriven_readout_optimize.md](undriven_readout_optimize.md) |
 | qubit_optimize | `QubitPulseOpt_wSingleShotFF` | B | Qubit gain x frequency map | [qubit_optimize.md](qubit_optimize.md) |
 | auto_coherence | `QubitSpecSliceFF`, `AmplitudeRabiFF`, `SingleShotProgramFFMUX`, `T1FF`, `T2R`, `T2EMUX` | B | Automated calibration, then T1/T2R/T2E | [auto_coherence.md](auto_coherence.md) |
 | zero_span_parity | `ZeroSpanParity` | B | Zero-span two-tone parity switching | [zero_span_parity.md](zero_span_parity.md) |

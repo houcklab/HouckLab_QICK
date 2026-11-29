@@ -55,6 +55,7 @@ CANONICAL = {  # design.md "Device / session layer": step -> regime
     "undriven_single_shot": "B",
     "t1_single_shot": "B",
     "readout_optimize": "B",
+    "undriven_readout_optimize": "B",
     "qubit_optimize": "B",
     "active_reset_verify": "A",
     "modified_ramsey": "A",

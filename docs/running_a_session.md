@@ -260,6 +260,7 @@ tone keeps playing otherwise ([cw_tones](experiments/cw_tones.md#stray-tone-haza
 | `undriven_single_shot` | UndrivenSingleShot | `UndrivenSingleShot` | B | single_shot |
 | `t1_single_shot` | T1_SS, SingleShotProgramFFMUX | `T1SS`, `SingleShot` | B | single_shot |
 | `readout_optimize` | ReadOpt_wSingleShotFF | `SingleShot_OptReadout` | B | |
+| `undriven_readout_optimize` | UndrivenReadoutOptimize | `UndrivenReadoutOptimize` | B | |
 | `qubit_optimize` | QubitPulseOpt_wSingleShotFF | `SingleShot_OptQubit` | B | single_shot |
 | `auto_coherence` | (orchestrator) | `AutoCoherence/run_<timestamp>/auto-*` | B | |
 | `zero_span_parity` | ZeroSpanParity, QubitSpecSliceFF, SingleShotProgramFFMUX | `ZeroSpanParity`, `ZeroSpanParity/ZeroSpanParity_Spec` | B | |

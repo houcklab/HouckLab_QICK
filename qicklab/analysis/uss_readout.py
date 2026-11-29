@@ -1,0 +1,157 @@
+"""Readout quality of one undriven single-shot record: the parity-blob separation and its parts.
+
+`score_uss_point` is the number the undriven readout optimizer maximizes
+(qicklab.experiments.undriven_readout_optimize, docs/experiments/undriven_readout_optimize.md):
+the two-blob separation in units of the mean blob sigma after the readout-dropout gate, the same
+number the charge tracking and the trace figure use (telegraph_trace.trace_point_quality). Next
+to it come the pieces that tell a signal loss from a noise gain (blob spacing and blob width in
+IQ units, the across-axis noise floor), a block standard error, and `slow_fraction`, which tells
+a parity split (ms dwell) from a qubit |g>/|e> split (T1 ~0.2 ms) without a pi pulse.
+"""
+
+import numpy as np
+
+from qicklab.analysis.telegraph_trace import fit_two_blobs_1d, trace_point_quality
+
+# slow_fraction lag: long against the qubit's thermal |e> excursions (T1 ~0.2 ms on nucell, so
+# their correlation is ~e^-2.5 here) and short against the parity dwell (~3 ms at ~350 Hz).
+PARITY_LAG_US = 500.0
+# Below this slow_fraction the blob split is mostly qubit-like (a parity split at <= ~1 kHz
+# gives >= 0.4 at the 500 us lag, a pure |g>/|e> split ~0.1).
+PARITY_LIKE_MIN = 0.35
+# Contiguous blocks of the record fitted on their own for the separation's standard error.
+N_BLOCKS = 4
+
+# the float entries of score_uss_point's dict, in a fixed order (the optimizer's map names)
+POINT_SCALARS = (
+    "sep_sigma",
+    "sep_err",
+    "balance",
+    "score",
+    "w_minor",
+    "spacing_iq",
+    "blob_sigma_iq",
+    "across_sigma_iq",
+    "center_i",
+    "center_q",
+    "slow_fraction",
+    "kept_fraction",
+)
+
+
+def slow_fraction(z, keep, dt_us, lag_us=PARITY_LAG_US):
+    """Autocovariance of the projection at `lag_us` over that at one shot, kept shot pairs only.
+
+    White readout noise drops out of both (it is uncorrelated from shot to shot), so this is the
+    share of the blob split that survives `lag_us`: ~exp(-2 Gamma lag) for a parity telegraph
+    (~0.7 at Gamma 350 Hz and 500 us), ~exp(-lag / T1) for a qubit |g>/|e> split. NaN when the
+    record shows no correlated variance (C(1 shot) below 2 % of the variance) or is too short.
+    """
+    z = np.asarray(z, dtype=float)
+    keep = np.asarray(keep, dtype=bool) & np.isfinite(z)
+    if not (dt_us > 0) or keep.sum() < 100:
+        return np.nan
+    lag = max(2, int(round(lag_us / dt_us)))
+    if z.size <= 4 * lag:
+        return np.nan
+    x = np.where(keep, z - z[keep].mean(), 0.0)
+    var = float(np.mean(x[keep] ** 2))
+
+    def autocov(k):
+        both = keep[:-k] & keep[k:]
+        return float(np.sum(x[:-k] * x[k:]) / both.sum()) if both.any() else np.nan
+
+    c1 = autocov(1)
+    if not (var > 0 and c1 > 0.02 * var):
+        return np.nan
+    return autocov(lag) / c1
+
+
+def block_separation_error(z, keep, n_blocks=N_BLOCKS):
+    """Standard error of the two-blob separation from `n_blocks` contiguous blocks of the kept
+    shots (each fitted on its own); NaN when fewer than two blocks give a fit. It includes the
+    drift of the separation within the record, which a per-fit error would not."""
+    zk = np.asarray(z, dtype=float)[np.asarray(keep, dtype=bool)]
+    seps = []
+    for block in np.array_split(zk, n_blocks):
+        fit = fit_two_blobs_1d(block)
+        if fit is None:
+            continue
+        mu, sd, _ = fit
+        sig = float(np.mean(sd))
+        if sig > 0:
+            seps.append(abs(mu[1] - mu[0]) / sig)
+    if len(seps) < 2:
+        return np.nan
+    return float(np.std(seps, ddof=1) / np.sqrt(len(seps)))
+
+
+def score_uss_point(i_shots, q_shots, t_us, n_blocks=N_BLOCKS, lag_us=PARITY_LAG_US):
+    """Readout quality of one undriven record (all shots used); never raises.
+
+    Returns a dict of floats (NaN where undefined): sep_sigma (gated two-blob separation in mean
+    blob sigma, trace_point_quality's), sep_err (block standard error), balance (4 w0 w1), score
+    (sep_sigma x balance, the charge-tracking score), w_minor (smaller blob weight), spacing_iq
+    and blob_sigma_iq (blob spacing and mean blob width along the blob axis, IQ units),
+    across_sigma_iq (spread across the axis: the noise floor), center_i / center_q (median IQ of
+    the kept shots), slow_fraction (see slow_fraction), kept_fraction (readout-dropout gate),
+    and modulated (bool: the gate found the dropout line).
+    """
+    out = {k: np.nan for k in POINT_SCALARS}
+    out["modulated"] = False
+    try:
+        i = np.asarray(i_shots, dtype=float).ravel()
+        q = np.asarray(q_shots, dtype=float).ravel()
+        t = np.asarray(t_us, dtype=float).ravel()
+        qual = trace_point_quality(i, q, t, max_shots=max(i.size, 1))
+        keep = qual["keep"]
+        out["kept_fraction"] = float(qual["kept_fraction"])
+        out["modulated"] = bool(qual["modulated"])
+        if np.all(np.isfinite(qual["center"])):
+            out["center_i"], out["center_q"] = (float(v) for v in qual["center"])
+            axis = qual["axis"]
+            across = (i[keep] - qual["center"][0]) * -axis[1] + (
+                q[keep] - qual["center"][1]
+            ) * axis[0]
+            out["across_sigma_iq"] = float(np.std(across))
+        sep = float(qual["separation_sigma"])
+        if not np.isfinite(sep):
+            return out
+        w = np.asarray(qual["weights"], dtype=float)
+        out.update(
+            sep_sigma=sep,
+            balance=float(4 * w[0] * w[1]),
+            score=float(qual["score"]),
+            w_minor=float(w.min()),
+            blob_sigma_iq=float(qual["proj_sigma"]),
+            spacing_iq=float(sep * qual["proj_sigma"]),
+        )
+        dt = float(np.median(np.diff(t[: min(t.size, 1000)]))) if t.size > 1 else np.nan
+        out["slow_fraction"] = slow_fraction(qual["z"], keep, dt, lag_us)
+        out["sep_err"] = block_separation_error(qual["z"], keep, n_blocks)
+    except Exception as err:  # one bad point must not end a long scan
+        print(f"[score_uss_point] scoring failed ({err!r}); point left NaN")
+    return out
+
+
+def interpolate_reference(t, segment, ref_t, ref_value, ref_segment):
+    """The reference value at each point's time, linear between the references of the point's
+    own segment (held flat outside them); NaN for a point whose segment has no finite reference.
+
+    A segment is the stretch between two charge parks: the reference jumps at a re-park, so it
+    must not be interpolated across one.
+    """
+    t = np.asarray(t, dtype=float)
+    segment = np.asarray(segment)
+    ref_t = np.asarray(ref_t, dtype=float)
+    ref_value = np.asarray(ref_value, dtype=float)
+    ref_segment = np.asarray(ref_segment)
+    out = np.full(t.shape, np.nan)
+    for s in np.unique(segment):
+        sel = (ref_segment == s) & np.isfinite(ref_value) & np.isfinite(ref_t)
+        if not sel.any():
+            continue
+        order = np.argsort(ref_t[sel])
+        pts = segment == s
+        out[pts] = np.interp(t[pts], ref_t[sel][order], ref_value[sel][order])
+    return out

@@ -1,0 +1,279 @@
+"""Hardware-free tests: the undriven readout optimizer (undriven_readout_optimize).
+
+The point score (qicklab.analysis.uss_readout) must recover a known blob separation, tell a parity
+telegraph (ms dwell) from a qubit |g>/|e> split (T1 ~0.2 ms), and the optimizer, run on a fake
+board whose separation is A(charge) x B(frequency, gain), must park at the best charge, find the
+(frequency, gain) optimum, re-park when the offset charge jumps, and restore the yoko.
+See docs/experiments/undriven_readout_optimize.md.
+
+    python -m pytest tests/test_undriven_readout_optimize.py
+"""
+
+import os
+import types
+
+import h5py
+import numpy as np
+import pytest
+
+import qicklab.experiments.undriven_readout_optimize as uro
+import qicklab.hardware.yoko as yoko_mod
+from qicklab.analysis.uss_readout import (
+    PARITY_LIKE_MIN,
+    interpolate_reference,
+    score_uss_point,
+    slow_fraction,
+)
+from qicklab.runs import recipes as R
+from qicklab.runs import single_shot
+
+DT_US = 35.0
+SIGMA = 0.1
+
+
+def _states(n, rate_up_hz, rate_down_hz, rng):
+    """Two-state telegraph sampled every DT_US: exponential dwells, rate_up leaves state 0."""
+    s = np.empty(n, np.int8)
+    p1 = rate_up_hz / (rate_up_hz + rate_down_hz)
+    cur, pos = int(rng.random() < p1), 0
+    while pos < n:
+        rate = rate_up_hz if cur == 0 else rate_down_hz
+        dwell = max(1, int(round(rng.exponential(1e6 / rate / DT_US))))
+        s[pos : pos + dwell] = cur
+        pos, cur = pos + dwell, 1 - cur
+    return s
+
+
+def _record(n, sep_sigma, rate_up_hz=350.0, rate_down_hz=350.0, seed=0, noise=SIGMA):
+    rng = np.random.default_rng(seed)
+    s = _states(n, rate_up_hz, rate_down_hz, rng)
+    i = 1.0 + (s - 0.5) * sep_sigma * SIGMA + rng.normal(0, noise, n)
+    q = 0.5 + rng.normal(0, noise, n)
+    return i, q, np.arange(n) * DT_US
+
+
+# ---------------------------------------------------------------- the point score
+
+
+def test_score_recovers_the_separation_and_its_parts():
+    out = score_uss_point(*_record(200_000, 3.0))
+    assert out["sep_sigma"] == pytest.approx(3.0, abs=0.25)
+    assert 0 < out["sep_err"] < 0.2
+    assert out["balance"] > 0.9 and out["w_minor"] > 0.4
+    assert out["spacing_iq"] == pytest.approx(3.0 * SIGMA, rel=0.1)
+    assert out["blob_sigma_iq"] == pytest.approx(SIGMA, rel=0.1)
+    assert out["across_sigma_iq"] == pytest.approx(SIGMA, rel=0.05)
+    assert out["center_i"] == pytest.approx(1.0, abs=0.05)
+    assert not out["modulated"] and out["kept_fraction"] == 1.0
+
+
+def test_noise_and_signal_show_up_in_different_parts():
+    """Half the signal and twice the noise both halve the separation; the parts tell them apart."""
+    signal = score_uss_point(*_record(200_000, 1.5, seed=1))  # spacing 0.15, width 0.1
+    noise = score_uss_point(*_record(200_000, 3.0, seed=1, noise=2 * SIGMA))  # 0.6 / 0.2
+    assert signal["sep_sigma"] == pytest.approx(noise["sep_sigma"], abs=0.3)
+    assert signal["across_sigma_iq"] == pytest.approx(SIGMA, rel=0.05)
+    assert noise["across_sigma_iq"] == pytest.approx(2 * SIGMA, rel=0.05)
+
+
+def test_slow_fraction_tells_parity_from_qubit():
+    parity = score_uss_point(*_record(200_000, 3.0, seed=2))
+    # thermal |e>: T1 180 us, P(e) 0.23
+    down = 1e6 / 180.0
+    qubit = score_uss_point(*_record(200_000, 3.0, down * 0.23 / 0.77, down, seed=2))
+    assert 0.55 < parity["slow_fraction"] < 0.9  # exp(-700/s * 455 us) = 0.73
+    assert qubit["slow_fraction"] < 0.2 < PARITY_LIKE_MIN
+    assert np.isnan(
+        slow_fraction(np.random.default_rng(0).normal(size=50_000), np.ones(50_000, bool), DT_US)
+    )
+
+
+def test_score_never_raises():
+    out = score_uss_point(np.zeros(10), np.zeros(10), np.arange(10.0))
+    assert np.isnan(out["sep_sigma"]) and np.isnan(out["slow_fraction"])
+
+
+def test_reference_is_interpolated_within_its_own_park():
+    t = np.array([1.0, 2.0, 5.0, 6.0])
+    seg = np.array([0, 0, 1, 1])
+    ref = interpolate_reference(t, seg, [0.0, 3.0, 4.0, 7.0], [3.0, 2.0, 1.0, 1.0], [0, 0, 1, 1])
+    assert ref == pytest.approx([3.0 - 1 / 3, 3.0 - 2 / 3, 1.0, 1.0])
+    assert np.isnan(interpolate_reference([1.0], [2], [0.0], [3.0], [0])[0])
+
+
+# ---------------------------------------------------------------- the optimizer on a fake board
+
+F_REF, G_REF = 6842.1, 1500
+F_OPT, G_OPT, V_OPT, PERIOD_V = F_REF + 0.2, 2000, 0.003, 0.008
+
+
+class _Board:
+    """sep = 4 A(V) B(f, g): A = |cos(pi (V - v0) / PERIOD_V)|, B peaks (1) at F_OPT, G_OPT."""
+
+    v0 = V_OPT
+    jump_after = None  # acquisitions after which the offset charge jumps by a quarter period
+    n = 0
+    yoko = None
+
+
+class _Yoko:
+    def __init__(self, level=0.0005):
+        self.level = level
+
+    def query(self, cmd):
+        return repr(self.level)
+
+    def write(self, cmd):
+        self.level = float(cmd.split()[1])
+
+
+def _sep(f, g, v):
+    a = abs(np.cos(np.pi * (v - _Board.v0) / PERIOD_V))
+    x = g / G_OPT
+    b = 2 * x / (1 + x**2) * np.exp(-(((f - F_OPT) / 0.3) ** 2))
+    return 4 * a * b
+
+
+class _Prog:
+    def __init__(self, soccfg, cfg):
+        self.cfg = cfg
+
+    def acquire(self, soc, load_pulses=True):
+        _Board.n += 1
+        if _Board.jump_after is not None and _Board.n == _Board.jump_after:
+            _Board.v0 += PERIOD_V / 2  # a node moves onto the park
+        sep = _sep(self.cfg["pulse_freq"], self.cfg["pulse_gain"], _Board.yoko.level)
+        i, q, _ = _record(int(self.cfg["shots"]), sep, seed=_Board.n)
+        return [[i]], [[q]]
+
+    def scheduled_rep_period_us(self):
+        return DT_US
+
+
+@pytest.fixture
+def board(monkeypatch):
+    _Board.v0, _Board.jump_after, _Board.n, _Board.yoko = V_OPT, None, 0, _Yoko()
+    monkeypatch.setattr(uro, "UndrivenReadoutOptimizeProgram", _Prog)
+    monkeypatch.setattr(yoko_mod.time, "sleep", lambda s: None)
+    return _Board
+
+
+def _ctx(tmp_path, yoko):
+    base = {"pulse_freq": F_REF, "pulse_gain": G_REF, "relax_delay": 20.0, "readout_length": 15}
+    return types.SimpleNamespace(
+        outerFolder=str(tmp_path) + "/",
+        soc=types.SimpleNamespace(stop_tproc=lambda: None),
+        soccfg=None,
+        yoko=yoko,
+        working_config=lambda o=None: base | (o or {}),
+    )
+
+
+def _params(**kw):
+    (p,) = R.undriven_readout_optimize(
+        **{
+            "freq_span": 1.2,
+            "freq_pts": 7,
+            "gain_start": 1000,
+            "gain_stop": 3000,
+            "gain_pts": 5,
+            "shots": 20_000,
+            "voltage_start": 0.0,
+            "voltage_end": 0.008,
+            "voltage_step": 0.001,
+            "charge_settle_s": 0,
+            "ref_every": 5,
+            "confirm_shots": 40_000,
+            "plot_disp": False,
+            **kw,
+        }
+    ).arguments({})
+    return p
+
+
+def test_finds_the_optimum_parks_at_the_best_charge_and_restores(board, tmp_path, capsys):
+    ctx = _ctx(tmp_path, board.yoko)
+    data = single_shot.run_undriven_readout_optimize(ctx, _params())
+    d = data["data"]
+    assert d["best_freq"] == pytest.approx(F_OPT, abs=0.21)  # grid step 0.2 MHz
+    assert d["best_gain"] in (1500, 2000, 2500)  # B within 4 % of its peak there
+    assert d["chg0_best_v"] == pytest.approx(V_OPT, abs=0.001)
+    assert d["n_charge_scans"] == 2 and d["chg1_label"] == "confirm"
+    assert d["confirm_gain_factor"] > 1.4  # 4.0 / 2.46 at the best charge
+    assert board.yoko.level == 0.0005  # restored
+    assert data["config"]["pulse_freq"] == F_REF and data["config"]["pulse_gain"] == G_REF
+    # relative map: the reference interpolates to ~1 at the reference point itself
+    assert np.nanmedian(d["ref_interp_mat"]) == pytest.approx(_sep(F_REF, G_REF, V_OPT), rel=0.15)
+    out = capsys.readouterr().out
+    assert "device file: readout=Readout(freq=" in out
+    folder = tmp_path / "UndrivenReadoutOptimize"
+    files = os.listdir(folder / os.listdir(folder)[0])
+    h5 = next(f for f in files if f.endswith(".h5"))
+    assert any(f.endswith(".png") for f in files) and any(f.endswith(".json") for f in files)
+    with h5py.File(folder / os.listdir(folder)[0] / h5, "r") as f:
+        assert f["shots_g0_f0_i"].dtype == np.float32 and f["shots_g0_f0_i"].size == 20_000
+        assert f["sep_sigma_mat"].shape == (5, 7) and "provenance" in f.attrs
+
+
+def test_reparks_when_the_offset_charge_jumps(board, tmp_path, capsys):
+    board.jump_after = 8 + 1 + 12  # start scan, first reference, then 12 map points
+    data = single_shot.run_undriven_readout_optimize(_ctx(tmp_path, board.yoko), _params())
+    d = data["data"]
+    assert d["n_charge_scans"] == 3 and d["chg1_label"].startswith("re-park")
+    assert d["chg1_best_v"] == pytest.approx(V_OPT + PERIOD_V / 2, abs=0.001)
+    assert set(np.unique(d["ref_segment"])) == {0.0, 1.0}
+    # the relative map survives the jump
+    assert d["best_freq"] == pytest.approx(F_OPT, abs=0.21)
+
+
+def test_without_charge_scan_the_yoko_is_not_needed(board, tmp_path):
+    board.v0 = board.yoko.level = 0.0  # session bias already at the best charge
+    data = single_shot.run_undriven_readout_optimize(
+        _ctx(tmp_path, None), _params(charge_scan=False, confirm_shots=0)
+    )
+    d = data["data"]
+    assert d["n_charge_scans"] == 0 and not d["confirm_done"]
+    assert d["best_freq"] == pytest.approx(F_OPT, abs=0.21)
+
+
+@pytest.mark.parametrize(
+    ("kw", "match"),
+    [
+        ({"freq_pts": 0}, "freq_pts"),
+        ({"gain_stop": 40000}, "0..32767"),
+        ({"gain_start": 1000, "gain_stop": 1001, "gain_pts": 5}, "repeat"),
+        ({"voltage_step": 0}, "non-zero"),
+        ({"voltage_step": -0.001}, "empty charge grid"),
+        ({"repark_below": 1.2}, "repark_below"),
+        ({"ref_every": 0}, "ref_every"),
+    ],
+)
+def test_bad_settings_raise_before_acquiring(board, tmp_path, kw, match):
+    with pytest.raises(ValueError, match=match):
+        single_shot.run_undriven_readout_optimize(_ctx(tmp_path, board.yoko), _params(**kw))
+    assert board.n == 0 and board.yoko.level == 0.0005
+
+
+def test_charge_scan_needs_the_yoko(board, tmp_path):
+    with pytest.raises(ValueError, match="yoko"):
+        single_shot.run_undriven_readout_optimize(_ctx(tmp_path, None), _params())
+
+
+def test_abort_saves_the_points_and_restores_the_bias(board, tmp_path, monkeypatch):
+    real = _Prog.acquire
+
+    def boom(self, soc, load_pulses=True):
+        if _Board.n == 14:
+            raise KeyboardInterrupt
+        return real(self, soc, load_pulses)
+
+    monkeypatch.setattr(_Prog, "acquire", boom)
+    with pytest.raises(KeyboardInterrupt):
+        single_shot.run_undriven_readout_optimize(_ctx(tmp_path, board.yoko), _params())
+    assert board.yoko.level == 0.0005
+    folder = tmp_path / "UndrivenReadoutOptimize"
+    day = folder / os.listdir(folder)[0]
+    h5 = next(f for f in os.listdir(day) if f.endswith(".h5"))
+    with h5py.File(day / h5, "r") as f:
+        assert f["n_points_done"][()] == 14 - 8 - 1  # minus the start scan and first reference
+        assert "aborted" in f.attrs["config"]

@@ -41,6 +41,7 @@ from qicklab.runs.single_shot import (
     run_readout_optimize,
     run_single_shot,
     run_t1_ss,
+    run_undriven_readout_optimize,
     run_undriven_single_shot,
 )
 from qicklab.runs.spectroscopy import (
@@ -607,6 +608,44 @@ def readout_optimize(*, gain_start=3000, gain_stop=3600, gain_pts=7, span=0.1, t
     docs/experiments/readout_optimize.md
     """
     return _step("readout_optimize", locals())
+
+
+def undriven_readout_optimize(
+    *,
+    freq_span=1.0,
+    freq_pts=21,
+    freq_center=None,
+    gain_start=500,
+    gain_stop=3000,
+    gain_pts=6,
+    shots=100_000,
+    relax_delay=20,
+    charge_scan=True,
+    voltage_start=0.0,
+    voltage_end=0.008,
+    voltage_step=0.0005,
+    charge_settle_s=1.0,
+    charge_shots=None,
+    ref_every=8,
+    repark_below=0.75,
+    confirm_shots=1_000_000,
+    shuffle=True,
+    save_shots=True,
+    plot_disp=True,
+):
+    """Undriven parity-blob separation on a readout freq x gain map (UndrivenReadoutOptimize), B.
+
+    freq_span [MHz] full width around freq_center (None: the readout freq) in freq_pts;
+    gain_start..gain_stop [DAC] in gain_pts; shots per point, relax_delay [us] (None: the
+    single_shot group's). charge_scan: first park the yoko at the best-separated bias of
+    np.arange(voltage_start, voltage_end, voltage_step) [V] (charge_settle_s [s] per ramp,
+    charge_shots per bias, None: shots); the reference (device readout freq / gain) is re-measured
+    every ref_every points, the map divided by it, and the charge scan repeated when it falls
+    below repark_below of its best. Then a charge scan at the recommendation and new / reference /
+    new with confirm_shots each (0: skip). shuffle: random point order; save_shots: raw shots.
+    The recommendation is printed, not written back. docs/experiments/undriven_readout_optimize.md
+    """
+    return _step("undriven_readout_optimize", locals())
 
 
 def qubit_optimize(
@@ -1624,6 +1663,36 @@ _register(
     run_readout_optimize,
     "B",
     _Slot("SS_R_params", _keys("gain_start", "gain_stop", "gain_pts", "span", "trans_pts")),
+)
+_register(
+    "undriven_readout_optimize",
+    run_undriven_readout_optimize,
+    "B",
+    _Slot(
+        "USRO_params",
+        _keys(
+            "freq_span",
+            "freq_pts",
+            "freq_center",
+            "gain_start",
+            "gain_stop",
+            "gain_pts",
+            "shots",
+            "relax_delay",
+            "charge_scan",
+            "voltage_start",
+            "voltage_end",
+            "voltage_step",
+            "charge_settle_s",
+            "charge_shots",
+            "ref_every",
+            "repark_below",
+            "confirm_shots",
+            "shuffle",
+            "save_shots",
+            "plot_disp",
+        ),
+    ),
 )
 _register(
     "qubit_optimize",
