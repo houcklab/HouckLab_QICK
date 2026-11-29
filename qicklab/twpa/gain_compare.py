@@ -1,5 +1,6 @@
-"""TWPA gain: PNA-X |S21| across the signal band, pump OFF vs ON, interleaved over N_REPEATS.
+"""TWPA gain: |S21| across the signal band, pump OFF vs ON, interleaved over N_REPEATS.
 
+|S21| comes from the PNA-X or the RFSoC readout chain (TRANSMISSION_SOURCE; --pnax / --rfsoc).
 gain(f) = |S21|_on - |S21|_off (dB). A run that completes leaves the pump ON at the ON point
 (LEAVE_PUMP_ON; ``--off`` overrides); Ctrl-C or an error switches it off. Reads the TWPA bias
 read-only into the npz and appends the end state to the TWPA state log. See docs/experiments/twpa.md.
@@ -22,6 +23,7 @@ from qicklab.twpa.common import (
     query_bias,
     timestamped_paths,
 )
+from qicklab.twpa.rfsoc_s21 import RfsocS21, signal_freqs_hz, transmission_source
 
 PUMP_SYNTH_PORT = "COM5"  # SynthHD USB/serial COM port
 PUMP_CHANNELS = [1]  # SynthHD channels to drive identically
@@ -46,6 +48,17 @@ PNAX_ADDRESS = "GPIB0::16::INSTR"
 PNAX_IF_BW_HZ = 1000.0
 PNAX_POWER_dBm = -25.0  # keep low — signal must not saturate the TWPA
 PNAX_TIMEOUT_MS = 60000
+
+# Where |S21| comes from: "pnax" (the signal band and PNA-X settings above) or "rfsoc" (the QICK
+# readout chain over its own band, the settings below; qicklab.twpa.rfsoc_s21). Same OFF/ON
+# interleaving, gain and files either way. --pnax / --rfsoc on the command line override it.
+TRANSMISSION_SOURCE = "pnax"
+RFSOC_F_START_HZ = 6.5e9  # readout band (CSTQ03 resonators 6.84-7.65 GHz)
+RFSOC_F_STOP_HZ = 8.0e9
+RFSOC_N_FREQ_POINTS = 61  # one QICK program per point
+RFSOC_GAIN = 1000  # readout-tone DAC gain (0..32767); keep low, like PNAX_POWER_dBm
+RFSOC_REPS = 1000  # shots averaged per point and round
+RFSOC_ROUNDS = 1  # software averaging rounds
 
 SAVE_DIR = TWPA_STATE_DIR  # this cooldown's TWPA folder (set in qicklab.twpa.common)
 RUN_TAG = "gain_on_vs_off"
@@ -114,6 +127,7 @@ def disable_pump_channels(channels):
 
 
 def main():
+    source = transmission_source(TRANSMISSION_SOURCE, sys.argv[1:])
     if PUMP_ON_POWER_dBm > PUMP_POWER_MAX_dBm:
         raise ValueError(
             f"PUMP_ON_POWER_dBm = {PUMP_ON_POWER_dBm:+.2f} dBm exceeds "
@@ -121,34 +135,54 @@ def main():
         )
     if PUMP_ON_FREQ_GHz <= 0:
         raise ValueError("PUMP_ON_FREQ_GHz must be > 0.")
-    if F_SIGNAL_START_GHz <= 0 or F_SIGNAL_STOP_GHz <= F_SIGNAL_START_GHz:
-        raise ValueError("Require 0 < F_SIGNAL_START_GHz < F_SIGNAL_STOP_GHz.")
+    if source == "rfsoc":
+        f_start_hz, f_stop_hz = RFSOC_F_START_HZ, RFSOC_F_STOP_HZ
+        n_points = RFSOC_N_FREQ_POINTS
+        rfsoc = RfsocS21(  # validates the RFSOC_* settings; no hardware yet
+            signal_freqs_hz("BAND", f_start_hz, f_stop_hz, n_points),
+            RFSOC_GAIN,
+            RFSOC_REPS,
+            RFSOC_ROUNDS,
+        )
+    else:
+        if F_SIGNAL_START_GHz <= 0 or F_SIGNAL_STOP_GHz <= F_SIGNAL_START_GHz:
+            raise ValueError("Require 0 < F_SIGNAL_START_GHz < F_SIGNAL_STOP_GHz.")
+        f_start_hz = F_SIGNAL_START_GHz * 1e9
+        f_stop_hz = F_SIGNAL_STOP_GHz * 1e9
+        n_points = N_SIGNAL_POINTS
+        rfsoc = None
     if N_REPEATS < 1:
         raise ValueError("N_REPEATS must be ≥ 1.")
     leave_on = LEAVE_PUMP_ON and "--off" not in sys.argv[1:]
+    label = "RFSoC" if rfsoc is not None else "PNA-X"
 
-    f_start_hz = F_SIGNAL_START_GHz * 1e9
-    f_stop_hz = F_SIGNAL_STOP_GHz * 1e9
     pump_on_hz = PUMP_ON_FREQ_GHz * 1e9
 
-    s21_off = np.full((N_REPEATS, N_SIGNAL_POINTS), np.nan + 1j * np.nan, dtype=complex)
-    s21_on = np.full((N_REPEATS, N_SIGNAL_POINTS), np.nan + 1j * np.nan, dtype=complex)
+    s21_off = np.full((N_REPEATS, n_points), np.nan + 1j * np.nan, dtype=complex)
+    s21_on = np.full((N_REPEATS, n_points), np.nan + 1j * np.nan, dtype=complex)
 
     print("=" * 72)
-    print("TWPA GAIN: PUMP ON vs OFF  (|S21| across signal band)")
+    print(f"TWPA GAIN: PUMP ON vs OFF  (|S21| across signal band, {label})")
     print(f"  SynthHD port    : {PUMP_SYNTH_PORT}    channels = {list(PUMP_CHANNELS)}")
-    print(f"  PNA-X           : {PNAX_ADDRESS}")
+    if rfsoc is not None:
+        print(f"  RFSoC           : {rfsoc.name} @ {rfsoc.host}:{rfsoc.port}")
+    else:
+        print(f"  PNA-X           : {PNAX_ADDRESS}")
     print(
         f"  pump ON point   : {PUMP_ON_FREQ_GHz:.4f} GHz   {PUMP_ON_POWER_dBm:+.2f} dBm "
         f"(per channel, identical)"
     )
     print(f"  power ceiling   : {PUMP_POWER_MAX_dBm:+.2f} dBm")
     print(
-        f"  signal band     : {N_SIGNAL_POINTS} pts  {F_SIGNAL_START_GHz:.4f} → "
-        f"{F_SIGNAL_STOP_GHz:.4f} GHz "
-        f"(Δ = {(F_SIGNAL_STOP_GHz - F_SIGNAL_START_GHz) / (N_SIGNAL_POINTS - 1) * 1e3:.3f} MHz)"
+        f"  signal band     : {n_points} pts  {f_start_hz / 1e9:.4f} → "
+        f"{f_stop_hz / 1e9:.4f} GHz "
+        f"(Δ = {(f_stop_hz - f_start_hz) / 1e6 / (n_points - 1):.3f} MHz)"
     )
-    print(f"  PNA-X           : IF BW = {PNAX_IF_BW_HZ:g} Hz   P = {PNAX_POWER_dBm:+.1f} dBm")
+    if rfsoc is not None:
+        print(f"  RFSoC           : {rfsoc.summary()}")
+        print(f"  RFSoC time      : ~{rfsoc.trace_time_s():.1f} s of shots per trace")
+    else:
+        print(f"  PNA-X           : IF BW = {PNAX_IF_BW_HZ:g} Hz   P = {PNAX_POWER_dBm:+.1f} dBm")
     print(f"  repeats         : {N_REPEATS}  (OFF/ON interleaved per repeat)")
     print(
         "  on exit         : "
@@ -163,7 +197,11 @@ def main():
     print("CONFIRM:")
     print("  [ ] DC bias is already at its operating point (twpa_set_bias.py).")
     print("  [ ] The SynthHD is wired to the pump line(s), nothing else is driving them.")
-    print(f"  [ ] PNA-X RF output safe at {PNAX_POWER_dBm:+.1f} dBm into the line.")
+    if rfsoc is not None:
+        print(f"  [ ] RFSoC readout tone safe at gain {RFSOC_GAIN} into the line.")
+        print("  [ ] No qubit session is using the RFSoC.")
+    else:
+        print(f"  [ ] PNA-X RF output safe at {PNAX_POWER_dBm:+.1f} dBm into the line.")
     print("=" * 72)
     ans = input("Type 'yes' to proceed: ").strip().lower()
     if ans not in ("y", "yes"):
@@ -173,10 +211,30 @@ def main():
     npz_path, png_path = timestamped_paths(SAVE_DIR, RUN_TAG)
     t_start = time.time()  # provenance start_time
 
+    if rfsoc is not None:
+        rfsoc.connect()  # before anything else opens: a failed connect leaves nothing open
+        source_npz = rfsoc.npz_fields()
+        source_log = {"meas_mode": "BAND", **rfsoc.settings()}
+    else:
+        source_npz = {"pnax_if_bw_hz": PNAX_IF_BW_HZ, "pnax_power_dbm": PNAX_POWER_dBm}
+        source_log = {
+            "address": PNAX_ADDRESS,
+            "f_start_hz": f_start_hz,
+            "f_stop_hz": f_stop_hz,
+            "n_points": n_points,
+            "if_bw_hz": PNAX_IF_BW_HZ,
+            "power_dbm": PNAX_POWER_dBm,
+        }
     rm = pyvisa.ResourceManager()
     # Read-only TWPA bias readback for the npz and the state log (never writes to the YOKO).
     bias = query_bias(rm, tag="twpa_gain_compare")
-    pnax = rm.open_resource(PNAX_ADDRESS)
+    pnax = rm.open_resource(PNAX_ADDRESS) if rfsoc is None else None
+
+    def measure():
+        """One complex trace across the signal band from the selected source."""
+        if rfsoc is not None:
+            return rfsoc.measure()
+        return measure_s21_trace(pnax, n_points)
 
     synth = None  # connected inside the try, so a failed connect is logged too
     pump_channels = []
@@ -193,27 +251,30 @@ def main():
         # Park the pump at the ON point but RF disabled to start.
         set_pump_channels(pump_channels, pump_on_hz, PUMP_ON_POWER_dBm, rf_enable=False)
 
-        configure_pnax(
-            pnax,
-            f_start_hz,
-            f_stop_hz,
-            N_SIGNAL_POINTS,
-            PNAX_IF_BW_HZ,
-            PNAX_POWER_dBm,
-            PNAX_TIMEOUT_MS,
-        )
-        freqs_Hz = read_freq_axis(pnax, f_start_hz, f_stop_hz, N_SIGNAL_POINTS)
+        if rfsoc is not None:  # one program per point inside measure(); the axis is the grid
+            freqs_Hz = rfsoc.freqs_hz
+        else:
+            configure_pnax(
+                pnax,
+                f_start_hz,
+                f_stop_hz,
+                n_points,
+                PNAX_IF_BW_HZ,
+                PNAX_POWER_dBm,
+                PNAX_TIMEOUT_MS,
+            )
+            freqs_Hz = read_freq_axis(pnax, f_start_hz, f_stop_hz, n_points)
 
         for r in range(N_REPEATS):
             # OFF: disable pump RF (freq/power left parked at the ON point).
             disable_pump_channels(pump_channels)
             time.sleep(SETTLE_AFTER_PUMP_S)
-            s21_off[r] = measure_s21_trace(pnax, N_SIGNAL_POINTS)
+            s21_off[r] = measure()
 
             # ON: program the operating point and enable RF.
             set_pump_channels(pump_channels, pump_on_hz, PUMP_ON_POWER_dBm, rf_enable=True)
             time.sleep(SETTLE_AFTER_PUMP_S)
-            s21_on[r] = measure_s21_trace(pnax, N_SIGNAL_POINTS)
+            s21_on[r] = measure()
 
             off_dB = 20 * np.log10(np.abs(s21_off[r]))
             on_dB = 20 * np.log10(np.abs(s21_on[r]))
@@ -239,8 +300,8 @@ def main():
                 pump_power_max_dbm=PUMP_POWER_MAX_dBm,
                 pump_synth_port=PUMP_SYNTH_PORT,
                 pump_channels=np.array(PUMP_CHANNELS),
-                pnax_if_bw_hz=PNAX_IF_BW_HZ,
-                pnax_power_dbm=PNAX_POWER_dBm,
+                transmission_source=source,
+                **source_npz,
                 scheme="identical_channels",
             )
             write_provenance(npz_path[: -len(".npz")], t_start=t_start)
@@ -284,7 +345,10 @@ def main():
         else:
             rf_logged = None
         try:
-            pnax.write("SOUR:POW1:MODE OFF")
+            if rfsoc is not None:
+                rfsoc.output_off()
+            else:
+                pnax.write("SOUR:POW1:MODE OFF")
         except Exception:
             pass
         append_state(
@@ -295,16 +359,11 @@ def main():
             completed_repeats=n_done,
             bias=bias,
             pump=pump_state(PUMP_CHANNELS, pump_on_hz, PUMP_ON_POWER_dBm, rf_logged),
-            pnax={
-                "address": PNAX_ADDRESS,
-                "f_start_hz": f_start_hz,
-                "f_stop_hz": f_stop_hz,
-                "n_points": N_SIGNAL_POINTS,
-                "if_bw_hz": PNAX_IF_BW_HZ,
-                "power_dbm": PNAX_POWER_dBm,
-            },
+            pnax=source_log if rfsoc is None else None,
+            rfsoc=source_log if rfsoc is not None else None,
         )
-        pnax.close()
+        if pnax is not None:
+            pnax.close()
         if pump_left_on:
             print(
                 f"[twpa_gain_compare] Pump left ON at {PUMP_ON_FREQ_GHz:.4f} GHz, "
@@ -321,7 +380,7 @@ def main():
             print("[twpa_gain_compare] Pump RF disabled.")
 
     if freqs_Hz is None:
-        freqs_Hz = np.linspace(f_start_hz, f_stop_hz, N_SIGNAL_POINTS)
+        freqs_Hz = np.linspace(f_start_hz, f_stop_hz, n_points)
     freqs_GHz = freqs_Hz / 1e9
 
     # Average in dB across completed repeats (NaN-safe).
@@ -338,7 +397,7 @@ def main():
     ax1.set_ylabel("|S21|  (dB)")
     ax1.grid(True, alpha=0.3)
     ax1.set_title(
-        f"TWPA gain: pump ON vs OFF   "
+        f"TWPA gain ({label}): pump ON vs OFF   "
         f"(pump {PUMP_ON_FREQ_GHz:.4f} GHz, {PUMP_ON_POWER_dBm:+.1f} dBm, "
         f"{N_REPEATS} reps)"
     )

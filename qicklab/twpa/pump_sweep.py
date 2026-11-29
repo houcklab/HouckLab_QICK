@@ -1,5 +1,6 @@
-"""TWPA pump (freq x power) sweep at parked bias; PNA-X band (or CW) gain per point.
+"""TWPA pump (freq x power) sweep at parked bias; band (or CW) gain per point.
 
+|S21| comes from the PNA-X or the RFSoC readout chain (TRANSMISSION_SOURCE; --pnax / --rfsoc).
 Each pump-frequency row starts with one pump-RF-OFF reference trace; gain = |S21|_on - |S21|_off
 (dB) per signal frequency, so drift slower than a row cancels. The best point is the largest
 band-mean gain. Pump RF off on exit. Reads the TWPA bias read-only into the npz and appends the
@@ -26,6 +27,7 @@ from qicklab.twpa.common import (
     query_bias,
     timestamped_paths,
 )
+from qicklab.twpa.rfsoc_s21 import RfsocS21, signal_freqs_hz, transmission_source
 
 PUMP_SYNTH_PORT = "COM5"  # SynthHD USB/serial COM port
 PUMP_CHANNELS = [1]  # SynthHD channels to drive identically
@@ -55,6 +57,19 @@ PNAX_IF_BW_HZ = 500.0
 PNAX_POWER_dBm = -25.0  # keep low — the TWPA may be under-pumped at start
 PNAX_N_AVG = 20  # sweep-averaging count (1 = off)
 PNAX_TIMEOUT_MS = 30000  # floor of the estimated VISA timeout
+
+# Where |S21| comes from: "pnax" (the PNA-X settings above) or "rfsoc" (the QICK readout chain,
+# the settings below; qicklab.twpa.rfsoc_s21). Same grid, figure of merit and files either way.
+# --pnax / --rfsoc on the command line override it.
+TRANSMISSION_SOURCE = "pnax"
+RFSOC_MEAS_MODE = "BAND"  # "BAND" or "CW", as PNAX_MEAS_MODE
+RFSOC_CW_FREQ_HZ = 7.0e9  # CW tone (used only when RFSOC_MEAS_MODE == "CW")
+RFSOC_F_START_HZ = 6e9  # readout band (CSTQ03 resonators 6.84-7.65 GHz)
+RFSOC_F_STOP_HZ = 8.0e9
+RFSOC_N_FREQ_POINTS = 31  # one QICK program per point (BAND mode only)
+RFSOC_GAIN = 1000  # readout-tone DAC gain (0..32767); keep low, like PNAX_POWER_dBm
+RFSOC_REPS = 500  # shots averaged per point and round
+RFSOC_ROUNDS = 1  # software averaging rounds
 
 SAVE_DIR = TWPA_STATE_DIR  # this cooldown's TWPA folder (set in qicklab.twpa.common)
 RUN_TAG = "pump_sweep"
@@ -183,6 +198,7 @@ def save_npz_atomic(npz_path, **arrays):
 
 
 def main():
+    source = transmission_source(TRANSMISSION_SOURCE, sys.argv[1:])
     if max(P_START_dBm, P_STOP_dBm) > PUMP_POWER_MAX_dBm:
         raise ValueError(
             f"Power sweep reaches {max(P_START_dBm, P_STOP_dBm):+.2f} dBm, above "
@@ -190,26 +206,39 @@ def main():
         )
     if F_START_GHz <= 0 or F_STOP_GHz <= 0:
         raise ValueError("Pump frequencies must be > 0.")
-    if PNAX_MEAS_MODE not in ("BAND", "CW"):
-        raise ValueError("PNAX_MEAS_MODE must be 'BAND' or 'CW'.")
-    if PNAX_MEAS_MODE == "BAND" and PNAX_F_STOP_HZ <= PNAX_F_START_HZ:
-        raise ValueError("PNAX_F_STOP_HZ must be greater than PNAX_F_START_HZ.")
-    if PNAX_MEAS_MODE == "CW" and PNAX_CW_FREQ_HZ <= 0:
-        raise ValueError("PNAX_CW_FREQ_HZ must be > 0.")
+    if source == "rfsoc":
+        meas_mode, cw_freq_hz = RFSOC_MEAS_MODE, RFSOC_CW_FREQ_HZ
+        band_hz = (RFSOC_F_START_HZ, RFSOC_F_STOP_HZ)
+        signal_freq_hz = signal_freqs_hz(
+            RFSOC_MEAS_MODE, RFSOC_F_START_HZ, RFSOC_F_STOP_HZ, RFSOC_N_FREQ_POINTS, cw_freq_hz
+        )
+        rfsoc = RfsocS21(signal_freq_hz, RFSOC_GAIN, RFSOC_REPS, RFSOC_ROUNDS)  # no hardware yet
+    else:
+        if PNAX_MEAS_MODE not in ("BAND", "CW"):
+            raise ValueError("PNAX_MEAS_MODE must be 'BAND' or 'CW'.")
+        if PNAX_MEAS_MODE == "BAND" and PNAX_F_STOP_HZ <= PNAX_F_START_HZ:
+            raise ValueError("PNAX_F_STOP_HZ must be greater than PNAX_F_START_HZ.")
+        if PNAX_MEAS_MODE == "CW" and PNAX_CW_FREQ_HZ <= 0:
+            raise ValueError("PNAX_CW_FREQ_HZ must be > 0.")
+        meas_mode, cw_freq_hz = PNAX_MEAS_MODE, PNAX_CW_FREQ_HZ
+        band_hz = (PNAX_F_START_HZ, PNAX_F_STOP_HZ)
+        if meas_mode == "CW":
+            signal_freq_hz = np.array([PNAX_CW_FREQ_HZ])
+        else:
+            signal_freq_hz = np.linspace(PNAX_F_START_HZ, PNAX_F_STOP_HZ, PNAX_N_FREQ_POINTS)
+        rfsoc = None
+    label = "RFSoC" if rfsoc is not None else "PNA-X"
 
     freqs_GHz = np.linspace(F_START_GHz, F_STOP_GHz, N_FREQ_POINTS)
     powers_dBm = np.linspace(P_START_dBm, P_STOP_dBm, N_POWER_POINTS)
     freqs_Hz = freqs_GHz * 1e9
-    cw_mode = PNAX_MEAS_MODE == "CW"
+    cw_mode = meas_mode == "CW"
+    n_freq = signal_freq_hz.size
     if cw_mode:
-        n_freq = 1
-        pnax_freq_hz = np.array([PNAX_CW_FREQ_HZ])
-        fom_desc = f"gain (dB, ON - row OFF) at {PNAX_CW_FREQ_HZ / 1e9:.4f} GHz CW tone"
+        fom_desc = f"gain (dB, ON - row OFF) at {cw_freq_hz / 1e9:.4f} GHz CW tone"
     else:
-        n_freq = PNAX_N_FREQ_POINTS
-        pnax_freq_hz = np.linspace(PNAX_F_START_HZ, PNAX_F_STOP_HZ, PNAX_N_FREQ_POINTS)
         fom_desc = "band-mean gain (dB, ON - row OFF); band-min gain and ripple reported"
-    band_GHz = (PNAX_F_START_HZ / 1e9, PNAX_F_STOP_HZ / 1e9)
+    band_GHz = (band_hz[0] / 1e9, band_hz[1] / 1e9)
 
     n_total = N_FREQ_POINTS * N_POWER_POINTS
     s21_band = np.full((N_FREQ_POINTS, N_POWER_POINTS, n_freq), np.nan + 1j * np.nan, dtype=complex)
@@ -224,9 +253,12 @@ def main():
     gain_ripple_dB = np.full((N_FREQ_POINTS, N_POWER_POINTS), np.nan)  # band max - min
 
     print("=" * 72)
-    print("TWPA PUMP (FREQ, POWER) SWEEP + PNA-X banded S21")
+    print(f"TWPA PUMP (FREQ, POWER) SWEEP + {label} banded S21")
     print(f"  SynthHD port    : {PUMP_SYNTH_PORT}    channels = {list(PUMP_CHANNELS)}")
-    print(f"  PNA-X           : {PNAX_ADDRESS}")
+    if rfsoc is not None:
+        print(f"  RFSoC           : {rfsoc.name} @ {rfsoc.host}:{rfsoc.port}")
+    else:
+        print(f"  PNA-X           : {PNAX_ADDRESS}")
     print(
         f"  freq grid       : {N_FREQ_POINTS} pts  {F_START_GHz:.4f} → {F_STOP_GHz:.4f} GHz "
         f"(Δ = {(F_STOP_GHz - F_START_GHz) / (N_FREQ_POINTS - 1) * 1e3:.2f} MHz)"
@@ -237,7 +269,15 @@ def main():
     )
     print(f"  power ceiling   : {PUMP_POWER_MAX_dBm:+.2f} dBm")
     print(f"  scheme          : channels {list(PUMP_CHANNELS)} driven identically")
-    if cw_mode:
+    if rfsoc is not None:
+        where = (
+            f"CW @ {cw_freq_hz / 1e9:.6f} GHz"
+            if cw_mode
+            else f"{band_GHz[0]:.6f} → {band_GHz[1]:.6f} GHz   {n_freq} pts"
+        )
+        print(f"  RFSoC {'mode' if cw_mode else 'band'}      : {where}")
+        print(f"  RFSoC readout   : {rfsoc.summary()}")
+    elif cw_mode:
         print(
             f"  PNA-X mode      : CW @ {PNAX_CW_FREQ_HZ / 1e9:.6f} GHz   "
             f"IF BW = {PNAX_IF_BW_HZ:g} Hz   "
@@ -250,9 +290,15 @@ def main():
             f"P = {PNAX_POWER_dBm:+.1f} dBm   N_avg = {PNAX_N_AVG}"
         )
     print(f"  figure of merit : {fom_desc}")
-    # Wall-clock estimate, dominated by the PNA-X sweeps (per-point dwell ~ 1/IF_BW).
-    per_sweep_s = n_freq / max(PNAX_IF_BW_HZ, 1.0)
-    per_meas_s = per_sweep_s * max(int(PNAX_N_AVG), 1)
+    if rfsoc is not None:
+        # Wall-clock estimate from the RFSoC shots (points x reps x rounds x shot time).
+        per_meas_s = rfsoc.trace_time_s()
+        overhead = "excludes program compile/load, Pyro4 and save overhead"
+    else:
+        # Wall-clock estimate, dominated by the PNA-X sweeps (per-point dwell ~ 1/IF_BW).
+        per_sweep_s = n_freq / max(PNAX_IF_BW_HZ, 1.0)
+        per_meas_s = per_sweep_s * max(int(PNAX_N_AVG), 1)
+        overhead = "excludes VISA/transfer/save overhead"
     # + one pump-OFF reference per row (its own settle, then the RF-on settle).
     est_s = n_total * (per_meas_s + SETTLE_AFTER_POWER_S) + N_FREQ_POINTS * (
         per_meas_s + 2 * SETTLE_AFTER_FREQ_S
@@ -260,14 +306,20 @@ def main():
     print(
         f"  total points    : {n_total} + {N_FREQ_POINTS} pump-OFF refs  "
         f"(est. ~{est_s / 60.0:.1f} min wall-clock: "
-        f"{per_meas_s:.2f} s/point PNA-X + settles; excludes VISA/transfer/save overhead)"
+        f"{per_meas_s:.2f} s/point {label} + settles; {overhead})"
     )
     print(f"  save dir        : {SAVE_DIR}")
     print()
     print("CONFIRM:")
     print("  [ ] DC bias is already at its operating point (twpa_set_bias.py).")
     print("  [ ] The SynthHD is wired to the pump line(s), nothing else is driving them.")
-    print(f"  [ ] PNA-X RF output safe at {PNAX_POWER_dBm:+.1f} dBm into the line at this bias.")
+    if rfsoc is not None:
+        print(f"  [ ] RFSoC readout tone safe at gain {RFSOC_GAIN} into the line at this bias.")
+        print("  [ ] No qubit session is using the RFSoC.")
+    else:
+        print(
+            f"  [ ] PNA-X RF output safe at {PNAX_POWER_dBm:+.1f} dBm into the line at this bias."
+        )
     print("=" * 72)
     ans = input("Type 'yes' to proceed: ").strip().lower()
     if ans not in ("y", "yes"):
@@ -277,12 +329,36 @@ def main():
     npz_path, png_path = timestamped_paths(SAVE_DIR, RUN_TAG)
     t_start = time.time()  # provenance start_time
 
+    if rfsoc is not None:
+        source_npz = {"rfsoc_cw_freq_hz": RFSOC_CW_FREQ_HZ, **rfsoc.npz_fields()}
+        source_log = {"meas_mode": meas_mode, "cw_freq_hz": RFSOC_CW_FREQ_HZ, **rfsoc.settings()}
+    else:
+        source_npz = {
+            "pnax_cw_freq_hz": PNAX_CW_FREQ_HZ,
+            "pnax_f_start_hz": PNAX_F_START_HZ,
+            "pnax_f_stop_hz": PNAX_F_STOP_HZ,
+            "pnax_if_bw_hz": PNAX_IF_BW_HZ,
+            "pnax_power_dbm": PNAX_POWER_dBm,
+        }
+        source_log = {
+            "address": PNAX_ADDRESS,
+            "meas_mode": PNAX_MEAS_MODE,
+            "cw_freq_hz": PNAX_CW_FREQ_HZ,
+            "f_start_hz": PNAX_F_START_HZ,
+            "f_stop_hz": PNAX_F_STOP_HZ,
+            "n_points": PNAX_N_FREQ_POINTS,
+            "if_bw_hz": PNAX_IF_BW_HZ,
+            "power_dbm": PNAX_POWER_dBm,
+            "n_avg": PNAX_N_AVG,
+        }
+
     def save():
+        # pnax_freq_hz is the signal axis of either source (key kept for existing readers)
         ok = save_npz_atomic(
             npz_path,
             freqs_GHz=freqs_GHz,
             powers_dBm=powers_dBm,
-            pnax_freq_hz=pnax_freq_hz,
+            pnax_freq_hz=signal_freq_hz,
             s21_band=s21_band,
             mean_band_dB=mean_band_dB,
             completed=completed,
@@ -292,12 +368,9 @@ def main():
             gain_band_dB=gain_band_dB,
             gain_min_dB=gain_min_dB,
             gain_ripple_dB=gain_ripple_dB,
-            meas_mode=PNAX_MEAS_MODE,
-            pnax_cw_freq_hz=PNAX_CW_FREQ_HZ,
-            pnax_f_start_hz=PNAX_F_START_HZ,
-            pnax_f_stop_hz=PNAX_F_STOP_HZ,
-            pnax_if_bw_hz=PNAX_IF_BW_HZ,
-            pnax_power_dbm=PNAX_POWER_dBm,
+            meas_mode=meas_mode,
+            transmission_source=source,
+            **source_npz,
             pump_power_max_dbm=PUMP_POWER_MAX_dBm,
             pump_synth_port=PUMP_SYNTH_PORT,
             pump_channels=np.array(PUMP_CHANNELS),
@@ -310,10 +383,18 @@ def main():
     unsaved = False  # data measured since the last successful save
     saved_once = False  # npz_path has been written at least once
 
+    if rfsoc is not None:
+        rfsoc.connect()  # before anything else opens: a failed connect leaves nothing open
     rm = pyvisa.ResourceManager()
     # Read-only TWPA bias readback for the npz and the state log (never writes to the YOKO).
     bias = query_bias(rm, tag="twpa_pump_sweep")
-    pnax = rm.open_resource(PNAX_ADDRESS)
+    pnax = rm.open_resource(PNAX_ADDRESS) if rfsoc is None else None
+
+    def measure():
+        """One complex trace across the signal grid from the selected source."""
+        if rfsoc is not None:
+            return rfsoc.measure()
+        return measure_s21_band(pnax, PNAX_N_AVG)
 
     synth = None  # connected inside the try, so a failed connect is logged too
     pump_channels = []
@@ -328,30 +409,31 @@ def main():
         # Start every channel disabled at the sweep's lowest power / first freq
         set_pump_channels(pump_channels, freqs_Hz[0], powers_dBm[0], rf_enable=False)
 
-        configure_pnax(
-            pnax,
-            PNAX_MEAS_MODE,
-            PNAX_F_START_HZ,
-            PNAX_F_STOP_HZ,
-            PNAX_N_FREQ_POINTS,
-            PNAX_CW_FREQ_HZ,
-            PNAX_IF_BW_HZ,
-            PNAX_POWER_dBm,
-            PNAX_N_AVG,
-            PNAX_TIMEOUT_MS,
-        )
-        print(
-            f"[twpa_pump_sweep] VISA timeout set to {pnax.timeout / 1000:.0f} s "
-            f"for {PNAX_N_AVG}-average group sweeps "
-            f"(~{n_freq / max(PNAX_IF_BW_HZ, 1.0) * PNAX_N_AVG:.0f} s/group)."
-        )
+        if rfsoc is None:  # the RFSoC compiles one program per point inside measure()
+            configure_pnax(
+                pnax,
+                PNAX_MEAS_MODE,
+                PNAX_F_START_HZ,
+                PNAX_F_STOP_HZ,
+                PNAX_N_FREQ_POINTS,
+                PNAX_CW_FREQ_HZ,
+                PNAX_IF_BW_HZ,
+                PNAX_POWER_dBm,
+                PNAX_N_AVG,
+                PNAX_TIMEOUT_MS,
+            )
+            print(
+                f"[twpa_pump_sweep] VISA timeout set to {pnax.timeout / 1000:.0f} s "
+                f"for {PNAX_N_AVG}-average group sweeps "
+                f"(~{n_freq / max(PNAX_IF_BW_HZ, 1.0) * PNAX_N_AVG:.0f} s/group)."
+            )
 
         # outer = freq (slow PLL retune), inner = power
         for i, f_Hz in enumerate(freqs_Hz):
             # Pump-RF-OFF reference for this row (drift on the row timescale cancels in the gain).
             set_pump_channels(pump_channels, f_Hz, powers_dBm[0], rf_enable=False)
             time.sleep(SETTLE_AFTER_FREQ_S)
-            s21_off[i] = measure_s21_band(pnax, PNAX_N_AVG)
+            s21_off[i] = measure()
             off_band_dB[i] = band_mean_dB(s21_off[i])
             off_completed[i] = True
             unsaved = True
@@ -365,7 +447,7 @@ def main():
                     ch.power = float(p_dBm)
                 time.sleep(SETTLE_AFTER_POWER_S)
 
-                trace = measure_s21_band(pnax, PNAX_N_AVG)
+                trace = measure()
                 s21_band[i, j] = trace
                 mean_band_dB[i, j] = band_mean_dB(trace)
                 g_mean, g_min, g_ripple = gain_band_stats(gain_trace_dB(trace, s21_off[i]))
@@ -412,7 +494,10 @@ def main():
                 "pump RF state unknown (it may still be ON). Run set_pump to switch it off."
             )
         try:
-            pnax.write("SOUR:POW1:MODE OFF")
+            if rfsoc is not None:
+                rfsoc.output_off()
+            else:
+                pnax.write("SOUR:POW1:MODE OFF")
         except Exception:
             pass
         if unsaved:  # partial row from Ctrl-C / an error, or a row whose save failed
@@ -439,19 +524,11 @@ def main():
             pump=pump_state(
                 PUMP_CHANNELS, None, None, False if synth is not None and rf_off_confirmed else None
             ),
-            pnax={
-                "address": PNAX_ADDRESS,
-                "meas_mode": PNAX_MEAS_MODE,
-                "cw_freq_hz": PNAX_CW_FREQ_HZ,
-                "f_start_hz": PNAX_F_START_HZ,
-                "f_stop_hz": PNAX_F_STOP_HZ,
-                "n_points": PNAX_N_FREQ_POINTS,
-                "if_bw_hz": PNAX_IF_BW_HZ,
-                "power_dbm": PNAX_POWER_dBm,
-                "n_avg": PNAX_N_AVG,
-            },
+            pnax=source_log if rfsoc is None else None,
+            rfsoc=source_log if rfsoc is not None else None,
         )
-        pnax.close()
+        if pnax is not None:
+            pnax.close()
 
     # pcolormesh with shading='nearest' centers each cell on its (f, P)
     # coordinate — no off-by-half-cell misalignment vs sweep points.
@@ -460,12 +537,13 @@ def main():
     if cw_mode:
         fig, ax1 = plt.subplots(1, 1, figsize=(7, 6))
         ax2 = None
-        map_title = f"gain (dB, ON - row OFF) @ {PNAX_CW_FREQ_HZ / 1e9:.4f} GHz CW"
+        map_title = f"{label} gain (dB, ON - row OFF) @ {cw_freq_hz / 1e9:.4f} GHz CW"
         cbar_label = "gain  (dB)"
     else:
         fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(13, 6))
         map_title = (
-            f"band-mean gain (dB, ON - row OFF) over {band_GHz[0]:.3f}–{band_GHz[1]:.3f} GHz"
+            f"{label} band-mean gain (dB, ON - row OFF) over "
+            f"{band_GHz[0]:.3f}–{band_GHz[1]:.3f} GHz"
         )
         cbar_label = "band-mean gain  (dB)"
 
@@ -491,7 +569,7 @@ def main():
 
         if ax2 is not None:
             best_gain_dB = gain_trace_dB(s21_band[i_best, j_best], s21_off[i_best])
-            ax2.plot(pnax_freq_hz / 1e9, best_gain_dB, "-")
+            ax2.plot(signal_freq_hz / 1e9, best_gain_dB, "-")
             ax2.axhline(
                 gain_band_dB[i_best, j_best],
                 ls="--",
@@ -522,7 +600,7 @@ def main():
     if finite.sum() >= 3:
         i_max, j_max = best_point(gain_band_dB, completed)
         where = (
-            f"at {PNAX_CW_FREQ_HZ / 1e9:.4f} GHz CW"
+            f"at {cw_freq_hz / 1e9:.4f} GHz CW"
             if cw_mode
             else f"over {band_GHz[0]:.3f}–{band_GHz[1]:.3f} GHz"
         )

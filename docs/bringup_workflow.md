@@ -45,11 +45,16 @@ pump ON: `flux_sweep` ends by ramping the bias to 0, so it runs before `set_bias
 | 5 | `python -m qicklab.twpa.set_pump --on` | `PUMP_SETTINGS` (`(freq_GHz, power_dBm)` per channel) | pump on, script leaves the port open on purpose (closing would switch RF off). Needed after `pump_sweep` or an interrupted `gain_compare`; after a completed `gain_compare` the pump is already on, and re-running parks `PUMP_SETTINGS` (connecting switches RF off for a moment). `DISABLE_PUMP = True` is committed, so without `--on` the script only turns the pump off |
 
 Before qubit measurements, check the last line of `twpa_state.jsonl` in the TWPA calibration
-folder: every TWPA script appends its end state there (bias readback, pump state, PNA-X settings),
-and it is the only record of the pump state, because connecting to the SynthHD switches the pump
-off. Details: [twpa](experiments/twpa.md#state-log).
+folder: every TWPA script appends its end state there (bias readback, pump state, PNA-X or RFSoC
+settings), and it is the only record of the pump state, because connecting to the SynthHD
+switches the pump off. Details: [twpa](experiments/twpa.md#state-log).
 
-Keep the PNA-X at -25 dBm so the probe does not saturate the TWPA. Datasheet limits: nominal
+`flux_sweep`, `pump_sweep` and `gain_compare` read |S21| from the PNA-X by default; `--rfsoc`
+(or `TRANSMISSION_SOURCE = "rfsoc"`) takes it from the RFSoC readout chain instead, same sweep
+and outputs ([RFSoC transmission](experiments/twpa.md#rfsoc-transmission)).
+
+Keep the PNA-X at -25 dBm (or the RFSoC tone at a low gain, `RFSOC_GAIN`) so the probe does not
+saturate the TWPA. Datasheet limits: nominal
 bias about 11 uA; do not sweep well above that in normal operation (flux trapping, reduced
 performance); 25 uA is for one-off calibration.
 

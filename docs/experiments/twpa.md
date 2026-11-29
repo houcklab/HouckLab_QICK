@@ -3,15 +3,16 @@
 ## What it measures
 
 Five standalone scripts bring up the travelling-wave parametric amplifier (TWPA) in
-front of the readout chain. They are not QICK experiments: no RFSoC, no session, no
-`ExperimentClass`, no regime. They drive a dedicated YOKO GS200 (bias current), a
-Windfreak SynthHD (pump) and a Keysight PNA-X (signal-path |S21|).
+front of the readout chain. They are not QICK experiments: no session, no
+`ExperimentClass`, no regime. They drive a dedicated YOKO GS200 (bias current) and a
+Windfreak SynthHD (pump), and read the signal-path |S21| from a Keysight PNA-X or from the
+RFSoC readout chain ([RFSoC transmission](#rfsoc-transmission)).
 
 | Module | Purpose |
 |---|---|
 | `qicklab.twpa.set_bias` | Ramp the TWPA bias current to a target at ≤ 300 nA/s. Measurement-free. |
 | `qicklab.twpa.set_pump` | Park the pump at one (frequency, power) and leave RF on, or switch it off. Measurement-free. |
-| `qicklab.twpa.flux_sweep` | Sweep the bias across the first flux period with the pump OFF; PNA-X band-mean \|S21\| per point. Calibration only. |
+| `qicklab.twpa.flux_sweep` | Sweep the bias across the first flux period with the pump OFF; band-mean \|S21\| per point. Calibration only. |
 | `qicklab.twpa.pump_sweep` | 2-D pump (frequency × power) grid at fixed bias; band-mean gain per point against a pump-OFF reference taken at the start of each frequency row. |
 | `qicklab.twpa.gain_compare` | \|S21\| pump OFF vs ON across the signal band, interleaved; gain = ON − OFF (dB). A completed run leaves the pump ON at the ON point. |
 
@@ -22,9 +23,11 @@ then park there with `set_bias` / `set_pump` before running qubit measurements.
 Shared helpers: `qicklab.hardware.pnax` (`measure_s21_band`, `band_mean_dB`),
 `qicklab.hardware.synthhd` (`SynthHD`, `set_pump_channels`), `qicklab.hardware.yoko`
 (`pick_current_range`, `enable_current_output_safely`, `ramp_current`, default step period
-`STEP_PERIOD_S`, the bias address `TWPA_YOKO_ADDRESS`) and `qicklab.twpa.common`
+`STEP_PERIOD_S`, the bias address `TWPA_YOKO_ADDRESS`), `qicklab.twpa.common`
 (`timestamped_paths`, the state log `append_state`, the read-only bias readback `query_bias` /
-`read_bias_state`). The other instrument addresses (`PNAX_ADDRESS`, `PUMP_SYNTH_PORT`)
+`read_bias_state`) and `qicklab.twpa.rfsoc_s21` (`RfsocS21`, `transmission_source`,
+`signal_freqs_hz`, the RFSoC endpoint and readout window). The other instrument addresses
+(`PNAX_ADDRESS`, `PUMP_SYNTH_PORT`)
 and the pump operating point are module-level constants in each script. The device model has
 a per-device `Setup.twpa` (`TwpaSetup(yoko_addr, synth_port, pnax_addr, pump=(ghz, dbm, ch),
 bias_ua)`; the live device files fill it), but it is documentation only: no script reads it
@@ -74,6 +77,7 @@ python -m qicklab.twpa.set_pump --on     # --on parks the pump ON; --off (the de
 python -m qicklab.twpa.flux_sweep
 python -m qicklab.twpa.pump_sweep
 python -m qicklab.twpa.gain_compare      # --off: switch the pump off after a completed run
+python -m qicklab.twpa.pump_sweep --rfsoc  # any of the three: |S21| from the RFSoC (--pnax: PNA-X)
 ```
 
 - **set_bias.** Verify the pump RF output is OFF, set `TARGET_CURRENT_uA`, run. The address
@@ -109,6 +113,37 @@ python -m qicklab.twpa.gain_compare      # --off: switch the pump off after a co
 - SCPI was tested on a Keysight PNA-X N52xx; other VNAs may need command tweaks
   (`configure_pnax`, `qicklab.hardware.pnax.measure_s21_band`).
 
+### RFSoC transmission
+
+`flux_sweep`, `pump_sweep` and `gain_compare` take their |S21| from either instrument; the
+sweep, the figure of merit, the npz layout and the state log are the same, only the acquisition
+differs. Each script's `TRANSMISSION_SOURCE` constant is `"pnax"` (committed) or `"rfsoc"`;
+`--rfsoc` / `--pnax` on the command line override it (passing both raises). With `"rfsoc"`:
+
+- The script connects to the board (`make_proxy`, endpoint `RFSOC_HOST` / `RFSOC_PORT` /
+  `RFSOC_NAME` in `qicklab.twpa.rfsoc_s21`, the `Setup` defaults) before it opens anything else,
+  so a failed connect changes nothing and writes no state-log line. The PNA-X is never opened.
+- Every trace is `RfsocS21.measure()`: one `CavitySpecFFProg` (the transmission-sweep program,
+  [transmission_fit](transmission_fit.md)) per signal frequency on `BASE_CONFIG`'s readout
+  wiring (`res_ch`, `ro_chs[0]`, `nqz`), averaged over `RFSOC_REPS` × `RFSOC_ROUNDS` shots, one
+  complex I + jQ point per frequency. The tone covers the ADC window
+  (`ADC_OFFSET_US` + `READOUT_LENGTH_US`, 0.3 + 15 µs, the device default window); shots are
+  `RELAX_DELAY_US` = 30 µs apart.
+- The signal grid is the script's own `RFSOC_*` block, separate from the PNA-X settings so that
+  switching back and forth needs no other edit: `RFSOC_MEAS_MODE` (`"BAND"` / `"CW"`, flux and
+  pump sweeps), `RFSOC_CW_FREQ_HZ`, `RFSOC_F_START_HZ`, `RFSOC_F_STOP_HZ`,
+  `RFSOC_N_FREQ_POINTS` (absolute frequencies in Hz; the board's `cavity_LO` is subtracted) and
+  the tone's `RFSOC_GAIN` (DAC units, the counterpart of `PNAX_POWER_dBm`; keep it low so the probe
+  does not saturate the TWPA). `gain_compare` sweeps only a band.
+- |S21| is in ADC units, not calibrated: its dB value has an arbitrary offset that cancels in a
+  gain (ON − OFF) and in a spread across bias, so the diagnostics (spread < 0.5 dB, band-mean
+  gain < 1 dB) keep their meaning. Absolute |S21| does not compare between the two sources.
+- Time: one program compile, load and acquire per frequency point. The plan printout gives the
+  shot time per trace (points × reps × rounds × (tone + 10 µs + relax)); compile, load and
+  Pyro4 transfer add a fixed time per point on top.
+- The RFSoC is shared with the qubit sessions: do not run a TWPA script while a session uses the
+  board (the confirmation checklist asks).
+
 ## Parameters
 
 **Datasheet limits and safety.**
@@ -132,6 +167,7 @@ python -m qicklab.twpa.gain_compare      # --off: switch the pump off after a co
 | TWPA bias YOKO | `GPIB1::12::INSTR`, current-source mode, connected directly to the TWPA bias port. This is not the charge-line YOKO at `GPIB1::9`. |
 | Pump | Windfreak SynthHD on `COM5`, locked to the external 10 MHz reference on connect. |
 | PNA-X | `GPIB0::16::INSTR`, Keysight N52xx SCPI. |
+| RFSoC | `myqick` @ `192.168.0.103:8888` (Pyro4), used only with `TRANSMISSION_SOURCE = "rfsoc"` or `--rfsoc`; constants in `qicklab.twpa.rfsoc_s21`. |
 | Output | `<SAVE_DIR>/<%Y%m%d_%H%M%S>_<RUN_TAG>.npz/.png`. `flux_sweep` and `gain_compare` save the npz after each point; `pump_sweep` saves it once per pump-frequency row and once more on exit if a row was interrupted, atomically (`<npz>.tmp`, then rename); a failed write prints a warning and the sweep continues (the next row retries). If the rename fails after a complete write, the warning names `<npz>.tmp`, which is kept and holds the newest data. If the last save still fails on exit, the run ends with a `data NOT saved` warning instead of `Saved: <npz>`. Each save also (re)writes `<stem>_provenance.json` (code version, host, last bias ramp, start/end time; [architecture](../architecture.md#provenance)). Every script's `SAVE_DIR` is `TWPA_STATE_DIR` of `qicklab.twpa.common`, the one line to change per cooldown; 2026-10-29 cooldown: `V:/t1Team/Data/2026-10-29_BFC_cooldown/TWPA_calibration` (2026-10-01: `V:/t1Team/Data/2026-10-01_BFC_cooldown/TWPA_calibration`). |
 
 **Per-script settings** (legacy constants, CSTQ03 values).
@@ -150,6 +186,10 @@ python -m qicklab.twpa.gain_compare      # --off: switch the pump off after a co
 | gain_compare | band | 2–10 GHz, 401 points, IF BW 1000 Hz, −25 dBm, 60 s timeout |
 | gain_compare | repeats | 10 OFF/ON pairs, 0.30 s settle after each pump toggle |
 | gain_compare | `LEAVE_PUMP_ON` | True: a completed run leaves the pump ON |
+| flux_sweep, pump_sweep, gain_compare | `TRANSMISSION_SOURCE` | `"pnax"` (committed); `--rfsoc` / `--pnax` override |
+| flux_sweep | RFSoC | BAND 6.5–8 GHz, 31 points, gain 1000, 1000 reps × 1 round (CW mode: 7 GHz) |
+| pump_sweep | RFSoC | BAND 6.5–8 GHz, 16 points, gain 1000, 1000 reps × 1 round (CW mode: 7 GHz) |
+| gain_compare | RFSoC | band 6.5–8 GHz, 61 points, gain 1000, 1000 reps × 1 round |
 | all | `TWPA_STATE_DIR` (`qicklab.twpa.common`), also every `SAVE_DIR` | `V:/t1Team/Data/2026-10-29_BFC_cooldown/TWPA_calibration` |
 
 ## Outputs
@@ -165,6 +205,11 @@ python -m qicklab.twpa.gain_compare      # --off: switch the pump off after a co
   The png shows the gain map and the gain(f) trace at the best point.
 - **gain_compare:** npz/png of |S21|_off(f), |S21|_on(f), and gain(f) = on − off
   (dB), averaged over the repeats.
+- **Source.** The three measuring scripts store `transmission_source` (`"pnax"` / `"rfsoc"`).
+  A PNA-X run keeps its `pnax_*` settings keys; an RFSoC run has `rfsoc_*` keys instead
+  (`RfsocS21.settings()`: endpoint, grid, gain, reps, rounds, window, relax delay, channels,
+  plus `rfsoc_cw_freq_hz` in the flux and pump sweeps). The signal-frequency axis keeps its
+  name for either source: `pnax_freq_hz` (flux, pump sweeps) and `freqs_Hz` (gain_compare).
 - **pump_sweep and gain_compare** npz also hold the TWPA bias readback taken before the run:
   `bias_uA` (NaN unless the YOKO is in CURR mode with its output on), `yoko_output_on`
   (1 / 0 / -1 unknown), `yoko_func` (`CURR` / `VOLT` / `unknown`) and `yoko_level` (the raw
@@ -189,7 +234,8 @@ writes no line, so the previous line still holds:
 | `outcome` | `completed`, `interrupted` (Ctrl-C) or `error` |
 | `bias` | `{bias_uA, yoko_output_on, yoko_func, yoko_level}`, read-only from the TWPA YOKO (`set_bias`, `flux_sweep`: after their ramp; `set_pump`: after the pump action; `pump_sweep`, `gain_compare`: before the run). `bias_uA` is null unless CURR mode with the output on |
 | `pump` | per listed channel `{channel, freq_hz, power_dbm, rf_enable}` as commanded at exit (the SynthHD is never read back); null from `set_bias` and `flux_sweep`, which do not touch it. `rf_enable` null means unknown: the SynthHD connect failed, `set_pump --on` stopped before every channel was programmed, or (`pump_sweep`, `gain_compare`) both the RF-disable writes and `close()` failed after the pump had been ON, so it may still be ON (the script prints a warning). `false` is logged only once every disable write or `close()` succeeded. Rerun `set_pump` (or `set_pump --on`) to put the pump in a known state |
-| `pnax` | PNA-X address and sweep settings; null from `set_bias` and `set_pump` |
+| `pnax` | PNA-X address and sweep settings; null from `set_bias`, `set_pump` and an RFSoC run |
+| `rfsoc` | RFSoC endpoint and acquisition settings (`meas_mode`, grid, gain, reps, rounds, window) of an RFSoC run of `flux_sweep`, `pump_sweep` or `gain_compare`; null from a PNA-X run; absent from `set_bias`, `set_pump` and lines written before 2026-11-13 |
 | others | `data_file`, `completed_repeats` / `completed_points`, `target_uA` where they apply |
 
 It is the only record of the pump state: the SynthHD cannot be queried without connecting, and
@@ -219,7 +265,10 @@ a script. QICK sessions do not read it yet (no `twpa_*` keys in the experiment c
     under-powered, or not reaching the TWPA.
 - **PNA-X power** stays low (−25 dBm), so the signal does not saturate the TWPA, which
   may be unbiased or under-pumped during sweeps. It was previously −20 dBm in the pump
-  sweep.
+  sweep. With the RFSoC the same holds for `RFSOC_GAIN` (committed 1000 DAC units, the
+  readout gains of the CSTQ03 qubits are 1000–1500).
+- **RFSoC source.** |S21| is uncalibrated ADC units ([RFSoC transmission](#rfsoc-transmission)):
+  compare gains and spreads, not absolute levels, between a PNA-X and an RFSoC run.
 
 ## Findings & notes
 
@@ -279,6 +328,11 @@ a script. QICK sessions do not read it yet (no `twpa_*` keys in the experiment c
   the `try` block. If the SynthHD connection fails, the PNA-X is left open.
 - `flux_sweep` uses a fixed VISA timeout. Raising the averages or points, or lowering
   the IF BW, can time out.
+- RFSoC source: the readout window, relax delay and board endpoint are module constants of
+  `qicklab.twpa.rfsoc_s21`, not read from the device file; nothing checks that the RFSoC grid
+  lies in the band the readout chain passes, or that no qubit session is using the board. One
+  program per frequency point makes a dense grid slow. Not yet run on the lab board (tested only
+  against the synthetic board of `qicklab.core.fakes`).
 - History: the old `YOKOGS200.SetCurrent` driver (not used by these scripts, and not
   carried into qicklab) stepped 100 µA at a time with no rate limit. Never drive the
   TWPA line with a generic YOKO ramp.
