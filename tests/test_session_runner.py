@@ -128,7 +128,10 @@ def test_session_groups_are_the_runner_dicts(legacy_name, group):
 
 
 def test_step_catalogue_has_every_canonical_step():
-    assert set(runner.STEP) == set(R.STEPS)
+    # steps added after the freeze have no legacy flag, so the frozen runner cannot hold them
+    new_steps = set(R.STEPS) - set(F.STEP_OF_FLAG.values())
+    assert new_steps == {"undriven_readout_optimize"}
+    assert set(runner.STEP) == set(R.STEPS) - new_steps
     assert all(runner.STEP[name].name == name for name in runner.STEP)
     # in the legacy dispatch order, so a PLAN listed in STEP order runs as the runner did
     assert list(runner.STEP) == [F.STEP_OF_FLAG[flag] for flag, _ in DISPATCHES]
