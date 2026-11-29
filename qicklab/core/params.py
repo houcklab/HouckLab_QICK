@@ -770,8 +770,12 @@ _F_VIRT = {"f_virt_mhz": ("MHz", "virtual detuning: phase advance of the second 
 
 _recipe("constant_tone", "hold_s")
 _recipe("constant_two_tone", "hold_s")
-_recipe("transmission_fit", "reps rounds", inherit=_TRANS)
-_recipe("transmission_sweep", "reps rounds", inherit=_TRANS)
+_LIVE_PLOT = {"live_plot": ("flag", "live transmission window: each point drawn as it is "
+                                    "measured, beside the earlier sweeps (waterfall, dip drift)",
+                            "runs", "None: off; the measurement and its cfg are unchanged "
+                            "either way")}
+_recipe("transmission_fit", "reps rounds live_plot", own=_LIVE_PLOT, inherit=_TRANS)
+_recipe("transmission_sweep", "reps rounds live_plot", own=_LIVE_PLOT, inherit=_TRANS)
 _recipe("chi_shift", "reps rounds trans_span trans_num_points cavity_shift relax_delay", own={
     "rounds":           ("1", "ignored: ChiProgram forces cfg rounds = 1", "runs",
                          "written into the cfg, then overwritten while the program is built"),
@@ -980,9 +984,11 @@ _recipe("charge_sweep",
                               "None: Qubit.parity.cd_period_mv, else unchecked")},
         inherit=_SPEC)
 _recipe("charge_transmission_sweep",
-        "reps rounds span num_points fit settle_s voltage_start voltage_end voltage_step", own={
+        "reps rounds span num_points fit settle_s voltage_start voltage_end voltage_step "
+        "live_plot", own={
     "fit":      ("flag", "hanger fit per bias slice"),
     "settle_s": ("s", "wait after each bias ramp"),
+    **_LIVE_PLOT,
 }, inherit={
     **_from("session:transmission", "span", "num_points"),
     **_from("session:charge", "voltage_start", "voltage_end", "voltage_step"),

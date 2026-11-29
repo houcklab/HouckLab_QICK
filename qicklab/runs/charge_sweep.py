@@ -20,6 +20,7 @@ from qicklab.core.io import write_provenance
 from qicklab.experiments.qubit_spec import QubitSpecSliceFF
 from qicklab.experiments.transmission import CavitySpecFF
 from qicklab.hardware.yoko import ramp_to
+from qicklab.runs.resonator import live_transmission
 
 
 def choose_next_voltage(current_v, dv, vmin, vmax, direction):
@@ -400,6 +401,7 @@ def run_charge_transmission_sweep(ctx, params=None):
     do_fit = bool(params.get("fit", False))
     settle_s = float(params.get("settle_s", 0.0))
     voltage_pts = charge_sweep_voltages(cfg, params)
+    live = live_transmission(params)  # one window for every bias: transmission_fit.md#live-plot
 
     # acquire/display rewrite cfg["pulse_freq"]: reset per slice (docs/architecture.md#carry-overs)
     center_freq = float(cfg["pulse_freq"])
@@ -439,6 +441,7 @@ def run_charge_transmission_sweep(ctx, params=None):
                 soc=ctx.soc,
                 soccfg=ctx.soccfg,
                 outerFolder=ctx.outerFolder,
+                **live,
             )
             data_trans = CavitySpecFF.acquire(Instance_trans)
             finish(CavitySpecFF, Instance_trans, data_trans, plotDisp=False, figNum=20, fit=do_fit)

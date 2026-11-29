@@ -1,8 +1,11 @@
 """Resonator runs: constant tones, transmission fit/sweep and chi shift."""
 
+import time
+
 import numpy as np
 
 from qicklab.analysis.fitting import assess_resonator_feature, assess_resonator_fit
+from qicklab.analysis.live_transmission_monitor import transmission_link
 from qicklab.core.experiment import finish
 from qicklab.experiments.chi_shift import ChiShift
 from qicklab.experiments.cw_tones import ConstantTwoTone, SingleTone
@@ -103,19 +106,46 @@ def _carry_if_resonator(ctx, inst, data, dip=True):
     return False
 
 
+def live_transmission(params):
+    """{"live": link} for CavitySpecFF when params['live_plot'] is set, else {} (off).
+
+    docs/experiments/transmission_fit.md#live-plot
+    """
+    if not (params or {}).get("live_plot"):
+        return {}
+    return {"live": transmission_link()}
+
+
+def _live_note(inst, carried, ctx):
+    live = getattr(inst, "live", None)
+    if live is not None:
+        text = (
+            f"pulse_freq <- {ctx.config['pulse_freq']:.4f} MHz"
+            if carried
+            else f"gate failed: pulse_freq stays {ctx.config['pulse_freq']:.4f}"
+        )
+        live.send(dict(kind="note", text=text, wall=time.time()))
+
+
 def run_transmission_fit(ctx, params):
     cfg = ctx.working_config()
     cfg["reps"] = params["reps"]
     cfg["rounds"] = params["rounds"]
 
     Instance_trans = CavitySpecFF(
-        path="TransmissionFF", cfg=cfg, soc=ctx.soc, soccfg=ctx.soccfg, outerFolder=ctx.outerFolder
+        path="TransmissionFF",
+        cfg=cfg,
+        soc=ctx.soc,
+        soccfg=ctx.soccfg,
+        outerFolder=ctx.outerFolder,
+        **live_transmission(params),
     )
     data_trans = CavitySpecFF.acquire(Instance_trans)
     finish(CavitySpecFF, Instance_trans, data_trans, reraise=True, plotDisp=True, figNum=1)
 
     # gated carry-over: docs/architecture.md#carry-overs
     carried = _carry_if_resonator(ctx, Instance_trans, data_trans, dip=True)
+    _live_note(Instance_trans, carried, ctx)
 
     freq_deviation = ctx.config["pulse_freq"] - ctx.resonator_frequency_center
     print(
@@ -133,13 +163,20 @@ def run_transmission_sweep(ctx, params):
     cfg["reps"] = params["reps"]
     cfg["rounds"] = params["rounds"]
     Instance_trans = CavitySpecFF(
-        path="TransmissionFF", cfg=cfg, soc=ctx.soc, soccfg=ctx.soccfg, outerFolder=ctx.outerFolder
+        path="TransmissionFF",
+        cfg=cfg,
+        soc=ctx.soc,
+        soccfg=ctx.soccfg,
+        outerFolder=ctx.outerFolder,
+        **live_transmission(params),
     )
     data_trans = CavitySpecFF.acquire(Instance_trans)
     finish(CavitySpecFF, Instance_trans, data_trans, reraise=True, plotDisp=True, figNum=1)
 
     # gated carry-over: docs/architecture.md#carry-overs
-    if _carry_if_resonator(ctx, Instance_trans, data_trans, dip=ctx.cavity_min):
+    carried = _carry_if_resonator(ctx, Instance_trans, data_trans, dip=ctx.cavity_min)
+    _live_note(Instance_trans, carried, ctx)
+    if carried:
         print("Cavity frequency found at: ", ctx.config["pulse_freq"])
     else:
         print("Cavity frequency NOT updated: pulse_freq stays ", ctx.config["pulse_freq"])

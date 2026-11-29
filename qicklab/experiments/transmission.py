@@ -1,3 +1,4 @@
+import os
 import time
 
 import matplotlib.pyplot as plt
@@ -51,7 +52,15 @@ class CavitySpecFFProg(AveragerProgram):
 class CavitySpecFF(ExperimentClass):
     """Resonator transmission vs probe frequency (one program per point), optional hanger fit.
 
-    Sweep, fit and outputs: docs/experiments/transmission_fit.md."""
+    Sweep, fit and outputs: docs/experiments/transmission_fit.md.
+
+    live (constructor argument, a LiveTransmissionLink): send every point to the live
+    transmission window as it is measured, and the hanger fit after display()
+    (docs/experiments/transmission_fit.md#live-plot). None: off; the measurement, its cfg and
+    its files are the same either way.
+    """
+
+    live = None
 
     def __init__(
         self,
@@ -63,6 +72,7 @@ class CavitySpecFF(ExperimentClass):
         cfg=None,
         config_file=None,
         progress=None,
+        live=None,
     ):
         super().__init__(
             soc=soc,
@@ -74,6 +84,8 @@ class CavitySpecFF(ExperimentClass):
             config_file=config_file,
             progress=progress,
         )
+        if live is not None:
+            self.live = live
 
     def acquire(self, progress=False, debug=False):
         fpts = np.linspace(
@@ -83,22 +95,43 @@ class CavitySpecFF(ExperimentClass):
         )
         results = []
         start = time.time()
-        for f in tqdm(fpts, position=0, disable=True):
-            self.cfg["pulse_freq"] = f
-            # One program per point: retry the stale-shot-counter race
-            # (docs/concepts/averaging.md#the-stale-shot-counter-race).
-            results.append(
-                acquire_with_retry(
-                    lambda: CavitySpecFFProg(self.soccfg, self.cfg),
-                    self.soc,
-                    label=f"CavitySpecFF f={f:.4f} MHz",
-                    load_pulses=True,
-                    readouts_per_experiment=1,
+        live = self._live_start(fpts)
+        # with the live plot on, the wall clock [unix s] of every point is saved too
+        stamps = ([], []) if self.live is not None else None
+        try:
+            for f in tqdm(fpts, position=0, disable=True):
+                self.cfg["pulse_freq"] = f
+                if stamps is not None:
+                    stamps[0].append(time.time())
+                # One program per point: retry the stale-shot-counter race
+                # (docs/concepts/averaging.md#the-stale-shot-counter-race).
+                results.append(
+                    acquire_with_retry(
+                        lambda: CavitySpecFFProg(self.soccfg, self.cfg),
+                        self.soc,
+                        label=f"CavitySpecFF f={f:.4f} MHz",
+                        load_pulses=True,
+                        readouts_per_experiment=1,
+                    )
                 )
-            )
+                if stamps is not None:
+                    stamps[1].append(time.time())
+                if live is not None:
+                    live = self._live_point(live, len(results) - 1, results[-1])
+        except BaseException as err:
+            if live is not None:
+                live.send(dict(kind="stop", reason=f"aborted: {err!r}", wall=time.time()))
+            raise
+        if live is not None:
+            live.send(dict(kind="stop", reason="done", n=len(results), wall=time.time()))
         print(f"Time: {time.time() - start}")
         results = np.transpose(results)
         data = {"config": self.cfg, "data": {"results": results, "fpts": fpts}}
+        if stamps is not None:
+            # point k was averaged between point_wall_start[k] and point_wall_end[k] (unix s;
+            # a retried point spans its retries): lines a point up with an external event
+            data["data"]["point_wall_start"] = np.asarray(stamps[0], dtype=float)
+            data["data"]["point_wall_end"] = np.asarray(stamps[1], dtype=float)
         self.data = data
 
         sig = data["data"]["results"][0][0][0] + 1j * data["data"]["results"][0][0][1]
@@ -109,6 +142,72 @@ class CavitySpecFF(ExperimentClass):
         self.peakFreq_max = data["data"]["fpts"][peak_loc]
 
         return data
+
+    # The live hooks never raise: a failure switches the live plot off for this sweep, the
+    # measurement goes on.
+
+    def _live_start(self, fpts):
+        """The live link (started, told the sweep grid) or None when the live plot is off."""
+        live = self.live
+        if live is None:
+            return None
+        try:
+            if hasattr(live, "ensure_started"):
+                live.ensure_started()  # reopens a window closed by hand
+            cfg = self.cfg
+            fname = str(self.fname)
+            live.send(
+                dict(
+                    kind="start",
+                    label=os.path.basename(fname).replace("_data.h5", ""),
+                    fname=fname,
+                    fpts_mhz=np.asarray(fpts, dtype=float),
+                    lo_mhz=float(cfg.get("cavity_LO", 0.0)) / 1e6,
+                    bias_v=cfg.get("current_voltage"),
+                    reps=cfg.get("reps"),
+                    rounds=cfg.get("rounds"),
+                    gain=cfg.get("pulse_gain"),
+                    wall=time.time(),
+                )
+            )
+        except Exception as err:
+            print(f"[live] transmission window switched off: {err!r}")
+            return None
+        return live
+
+    @staticmethod
+    def _live_point(live, i, result):
+        """Send one point; returns the link, or None once sending failed."""
+        try:
+            # (avg_di, avg_dq) in the layout acquire() saves: [read][ro_ch][I/Q][freq]
+            iq = np.transpose([result])[0][0]
+            live.send(
+                dict(kind="point", i=i, I=float(iq[0][0]), Q=float(iq[1][0]), wall=time.time())
+            )
+        except Exception as err:
+            print(f"[live] transmission window switched off: {err!r}")
+            return None
+        return live
+
+    def _live_fit(self, fit_result):
+        """The display fit (or its failure) to the live window."""
+        live = self.live
+        if live is None:
+            return
+        try:
+            msg = dict(kind="fit", failed=fit_result is None, wall=time.time())
+            if fit_result is not None:
+                d = self.data["data"]
+                msg.update(
+                    f_min_mhz=float(d["hanger_fit_min_freq_mhz"]),
+                    f0_mhz=float(d["hanger_fit_f0_mhz"]),
+                    kappa_mhz=float(d["hanger_fit_kappa_tot_mhz"]),
+                    qint=float(d["hanger_fit_Qint"]),
+                    qext=float(d["hanger_fit_Qext"]),
+                )
+            live.send(msg)
+        except Exception as err:
+            print(f"[live] transmission fit not sent: {err!r}")
 
     def display(self, data=None, plotDisp=False, figNum=1, fit=True, **kwargs):
         if data is None:
@@ -205,6 +304,8 @@ class CavitySpecFF(ExperimentClass):
                 fit_result = None
 
         self.data = data
+        if fit:
+            self._live_fit(fit_result)
 
         # a fresh figure: one an earlier run left open (plotDisp under a non-blocking backend,
         # e.g. the previous qubit of run_qubit_loop) would otherwise be drawn over

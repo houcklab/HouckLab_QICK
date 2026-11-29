@@ -17,6 +17,7 @@ Recipe: `R.charge_transmission_sweep(...)` (`qicklab.runs.recipes`, `help(R.char
 | `voltage_start` | `None` (charge group: `0.0`) | V | first bias of the charge grid np.arange(start, end, step) |  |
 | `voltage_end` | `None` (charge group: `0.05`) | V | end of the charge grid (excluded) |  |
 | `voltage_step` | `None` (charge group: `0.005`) | V | step of the charge grid |  |
+| `live_plot` | `None` | flag | live transmission window: each point drawn as it is measured, beside the earlier sweeps (waterfall, dip drift) | None: off; the measurement and its cfg are unchanged either way |
 
 <!-- params:end -->
 
@@ -84,6 +85,11 @@ transmission sweep in time at the level the yoko already holds:
   elapsed time, instead of "moved over V0 to V1".
 
 See [charge_sweep](charge_sweep.md#holding-the-bias-yoko_fixed).
+
+**Live plot.** `live_plot=True` draws every bias's sweep point by point in the live
+transmission window: one waterfall row per bias, and the dip of each row
+([live plot](transmission_fit.md#live-plot)). With `yoko_fixed` this makes a running
+transmission monitor: N repeated sweeps at the held bias, with the dip drift in kHz.
 
 **reps vs rounds.**
 

@@ -10,6 +10,7 @@ Recipe: `R.transmission_sweep(...)` (`qicklab.runs.recipes`, `help(R.transmissio
 |---|---|---|---|---|
 | `reps` | `None` (transmission group: `20`) | shots | hardware averages per frequency point |  |
 | `rounds` | `None` (transmission group: `20`) | 1 | software repeats of each point's program |  |
+| `live_plot` | `None` | flag | live transmission window: each point drawn as it is measured, beside the earlier sweeps (waterfall, dip drift) | None: off; the measurement and its cfg are unchanged either way |
 
 <!-- params:end -->
 
@@ -45,6 +46,8 @@ PLAN = [R.transmission_sweep(), R.two_tone_spec()]   # regime A; spec reads at t
 ```
 
 `cavity_min` is a device property (`Device(cavity_min=True)`: resonator is a dip).
+`R.transmission_sweep(live_plot=True)` draws the sweep point by point in the live
+transmission window ([live plot](transmission_fit.md#live-plot)).
 
 ## Parameters
 

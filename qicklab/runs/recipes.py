@@ -150,22 +150,29 @@ def constant_two_tone(*, hold_s=None):
     return _step("constant_two_tone", locals())
 
 
-_TRANSMISSION_OVERRIDES = _Slot("transmission", (("reps", "reps"), ("rounds", "rounds")))
+# live_plot rides in the group overrides: a None is dropped there, so with it off the run
+# gets exactly the session group
+_TRANSMISSION_OVERRIDES = _Slot(
+    "transmission", (("reps", "reps"), ("rounds", "rounds"), ("live_plot", "live_plot"))
+)
 
 
-def transmission_fit(*, reps=None, rounds=None):
+def transmission_fit(*, reps=None, rounds=None, live_plot=None):
     """Resonator sweep + hanger fit (CavitySpecFF); carries the fitted dip to pulse_freq.
 
     reps / rounds: hardware / software averages (None: the transmission group's).
+    live_plot: True opens the live transmission window, which draws each point as it is
+    measured, beside the earlier sweeps (docs/experiments/transmission_fit.md#live-plot).
     docs/experiments/transmission_fit.md
     """
     return _step("transmission_fit", locals())
 
 
-def transmission_sweep(*, reps=None, rounds=None):
+def transmission_sweep(*, reps=None, rounds=None, live_plot=None):
     """Resonator sweep (CavitySpecFF); carries the dip (or peak) to pulse_freq.
 
     reps / rounds: hardware / software averages (None: the transmission group's).
+    live_plot: True opens the live transmission window (transmission_fit.md#live-plot).
     docs/experiments/transmission_sweep.md
     """
     return _step("transmission_sweep", locals())
@@ -1038,11 +1045,14 @@ def charge_transmission_sweep(
     voltage_start=None,
     voltage_end=None,
     voltage_step=None,
+    live_plot=None,
 ):
     """Resonator sweep at every charge bias (CavitySpecFF): dB heatmap + tracked dip, regime A.
 
     reps / rounds averages; span [MHz] / num_points (None: the transmission group's); fit:
     hanger fit per slice; settle_s [s] after each ramp; voltage_* [V] (None: the charge group's).
+    live_plot: True opens the live transmission window, one waterfall row per bias
+    (transmission_fit.md#live-plot).
     docs/experiments/charge_transmission_sweep.md
     """
     return _step("charge_transmission_sweep", locals())
@@ -1684,7 +1694,9 @@ _register(
             "voltage_start",
             "voltage_end",
             "voltage_step",
+            "live_plot",
         ),
+        drop_none=frozenset({"live_plot"}),
     ),
 )
 _register(

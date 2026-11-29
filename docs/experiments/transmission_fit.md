@@ -10,6 +10,7 @@ Recipe: `R.transmission_fit(...)` (`qicklab.runs.recipes`, `help(R.transmission_
 |---|---|---|---|---|
 | `reps` | `None` (transmission group: `20`) | shots | hardware averages per frequency point |  |
 | `rounds` | `None` (transmission group: `20`) | 1 | software repeats of each point's program |  |
+| `live_plot` | `None` | flag | live transmission window: each point drawn as it is measured, beside the earlier sweeps (waterfall, dip drift) | None: off; the measurement and its cfg are unchanged either way |
 
 <!-- params:end -->
 
@@ -58,6 +59,69 @@ Span and number of points come from the session `transmission` group
 (`Session(transmission=G.transmission(span=5, num_points=201))`), because they are baked
 into the regime-A base config.
 
+## Live plot
+
+`live_plot=True` opens a window that draws the sweep point by point while it is measured. A
+201-point sweep takes ~30 s. The window also keeps the earlier sweeps of the session, so a
+drifting resonator shows up. The same keyword exists on
+[transmission_sweep](transmission_sweep.md) and
+[charge_transmission_sweep](charge_transmission_sweep.md), where each bias is one sweep.
+
+```python
+PLAN = [R.transmission_fit(live_plot=True)]
+```
+
+**Window.**
+
+- **Trace:** |S21| in dB against the absolute probe frequency (`fpts + cavity_LO`). The current
+  sweep is blue, with an orange dot on the newest point; the last three sweeps of the same
+  resonator are grey. A dotted blue line marks the lowest point so far, and a dashed red line
+  the hanger fit's minimum once `display()` has fitted it.
+- **Waterfall:** the current resonator's sweeps, one row per visit (up to 80 per resonator),
+  coloured by |S21| minus that sweep's median, so a change in the overall level does not hide
+  the dip. White crosses mark each sweep's dip.
+- **Dip drift:** every resonator's dip relative to its own first sweep shown, in kHz, one colour
+  per resonator, against the visit number. Filled dots are fit minima, open circles lowest
+  points (only as fine as the grid step).
+- **Text:** progress and time per point, bias, averaging, the fit (minimum, kappa, Qi, Qc), the
+  carry-over verdict, each resonator's latest dip and drift (with more than one), and the list
+  of sweeps with their resonator and dip.
+
+**Qubit loop.** With `run_qubit_loop` (`LOOP_QUBITS` in the runner) one window takes the sweeps
+of every qubit in turn. Sweeps are grouped by resonator, by the `Q<n>` folder of the data
+path (else by overlapping frequency grids), so each readout frequency keeps its own waterfall
+and its own drift reference, and visit *k* of every resonator sits on the same row of the
+drift panel.
+
+Keys: **p** pauses the drawing (to zoom with the toolbar), **s** saves a snapshot
+`live_transmission_<time>_key.png` into the data folder.
+
+**How it works.** `CavitySpecFF(live=link)` sends each point's I/Q, the sweep grid and the fit to
+a separate process (`qicklab/analysis/live_transmission_monitor.py`, through
+`qicklab/analysis/live_link.py`, as the
+[live-rate monitor](undriven_single_shot.md#live-rate-monitor) does). Plots in the session
+process stay non-interactive (Agg). A slow or closed window never holds up the sweep:
+messages are dropped instead, and a closed window reopens at the next sweep. It stays open
+after the session ends until you close it. The window shows nothing that is not also in the
+files. The measurement and its cfg are the same with the option on or off.
+
+**Point times.** With `live_plot` the h5 also gets `point_wall_start` and `point_wall_end`
+(N,): the wall clock (unix s) between which each frequency point was averaged (a retried
+point spans its retries). A sweep takes ~30 s, so these line a point up with an external
+event or a marker in the [live-rate log](undriven_single_shot.md#live-rate-monitor). Each
+sweep's file is otherwise time-stamped only by its name and the provenance `start_time` /
+`end_time`. A replay of such a file uses the saved times.
+
+Only |S21| is drawn. In the 2026-11-05 nucell sweeps the phase still jumps ~0.8 rad from one
+point to the next after removing the cable slope, so it would show noise rather than the
+resonance.
+
+Replay saved files through the same window (no hardware):
+
+```
+python -m qicklab.analysis.live_transmission_monitor --replay "<folder>/TransmissionFF_*_data.h5" --point-s 0.05
+```
+
 ## Parameters
 
 | Name (legacy key) | Legacy default | Units | Meaning |
@@ -76,7 +140,7 @@ into the regime-A base config.
 
 | File | Content |
 |---|---|
-| `..._data.h5` | `fpts` (N,) MHz; `results` (1, n_adc, 2, N) = [read, ro_ch, I/Q, freq]; if the display fit succeeds also `hanger_fit_popt` (5,) = [f0, Qtot, Qext, asym, offset], `hanger_fit_perr` (5,), `hanger_fit_pcov` (5, 5) (the full covariance in the `hanger_fit_popt` layout; `hanger_fit_perr` is the square root of its diagonal), `hanger_fit_f0_mhz`, `hanger_fit_min_freq_mhz`, `hanger_raw_min_freq_mhz`, `hanger_fit_Qtot`, `hanger_fit_Qext`, `hanger_fit_Qint`, `hanger_fit_kappa_tot_mhz` (kappa/2pi = \|f0\|/Qtot, MHz), `hanger_fit_kappa_ext_mhz` (\|f0\|/Qext, MHz), and their 1-sigma errors `hanger_fit_Qtot_err`, `hanger_fit_Qext_err`, `hanger_fit_Qint_err`, `hanger_fit_kappa_tot_mhz_err`, `hanger_fit_kappa_ext_mhz_err` (from the full covariance, see [Analysis](#analysis)) |
+| `..._data.h5` | `fpts` (N,) MHz; `results` (1, n_adc, 2, N) = [read, ro_ch, I/Q, freq]; if the display fit succeeds also `hanger_fit_popt` (5,) = [f0, Qtot, Qext, asym, offset], `hanger_fit_perr` (5,), `hanger_fit_pcov` (5, 5) (the full covariance in the `hanger_fit_popt` layout; `hanger_fit_perr` is the square root of its diagonal), `hanger_fit_f0_mhz`, `hanger_fit_min_freq_mhz`, `hanger_raw_min_freq_mhz`, `hanger_fit_Qtot`, `hanger_fit_Qext`, `hanger_fit_Qint`, `hanger_fit_kappa_tot_mhz` (kappa/2pi = \|f0\|/Qtot, MHz), `hanger_fit_kappa_ext_mhz` (\|f0\|/Qext, MHz), and their 1-sigma errors `hanger_fit_Qtot_err`, `hanger_fit_Qext_err`, `hanger_fit_Qint_err`, `hanger_fit_kappa_tot_mhz_err`, `hanger_fit_kappa_ext_mhz_err` (from the full covariance, see [Analysis](#analysis)); with `live_plot` also `point_wall_start`, `point_wall_end` (N,) unix s, when each point was averaged ([live plot](#live-plot)) |
 | `..._data.png` | I, Q, \|S21\| vs frequency (GHz axis) with the raw minimum marked |
 | `..._data_hanger_fit.png` | dB data, fit, raw and fit minima (only if the fit succeeded) |
 | `..._data.json` | config; `pulse_freq` = fit minimum if the display fit succeeded, else the **last sweep point** |
