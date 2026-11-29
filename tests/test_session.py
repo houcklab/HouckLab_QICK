@@ -396,6 +396,47 @@ def test_run_qubit_loop_runs_the_plan_per_qubit_round_after_round(fake_board, de
     assert re.search(r"cycle 1/2, Q1 .*cycle 1/2, Q3 .*cycle 2/2, Q1 .*cycle 2/2, Q3 ", out, re.S)
 
 
+def test_run_qubit_loop_logs_a_failed_visit_and_goes_on(fake_board, device, capsys):
+    seen = []
+
+    def fn(ctx):
+        seen.append(ctx.Qubit_Readout)
+        if ctx.Qubit_Readout == 1:
+            raise ValueError("fit broke")
+
+    run_qubit_loop(Session(device, 5, 5), [Step("probe", fn, "A")], (1, 3), cycles=2)
+    assert seen == [1, 3, 1, 3]
+    assert fakes.STATE.yoko[-1] == "CLOSE"
+    out = capsys.readouterr().out
+    assert re.search(r"cycle 1, Q1 FAILED .*ValueError\('fit broke'\)", out)
+    assert "cycle 2 done, failed: [1]" in out
+
+
+def test_run_qubit_loop_stops_when_a_whole_cycle_fails(fake_board, device):
+    seen = []
+
+    def fn(ctx):
+        seen.append(ctx.Qubit_Readout)
+        raise OSError("board gone")
+
+    with pytest.raises(RuntimeError, match="every visit of cycle 1 failed"):
+        run_qubit_loop(Session(device, 5, 5), [Step("probe", fn, "A")], (1, 3), cycles=None)
+    assert seen == [1, 3]
+
+
+def test_run_qubit_loop_ctrl_c_still_stops_it(fake_board, device):
+    seen = []
+
+    def fn(ctx):
+        seen.append(ctx.Qubit_Readout)
+        raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        run_qubit_loop(Session(device, 5, 5), [Step("probe", fn, "A")], (1, 3), cycles=2)
+    assert seen == [1]
+    assert fakes.STATE.yoko[-1] == "CLOSE"
+
+
 def test_run_qubit_loop_checks_its_qubits_before_connecting(fake_board, device):
     with pytest.raises(KeyError, match="qubit_readout=9"):
         run_qubit_loop(Session(device, 5, 5), [R.t1()], (1, 9), cycles=1)

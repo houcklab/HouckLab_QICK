@@ -454,8 +454,11 @@ def run_qubit_loop(session, plan, qubits, cycles=None, dry_run=False):
 
     One visit is `run(session with qubit_readout = qubit_pulse = q, plan)`: a fresh connect
     (yoko ramped back to session.bias_v, regime A, the device's numbers for q), every step,
-    yoko closed. cycles=None repeats the round until Ctrl-C. Results are not kept (a long loop
-    of undriven shots would fill the RAM); every step saves its own files. dry_run=True
+    yoko closed. A visit that raises an Exception is logged (traceback + one FAILED line) and
+    the loop goes on to the next qubit; a round in which every visit failed (board or yoko
+    gone) raises RuntimeError instead of spinning. cycles=None repeats the round until Ctrl-C.
+    Results are not kept (a long loop of undriven shots would fill the RAM); every step saves
+    its own files. dry_run=True
     dry-runs the plan once per qubit and returns {q: report}.
     docs/running_a_session.md#looping-over-qubits
     """
@@ -473,12 +476,30 @@ def run_qubit_loop(session, plan, qubits, cycles=None, dry_run=False):
     cycle = 0
     while cycles is None or cycle < int(cycles):
         cycle += 1
+        failed = []
         for i, (q, s) in enumerate(sessions.items(), 1):
             print(
                 f"\n[session] ===== qubit loop: cycle {cycle}/{total}, "
                 f"Q{q} ({i}/{len(sessions)}) {time.strftime('%Y-%m-%d %H:%M:%S')} ====="
             )
-            run(s, plan)
+            # one failed visit (a fit, a dropped Pyro4 call) must not end an unattended loop;
+            # Ctrl-C (KeyboardInterrupt) is not an Exception and still stops it
+            try:
+                run(s, plan)
+            except Exception as err:
+                traceback.print_exc()
+                failed.append(q)
+                print(
+                    f"[session] qubit loop: cycle {cycle}, Q{q} FAILED "
+                    f"{time.strftime('%Y-%m-%d %H:%M:%S')}: {err!r}; going on to the next qubit"
+                )
+        if len(failed) == len(sessions):
+            raise RuntimeError(
+                f"run_qubit_loop: every visit of cycle {cycle} failed "
+                f"({', '.join(f'Q{q}' for q in failed)}); stopping"
+            )
+        if failed:
+            print(f"[session] qubit loop: cycle {cycle} done, failed: {failed}")
 
 
 # --------------------------------------------------------------------------------------------

@@ -308,7 +308,11 @@ after the last one. Each visit is `run()` on the session with `qubit_readout = q
 so it connects again: the yoko ramps back to `bias_v`, the config starts in regime A from the
 device's numbers for q, and the yoko is closed when the visit ends. Every qubit is checked
 against the device before anything runs. The other session fields (bias, groups) are the same
-for every qubit, and so is every step's parameters. A step that raises stops the loop.
+for every qubit, and so is every step's parameters. A step that raises an error ends that
+visit only: the traceback and one `Q<n> FAILED <time>: <error>` line are printed, the yoko is
+closed and the loop goes on to the next qubit (a summary `cycle <k> done, failed: [...]` line
+follows the round). If every visit of a round fails (the board or the yoko is gone), the loop
+raises `RuntimeError` rather than spin. Ctrl-C still stops it at once.
 
 Return values are not kept, so a loop that runs overnight does not fill the RAM; every step saves
 its own files. In the runner, set `LOOP_QUBITS` (and `LOOP_CYCLES`, `None` = until Ctrl-C) to
