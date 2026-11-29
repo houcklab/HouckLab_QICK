@@ -36,41 +36,48 @@ DEVICE = Device(
     ),
     # 2026-10-29: all values below are the 2026-10-01 CSTQ03 ones, not measured on this sample
     qubits={
+        # before He: freqs += 0.3 (300 kHz) --> went down by 0.3 after the He
         1: Qubit(
             freq=2993,
             gain=23000,
-            sigma=0.6,
-            readout=Readout(freq=6842.9, gain=1000),
+            sigma=0.1,
+            readout=Readout(freq=6841.5, gain=3000), 
         ),
         2: Qubit(
-            freq=3754.5,
+            freq=3755,
             gain=3800,
             sigma=0.2,
-            readout=Readout(freq=7511.8, gain=4500),
+            readout=Readout(freq=7511.3, gain=1500),
         ),
         3: Qubit(
             freq=2512,
             gain=5000,
             sigma=0.2,
-            readout=Readout(freq=6968.25, gain=800),
+            # ss_window 150 us (2026-11-05): USS parity d ~0.8 sigma at 15 us, ~sqrt(10) more
+            # here; 150.3 us tone = 64.6k of the 65535-cycle limit at 430.08 MHz (200 us fails)
+            readout=Readout(
+                freq=6967.95,
+                gain=1500,
+                # ss_window=ReadoutWindow(length_us=45, adc_offset_us=0.3),
+            ),
         ),
         4: Qubit(
             freq=3826.5,
             gain=4900,
             sigma=0.1,
-            readout=Readout(freq=7651.5, gain=1200),
+            readout=Readout(freq=7651.2, gain=1200),
         ),
         5: Qubit(
-            freq=2301,
+            freq=2382.84,
             gain=4200,
             sigma=0.2,
-            readout=Readout(freq=7147.4, gain=1000),
+            readout=Readout(freq=7146.7, gain=1500),
         ),
         6: Qubit(
-            freq=2955.6,
-            gain=4000,
+            freq=3162,
+            gain=8000,
             sigma=0.04,
-            readout=Readout(freq=7334.3, gain=1000),
+            readout=Readout(freq=7334.0, gain=1000),
         ),
     },
 )
