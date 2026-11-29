@@ -12,6 +12,7 @@ import inspect
 import json
 import re
 import textwrap
+from dataclasses import replace
 from functools import cache
 from pathlib import Path
 
@@ -733,6 +734,44 @@ def test_parity_values_resolve_from_the_qubit():
     cached = zsp["ZSP_ParityFreqs_Cached"]
     assert (cached["lower_peak_MHz"], cached["higher_peak_MHz"]) == (2651.2 - 0.4, 2651.2)
     assert R.zero_span_parity().params[ZSP]["ZSP_ParityFreqs_Cached"]["lower_peak_MHz"] is None
+
+
+MR_PULSE_KEYS = ("mr_sigma", "mr_gain", "mr_pi2_gain")
+
+
+def test_modified_ramsey_pulse_resolves_from_recipe_then_device():
+    # neither set: the keys are dropped and MR plays Qubit.sigma / gain
+    (mr,) = R.modified_ramsey().arguments({}, Q5P)
+    assert not set(MR_PULSE_KEYS) & set(mr)
+    # recipe keywords
+    (mr,) = R.modified_ramsey(mr_sigma=0.03, mr_gain=12000).arguments({}, Q5P)
+    assert [mr[k] for k in MR_PULSE_KEYS] == [0.03, 12000, 6000]
+    # device ParityParams
+    dev = DEVICE.with_qubit(
+        5, parity=replace(PARITY, mr_sigma_us=0.025, mr_gain=14000, mr_pi2_gain=7100)
+    ).qubits[5]
+    (mr,) = R.modified_ramsey().arguments({}, dev)
+    assert [mr[k] for k in MR_PULSE_KEYS] == [0.025, 14000, 7100]
+    # a recipe gain at the device's sigma; a recipe sigma at the device's sigma
+    (mr,) = R.modified_ramsey(mr_gain=13000).arguments({}, dev)
+    assert [mr[k] for k in MR_PULSE_KEYS] == [0.025, 13000, 6500]
+    (mr,) = R.modified_ramsey(mr_sigma=0.025).arguments({}, dev)
+    assert [mr[k] for k in MR_PULSE_KEYS] == [0.025, 14000, 7100]
+    # the null of modified_ramsey_control plays the same pulse
+    _, mrr = R.modified_ramsey_control(ramsey=R.modified_ramsey()).arguments({}, dev)
+    assert [mrr[k] for k in MR_PULSE_KEYS] == [0.025, 14000, 7100]
+
+
+def test_modified_ramsey_pulse_refuses_gains_of_another_sigma():
+    dev = DEVICE.with_qubit(5, parity=replace(PARITY, mr_sigma_us=0.025, mr_gain=14000)).qubits[5]
+    with pytest.raises(ValueError, match="mr_gain"):
+        R.modified_ramsey(mr_sigma=0.04).arguments({}, dev)
+    with pytest.raises(ValueError, match="mr_gain"):
+        R.modified_ramsey(mr_sigma=0.04).arguments({}, Q5P)
+    with pytest.raises(ValueError, match="without mr_sigma"):
+        R.modified_ramsey(mr_gain=9000).arguments({}, Q5P)
+    with pytest.raises(ValueError, match="without mr_sigma"):
+        R.modified_ramsey(mr_pi2_gain=9000).arguments({}, Q5P)
 
 
 def test_modified_ramsey_control_with_a_ramsey_step():

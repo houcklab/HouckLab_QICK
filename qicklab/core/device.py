@@ -86,6 +86,18 @@ class ParityParams:
     p_e_state0: float = 0.1  # Ramsey mapping P(e | parity state 0)
     p_e_state1: float = 0.9  # Ramsey mapping P(e | parity state 1)
     calibrated: bool = False  # True once the mapping comes from a device calibration
+    # Modified Ramsey's own short Gaussian (all its pulses, echo and reset pi included); the
+    # other steps keep Qubit.sigma / gain. None: Qubit.sigma / gain / pi2_gain.
+    mr_sigma_us: float | None = None  # us, ~0.02-0.04 so 4 sigma << 1/df
+    mr_gain: int | None = None  # pi gain at mr_sigma_us, DAC units; needed with mr_sigma_us
+    mr_pi2_gain: int | None = None  # pi/2 gain at mr_sigma_us; None: mr_gain // 2
+
+    @property
+    def effective_mr_pi2_gain(self):
+        """MR pi/2 gain: `mr_pi2_gain`, or `mr_gain // 2`; None without an MR pulse."""
+        if self.mr_gain is None:
+            return None
+        return self.mr_gain // 2 if self.mr_pi2_gain is None else self.mr_pi2_gain
 
 
 @dataclass(frozen=True)
@@ -357,6 +369,7 @@ def _check_fields(dev):
             for label, v in (("p_e_state0", p.p_e_state0), ("p_e_state1", p.p_e_state1)):
                 if not _is_number(v) or not 0 <= v <= 1:
                     errors.append(f"{where}.parity.{label} must be a probability, got {v!r}")
+            errors += _check_mr_pulse(where, p)
             if _is_number(p.f_upper_mhz) and _is_number(p.df_mhz) and _is_number(qb.freq):
                 tol = max(p.df_mhz, p.cd_max_mhz or 0.0) + 1.0
                 if abs(p.f_upper_mhz - qb.freq) > tol:
@@ -366,6 +379,34 @@ def _check_fields(dev):
                         f"(> {tol:.3f} MHz): wrong qubit or stale value?"
                     )
     return errors, warns
+
+
+def _check_mr_pulse(where, p):
+    """mr_sigma_us and mr_gain are set together; gains are DAC integers, pi/2 <= pi."""
+    if p.mr_sigma_us is None and p.mr_gain is None and p.mr_pi2_gain is None:
+        return []
+    if p.mr_sigma_us is None or p.mr_gain is None:
+        return [
+            f"{where}.parity: mr_sigma_us and mr_gain are set together (the calibrated gains "
+            "belong to the sigma), got "
+            f"mr_sigma_us={p.mr_sigma_us!r}, mr_gain={p.mr_gain!r}"
+        ]
+    errors = []
+    if not _is_number(p.mr_sigma_us) or p.mr_sigma_us <= 0:
+        errors.append(f"{where}.parity.mr_sigma_us must be > 0 us, got {p.mr_sigma_us!r}")
+    bad = False
+    for label, v in (("mr_gain", p.mr_gain), ("mr_pi2_gain", p.effective_mr_pi2_gain)):
+        if not _is_number(v) or not isinstance(v, numbers.Integral) or not 0 <= v <= GAIN_MAX:
+            errors.append(
+                f"{where}.parity.{label} must be an integer within 0..{GAIN_MAX} [DAC units], "
+                f"got {v!r}"
+            )
+            bad = True
+    if not bad and p.effective_mr_pi2_gain > p.mr_gain:
+        errors.append(
+            f"{where}.parity: mr_pi2_gain {p.effective_mr_pi2_gain} exceeds mr_gain {p.mr_gain}"
+        )
+    return errors
 
 
 def _check_identity(dev):

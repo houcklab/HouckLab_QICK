@@ -129,6 +129,16 @@ def test_pi2_gain_default_is_half_gain():
     assert DEVICE.qubits[1].pi2_gain == 1987 and DEVICE.qubits[2].pi2_gain is None
 
 
+def test_mr_pulse_is_optional_and_pi2_defaults_to_half_gain():
+    p = ParityParams(df_mhz=0.4, f_upper_mhz=2651)
+    assert (p.mr_sigma_us, p.mr_gain, p.effective_mr_pi2_gain) == (None, None, None)
+    p = ParityParams(0.4, 2651, mr_sigma_us=0.03, mr_gain=9001)
+    assert p.effective_mr_pi2_gain == 4500
+    assert _quiet_validate(_device(parity=p))[0] == []
+    p = ParityParams(0.4, 2651, mr_sigma_us=0.03, mr_gain=9001, mr_pi2_gain=4600)
+    assert p.effective_mr_pi2_gain == 4600
+
+
 def test_per_qubit_window_override():
     w = ReadoutWindow(5, 0.3)
     dev = _device(readout=Readout(freq=7095.4, gain=1500, ss_window=w))
@@ -238,6 +248,28 @@ def test_cstq03_zones_variant_b_is_clean():
         (lambda: _device(sigma=0), "sigma must be > 0"),
         (lambda: _device(freq=-1), "freq must be a positive frequency"),
         (lambda: _device(parity=ParityParams(df_mhz=0, f_upper_mhz=2651)), "df_mhz must be > 0"),
+        (
+            lambda: _device(parity=ParityParams(0.4, 2651, mr_sigma_us=0.03)),
+            "mr_sigma_us and mr_gain are set together",
+        ),
+        (
+            lambda: _device(parity=ParityParams(0.4, 2651, mr_gain=9000)),
+            "mr_sigma_us and mr_gain are set together",
+        ),
+        (
+            lambda: _device(parity=ParityParams(0.4, 2651, mr_sigma_us=0, mr_gain=9000)),
+            "mr_sigma_us must be > 0",
+        ),
+        (
+            lambda: _device(parity=ParityParams(0.4, 2651, mr_sigma_us=0.03, mr_gain=40000)),
+            r"parity.mr_gain must be an integer within",
+        ),
+        (
+            lambda: _device(
+                parity=ParityParams(0.4, 2651, mr_sigma_us=0.03, mr_gain=9000, mr_pi2_gain=9500)
+            ),
+            "mr_pi2_gain 9500 exceeds mr_gain 9000",
+        ),
         (
             lambda: _device(readout=Readout(freq=7095.4, gain=1, window=ReadoutWindow(0, 0.3))),
             "length_us must be > 0",

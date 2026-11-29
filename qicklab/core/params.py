@@ -227,6 +227,13 @@ _DEVICE = (
      "recipes.modified_ramsey recipes.modified_ramsey_control", ""),
     ("ParityParams.calibrated", "flag", "True once the mapping comes from a calibration",
      "core", "recipes.modified_ramsey recipes.modified_ramsey_control", ""),
+    ("ParityParams.mr_sigma_us", "us", "Gaussian sigma of Modified Ramsey's own short pulse",
+     "core", "recipes.modified_ramsey Device.validate",
+     "None: MR plays Qubit.sigma; set with mr_gain; only modified_ramsey reads it"),
+    ("ParityParams.mr_gain", "DAC units", "MR pi gain calibrated at mr_sigma_us", "core",
+     "recipes.modified_ramsey Device.validate", "set with mr_sigma_us"),
+    ("ParityParams.mr_pi2_gain", "DAC units", "MR pi/2 gain calibrated at mr_sigma_us", "core",
+     "ParityParams.effective_mr_pi2_gain Device.validate", "None: mr_gain // 2"),
     ("Setup.rfsoc_host", "text", "RFSoC Pyro4 nameserver host", "hardware",
      "connect makeProxy", ""),
     ("Setup.rfsoc_port", "index", "RFSoC Pyro4 nameserver port", "hardware",
@@ -484,6 +491,16 @@ _MR = {
                                  "None: the predicted null next to the programmed tau"),
     "control_detuning_mhz":     ("MHz", "drive_detuned control: drive detuning", "runs",
                                  "None: +df"),
+    "mr_sigma":                 ("us", "Gaussian sigma of every Modified Ramsey pulse (pi/2s, "
+                                 "echo pi, reset pi; cfg sigma); no other step reads it",
+                                 "runs", "None: Qubit.parity.mr_sigma_us, else Qubit.sigma; "
+                                 "~0.02-0.04 keeps 4 sigma << 1/df"),
+    "mr_gain":                  ("DAC units", "MR pi gain calibrated at mr_sigma (cfg pi_gain)",
+                                 "runs", "None: Qubit.parity.mr_gain, else Qubit.gain; "
+                                 "needed with a recipe mr_sigma unlike the device's"),
+    "mr_pi2_gain":              ("DAC units", "MR pi/2 gain calibrated at mr_sigma (cfg "
+                                 "pi2_gain)", "runs", "None: Qubit.parity.mr_pi2_gain, else "
+                                 "mr_gain // 2; without mr_sigma: Qubit pi2_gain"),
     "tau_harmonic_k":           ("1", "odd harmonic k of tau = k / (2 df)", "runs", ""),
     "use_pi_pulse":             ("flag", "add an echo pi pulse in the middle of the Ramsey",
                                  "runs", ""),

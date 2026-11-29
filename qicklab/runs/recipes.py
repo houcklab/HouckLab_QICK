@@ -633,7 +633,33 @@ def _mr_device(d, qubit):
                 "never used for it (docs/experiments/modified_ramsey.md)"
             )
     _mapping_from_parity(d, parity)
+    _mr_pulse_from_parity(d, parity)
     return d
+
+
+def _mr_pulse_from_parity(d, parity):
+    """MR's own pulse: each None keyword takes Qubit.parity's value; a recipe mr_sigma that
+    differs from the device's needs its own mr_gain (gains belong to their sigma). Neither
+    set: the keys are dropped and MR plays Qubit.sigma / gain / pi2_gain."""
+    dev_sigma = getattr(parity, "mr_sigma_us", None)
+    if d["mr_sigma"] is not None and d["mr_gain"] is None and d["mr_sigma"] != dev_sigma:
+        raise ValueError(
+            f"modified_ramsey: mr_sigma={d['mr_sigma']} us needs the pi gain calibrated at it: "
+            "pass mr_gain= [DAC] (and mr_pi2_gain=, None: mr_gain // 2) or set "
+            "Qubit.parity.mr_sigma_us / mr_gain"
+        )
+    from_device = d["mr_gain"] is None
+    if d["mr_sigma"] is None:
+        d["mr_sigma"] = dev_sigma
+    if d["mr_gain"] is None:
+        d["mr_gain"] = getattr(parity, "mr_gain", None)
+    if d["mr_sigma"] is None and (d["mr_gain"] is not None or d["mr_pi2_gain"] is not None):
+        raise ValueError(
+            "modified_ramsey: mr_gain / mr_pi2_gain are set without mr_sigma: pass "
+            "mr_sigma= [us] or set Qubit.parity.mr_sigma_us"
+        )
+    if d["mr_gain"] is not None and d["mr_pi2_gain"] is None:
+        d["mr_pi2_gain"] = parity.effective_mr_pi2_gain if from_device else d["mr_gain"] // 2
 
 
 _MR = _Slot(
@@ -653,10 +679,22 @@ _MR = _Slot(
         ("validation_controls_every_n_cycles", "validation_controls_every_n_cycles"),
         ("control_tau_offset_frac", "control_tau_offset_frac"),
         ("control_detuning_mhz", "control_detuning_mhz"),
+        ("mr_sigma", "mr_sigma"),
+        ("mr_gain", "mr_gain"),
+        ("mr_pi2_gain", "mr_pi2_gain"),
         *_MR_SEQUENCE,
         *_MR_ANALYSIS,
     ),
-    drop_none=frozenset({"f_ge", "reset_read_latency_us", *(k for k, _ in _MAPPING)}),
+    drop_none=frozenset(
+        {
+            "f_ge",
+            "reset_read_latency_us",
+            "mr_sigma",
+            "mr_gain",
+            "mr_pi2_gain",
+            *(k for k, _ in _MAPPING),
+        }
+    ),
     device=_mr_device,
 )
 
@@ -677,6 +715,9 @@ def modified_ramsey(
     validation_controls_every_n_cycles=10,
     control_tau_offset_frac=None,
     control_detuning_mhz=None,
+    mr_sigma=None,
+    mr_gain=None,
+    mr_pi2_gain=None,
     tau_harmonic_k=1,
     use_pi_pulse=False,
     flip_final_pi2=False,
@@ -713,6 +754,9 @@ def modified_ramsey(
     average_n_shots: legacy threshold-plot averaging. parity_analysis_enabled: HMM/ACF analysis.
     validation_controls every validation_controls_every_n_cycles cycles, control_tau_offset_frac
     (None: the predicted null) and control_detuning_mhz [MHz] (None: auto).
+    Pulse: mr_sigma [us] Gaussian sigma of every MR pulse (~0.02-0.04, 4 sigma << 1/df), with
+    mr_gain [DAC] its pi gain and mr_pi2_gain [DAC] (None: mr_gain // 2); None: Qubit.parity
+    mr_sigma_us / mr_gain / mr_pi2_gain, else Qubit.sigma / gain / pi2_gain. Only MR uses it.
     Sequence: use_pi_pulse (echo), flip_final_pi2 (+180 deg closing pi/2), symmetric_ramsey
     (drive at f_ge - df/2), max_drive_bandwidth_ratio (branch detuning / pi/2 Rabi rate cap).
     Active reset: use_active_reset, reset_cycles, reset_ground_below_threshold,
@@ -786,6 +830,7 @@ def _mr_of_mrc_device(d, qubit):
             "set Qubit.parity.df_mhz or pass ramsey=R.modified_ramsey(df=...) [MHz]",
         )
     _mapping_from_parity(d, parity)
+    _mr_pulse_from_parity(d, parity)  # the null plays the same pulse as the MR record
     return d
 
 

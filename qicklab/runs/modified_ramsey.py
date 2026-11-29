@@ -144,8 +144,40 @@ def check_f_ge_near_qubit(
     return out
 
 
+def modified_ramsey_pulse(ctx, params):
+    """(sigma [us], pi gain, pi/2 gain, flattop_length) of the Modified Ramsey pulses.
+
+    ``params["mr_sigma"]`` (R.modified_ramsey mr_sigma, or Qubit.parity.mr_sigma_us) gives MR
+    its own plain Gaussian, with ``mr_gain`` (pi) and ``mr_pi2_gain`` (None: mr_gain // 2)
+    calibrated at that sigma; it is played by every MR pulse (pi/2s, echo pi, reset pi) and
+    by nothing else. Without it MR plays the qubit's pulse (ctx.qubit_sigma, ctx.qubit_gain,
+    ctx.pi2_gain, ctx.qubit_flattop).
+    """
+    sigma = params.get("mr_sigma")
+    if sigma is None:
+        if params.get("mr_gain") is not None or params.get("mr_pi2_gain") is not None:
+            raise ValueError(
+                "ModifiedRamsey_params: mr_gain / mr_pi2_gain need mr_sigma (the sigma they "
+                "were calibrated at)"
+            )
+        return ctx.qubit_sigma, ctx.qubit_gain, ctx.pi2_gain, ctx.qubit_flattop
+    sigma = float(sigma)
+    if not sigma > 0:
+        raise ValueError(f"ModifiedRamsey_params['mr_sigma']={sigma} us must be positive")
+    pi_gain = params.get("mr_gain")
+    if pi_gain is None:
+        raise ValueError(
+            f"ModifiedRamsey_params['mr_sigma']={sigma} us needs 'mr_gain', the pi gain "
+            "calibrated at that sigma (Qubit.gain belongs to Qubit.sigma)"
+        )
+    pi2_gain = params.get("mr_pi2_gain")
+    if pi2_gain is None:
+        pi2_gain = int(pi_gain) // 2
+    return sigma, int(pi_gain), int(pi2_gain), None
+
+
 def build_modified_ramsey_cfg(
-    ctx, params, *, f_ge, df, current_voltage, apriori_sep=None, measured_at_v=None
+    ctx, params, *, f_ge, df, current_voltage, apriori_sep=None, measured_at_v=None, pulse=None
 ):
     """The ModifiedRamsey cfg keys of one record (merged over the working config by the caller).
 
@@ -153,7 +185,9 @@ def build_modified_ramsey_cfg(
     sequence. ``params`` is a ModifiedRamsey_params-style dict; tau = k/(2*df) with odd
     k = ``tau_harmonic_k`` (docs/experiments/modified_ramsey.md, choosing tau).
     ``measured_at_v`` is saved as ``f_ge_measured_at_V`` when given. With active reset and
-    no manual ``readout_threshold`` the threshold comes from ``apriori_sep``.
+    no manual ``readout_threshold`` the threshold comes from ``apriori_sep``. ``pulse`` is
+    modified_ramsey_pulse of the MR settings (None: the qubit's pulse); it is passed, not read
+    from ``params``, because modified_ramsey_control without ``ramsey`` hands its own dict.
     """
     tau_k = int(params.get("tau_harmonic_k", 1))
     if tau_k < 1 or tau_k % 2 == 0:
@@ -163,13 +197,14 @@ def build_modified_ramsey_cfg(
             "pi condition for odd k (even k returns the branches to phase "
             "and gives zero contrast)"
         )
+    sigma, pi_gain, pi2_gain, flattop = pulse or modified_ramsey_pulse(ctx, {})
     mr_cfg = {
         "f_ge": f_ge,
         "df": df,
         "ramsey_tau_us": tau_k / (2.0 * df),
         "mr_tau_harmonic_k": tau_k,
-        "pi2_gain": ctx.pi2_gain,
-        "pi_gain": ctx.qubit_gain,
+        "pi2_gain": pi2_gain,
+        "pi_gain": pi_gain,
         "use_pi_pulse": params.get("use_pi_pulse", False),
         "flip_final_pi2": params.get("flip_final_pi2", False),
         "symmetric_ramsey": params.get("symmetric_ramsey", False),
@@ -180,8 +215,8 @@ def build_modified_ramsey_cfg(
         "reset_readout_relax_delay": params.get("reset_readout_relax_delay", 1.0),
         "post_reset_wait": params.get("post_reset_wait", 0.0),
         "mr_relax_delay": params.get("mr_relax_delay", 0.0),
-        "sigma": ctx.qubit_sigma,
-        "flattop_length": ctx.qubit_flattop,
+        "sigma": sigma,
+        "flattop_length": flattop,
         "reps": params["mr_reps"],
         "rounds": 1,
         "current_voltage": current_voltage,
@@ -306,12 +341,15 @@ def run_modified_ramsey(ctx, ModifiedRamsey_params):
     current_voltage_mr = float(ctx.yoko.query(":SOUR:LEV?"))
     f_ge_measured_at_v_mr = ModifiedRamsey_params.get("f_ge_measured_at_V")
 
+    # MR's own short pulse when mr_sigma is set, else the qubit's
+    pulse_mr = modified_ramsey_pulse(ctx, ModifiedRamsey_params)
+
     # before any acquisition: is the doublet on the qubit the gains were calibrated on?
     check_f_ge_near_qubit(
         f_ge_mr,
         df_mr,
         ctx.qubit_frequency_center,
-        ctx.qubit_sigma,
+        pulse_mr[0],
         qubit_pulse=ctx.Qubit_Pulse,
         strict=ModifiedRamsey_params.get("require_f_ge_near_qubit", False),
         measured_at_v=f_ge_measured_at_v_mr,
@@ -365,6 +403,7 @@ def run_modified_ramsey(ctx, ModifiedRamsey_params):
             current_voltage=current_voltage_mr,
             apriori_sep=apriori_sep_mr,
             measured_at_v=f_ge_measured_at_v_mr,
+            pulse=pulse_mr,
         )
         tau_us_mr = mr_cfg["ramsey_tau_us"]
         config_mr = cfg | mr_cfg
@@ -895,6 +934,10 @@ def run_modified_ramsey_control(ctx, ModifiedRamsey_Control_params, ModifiedRams
             "ModifiedRamsey_Control_params, not the modified_ramsey sequence; its rate is not "
             "comparable with an MR record (docs/experiments/modified_ramsey_control.md)"
         )
+    # the MR record's pulse with ramsey= (the null must play it too), else the qubit's
+    pulse_mrc = (
+        None if ModifiedRamsey_params is None else modified_ramsey_pulse(ctx, ModifiedRamsey_params)
+    )
     # reported only; build_modified_ramsey_cfg validates k
     tau_mrc = int(seq_params_mrc.get("tau_harmonic_k", 1)) / (2.0 * df_mrc)
     ss_shots_mrc = seq_params_mrc.get("ss_calib_shots", 1000)
@@ -1003,6 +1046,7 @@ def run_modified_ramsey_control(ctx, ModifiedRamsey_Control_params, ModifiedRams
                 df=df_mrc,
                 current_voltage=current_voltage_mrc,
                 apriori_sep=apriori_sep_mrc,
+                pulse=pulse_mrc,
             )
             timing_mrc = modified_ramsey_timing(ctx.soccfg, config_mrc)
             config_mrc["modified_ramsey_timing"] = timing_mrc

@@ -152,6 +152,8 @@ Only for charge-sensitive qubits used in Modified Ramsey / zero-span work.
 | `cd_period_mv` | mV of yoko voltage | period T of that fit |
 | `p_e_state0`, `p_e_state1` | probability | Ramsey mapping P(e \| parity state); defaults 0.1 / 0.9 are assumed, not measured |
 | `calibrated` | bool | set `True` only once the mapping probabilities come from a device-specific calibration |
+| `mr_sigma_us` | us | Modified Ramsey's own short Gaussian σ (≈ 0.02–0.04); `None` plays `Qubit.sigma`. Only `modified_ramsey` reads it ([pulse](experiments/modified_ramsey.md#pulse-sequence)) |
+| `mr_gain`, `mr_pi2_gain` | DAC units | π and π/2 gains calibrated at `mr_sigma_us`; `mr_gain` is set together with `mr_sigma_us`, and `mr_pi2_gain` `None` means `mr_gain // 2` |
 
 ### Setup
 
