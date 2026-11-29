@@ -219,6 +219,7 @@ def load_gc(env, monkeypatch, raise_at=None, exc=KeyboardInterrupt):
     monkeypatch.setattr(mod, "SAVE_DIR", str(env.data_dir))
     monkeypatch.setattr(mod, "N_REPEATS", N_REP)
     monkeypatch.setattr(mod, "N_SIGNAL_POINTS", N_SIG)
+    monkeypatch.setattr(mod, "LEAVE_PUMP_ON", True)  # the leave-on path; the default may be off
     calls = []
 
     def measure(pnax, n_points):

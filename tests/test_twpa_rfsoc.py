@@ -242,6 +242,7 @@ def test_gain_compare_rfsoc_gain_and_pump_left_on(env, monkeypatch, capsys):
     monkeypatch.setattr(mod, "SAVE_DIR", str(env.data_dir))
     monkeypatch.setattr(mod, "N_REPEATS", n_rep)
     monkeypatch.setattr(mod, "RFSOC_N_FREQ_POINTS", n_sig)
+    monkeypatch.setattr(mod, "LEAVE_PUMP_ON", True)  # the leave-on path; the default may be off
 
     def measure(self):
         on = FakeSynth.instances[-1][mod.PUMP_CHANNELS[0]].rf_enable
