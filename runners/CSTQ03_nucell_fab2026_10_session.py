@@ -10,24 +10,26 @@ sample). STEP holds every step with the 2026-10-01 CSTQ03 runner's values
 Each step's effective parameters are printed before it runs. Guide: docs/running_a_session.md.
 """
 
+import dataclasses
 import sys
+import time
 
 from devices.CSTQ03_nucell_fab2026_10 import DEVICE
-from qicklab.core.session import Session, run, run_qubit_loop
+from qicklab.core.session import Session, connect, run, run_qubit_loop, run_step
 from qicklab.runs import groups as G
 from qicklab.runs import recipes as R
 
 # ── 1. SESSION: qubits, bias, the groups every step shares ──────────────────
 SESSION = Session(
     DEVICE,
-    qubit_readout=2,
-    qubit_pulse=2,
+    qubit_readout=1,
+    qubit_pulse=1,
     bias_v=0.000,  # [V] charge yoko, held for the whole session
     yoko_fixed=False,  # True: charge_sweep holds the bias and repeats in time
     # resonator sweep of transmission_fit / transmission_sweep, centred on the readout freq
     transmission=G.transmission(
-        span=5,  # [MHz] half-span: sweeps readout freq +- span (inclusive)
-        num_points=201,  # frequency points (step = 2 * span / (num_points - 1))
+        span=3,  # [MHz] half-span: sweeps readout freq +- span (inclusive)
+        num_points=501,  # frequency points (step = 2 * span / (num_points - 1)) = 12 kHz
         reps=20,  # hardware averages per point
         rounds=20,  # software repeats of the sweep
     ),
@@ -36,13 +38,28 @@ SESSION = Session(
 )
 
 # ── 2. STEP: every step, the 2026-10-01 runner's values ─────────────────────
+# Q6 (2026-11-05): df from the 02:33 T2R beat (0.671 - 0.244 MHz), not yet confirmed as parity;
+# f_ge = 3162 + df/2 takes the device freq as the doublet centre (the beat centre sits ~0.04 MHz
+# off, sign unknown). Planner at sigma 0.04: tau 1.171 us, contrast 0.999, echo null 0.002.
 _MODIFIED_RAMSEY = R.modified_ramsey(
-    df=1,  # placeholder splitting [MHz]: no Qubit.parity calibrated on this sample
-    f_ge=3754.5,  # 2026-10-01 CSTQ03 Q2 centre, not a measured upper branch
-    num_cycles=1000,
-    mapping_p_e_state0=0.1,
-    mapping_p_e_state1=0.9,
+    df=0.427,  # [MHz] branch splitting; tau = 1 / (2 df) = 1.171 us
+    f_ge=3162.2135,  # [MHz] UPPER branch; symmetric drive at f_ge - df/2 = 3162.0
+    f_ge_measured_at_v=0.0,  # [V] bias of the T2R it comes from (warns if the yoko moved)
+    num_cycles=10,  # records; ~84 ms each at the settings below (+ controls, recalibrations)
+    use_active_reset=True,  # True only after active_reset_verify says WORKING
+    # [us] after the Ramsey readout, before the next shot's reset readout; 0.03 T1 (Q6 T1 ~185 us),
+    # so shot independence rests on the reset: check echo_null / drive_off for lag-1 correlation
+    mr_relax_delay=5.0,
+    # diagnostics: short records; production 50_000. Rep period 42.1 us = reset 20.5
+    # (readout + 5 us + pi) + Ramsey 21.7 (pulses + readout + mr_relax_delay)
+    mr_reps=2000,
+    validation_controls_every_n_cycles=5,  # controls on cycles 0 and 5
+    ss_recalib_every_n_cycles=5,  # separator recalibrated on cycles 0 and 5
+    parity_analysis_enabled=True,  # HMM / ACF / PSD rate on each record
+    mapping_p_e_state0=0.2,  # HMM seeds only (not calibrated)
+    mapping_p_e_state1=0.8,
     mapping_probabilities_calibrated=False,
+    symmetric_ramsey=True,
 )
 _CHARGE_DISPERSION_QUASICW = R.charge_dispersion_quasicw(probe_freq=2306.567327)
 _UNDRIVEN = R.undriven_single_shot(repeat=10000)
@@ -56,16 +73,19 @@ STEP = {
     "transmission_fit": R.transmission_fit(
         reps=None,  # hardware averages (None: the transmission group's)
         rounds=None,  # software repeats (None: the transmission group's)
+        # live window: point-by-point trace, waterfall of earlier sweeps, dip drift [kHz];
+        # p pauses, s saves a snapshot (docs/experiments/transmission_fit.md#live-plot)
+        live_plot=False,
     ),
     "transmission_sweep": R.transmission_sweep(),
     # centred on DEVICE.qubits[qubit_pulse].freq (edit the device file to move the window)
     "two_tone_spec": R.two_tone_spec(
-        gain=1500,  # [DAC] drive gain played (spec group default; Qubit.spec_gain if set)
-        qubit_length=5,  # [us] const drive length (gauss=False)
+        gain=2000,  # [DAC] drive gain played (spec group default; Qubit.spec_gain if set)
+        qubit_length=50,  # [us] const drive length (gauss=False)
         gauss=False,  # True: Gaussian of sigma [us], 4 sigma long, instead of const
-        spec_span=10,  # [MHz] half-width: sweeps freq +- spec_span (wide first search)
+        spec_span=200,  # [MHz] half-width: sweeps freq +- spec_span (wide first search)
         spec_num_points=501,  # 0.2 MHz step at span 50
-        reps=20,  # hardware averages per point
+        reps=10,  # hardware averages per point
         rounds=10,  # software repeats of the sweep
         relax_delay=2500,  # [us] between shots
         min_sep_mhz=0.2,  # [MHz] smallest separation accepted as a parity doublet
@@ -89,7 +109,7 @@ STEP = {
     # (flattop_length set: software sweep AmplitudeRabiFF_N, flattop_relax_delay applies)
     "amplitude_rabi": R.amplitude_rabi(
         qubit_freq=None,  # [MHz] drive frequency (None: DEVICE.qubits[qubit_pulse].freq)
-        max_gain=30000,  # [DAC] top of the gain sweep from 0 (<= 32767)
+        max_gain=10000,  # [DAC] top of the gain sweep from 0 (<= 32767)
         number_of_steps=401,  # gain points (step = int(max_gain / number_of_steps))
         reps=20,  # hardware averages per point
         rounds=20,  # software repeats of the sweep
@@ -100,37 +120,105 @@ STEP = {
     "t1": R.t1(),
     "t1_t2e": R.t1_t2e(),
     "t1_t2r_t2e": R.t1_t2r_t2e(),
-    "t2_ramsey": R.t2_ramsey(),
+    # Q6 parity check (2026-11-05): the 02:33 T2R beat at 0.244 / 0.671 MHz around f_virt 0.5;
+    # f_virt 1.0 keeps both branches off DC for splittings up to ~2 MHz; 100 x 0.1 us window
+    "t2_ramsey": R.t2_ramsey(
+        f_virt_mhz=1.0,  # [MHz] virtual detuning (None: 5 fringes per window)
+        t2_rounds=10,  # software repeats (coherence group: 20); ~60 s per T2R at relax 3000
+        repetitions=1,  # T2Rs per bias (the SESSION coherence group's is 1000); +10 s sleep each
+    ),
     "t2_echo": R.t2_echo(),
     "trans_qubit_spec": R.trans_qubit_spec(),
     "charge_sweep": R.charge_sweep(),
     "charge_transmission_sweep": R.charge_transmission_sweep(
         voltage_start=0, voltage_end=0.05, voltage_step=0.005
     ),
-    "active_reset_verify": R.active_reset_verify(),
+    # Q6 (2026-11-05): first functional test on this sample; 6 conditions x reps shots, ~30 s.
+    # WORKING if P(g) of prep|e>+ON >= 0.9 x prep|g>+ON and >= prep|e>+OFF + 0.3 (printed verdict).
+    # One feedback round pays the readout error twice: prep|e>+ON well below the thermal baseline
+    # is still a working reset (see docs/experiments/active_reset_verify.md).
+    "active_reset_verify": R.active_reset_verify(
+        n_verify_reads=5,  # readouts after the reset (flat P(g) across them = QND)
+        verify_relax_delay=5.0,  # [us] between verification reads
+        reps=5000,  # shots per condition (P(g) s.e. ~0.007)
+        reset_cycles=1,  # measure -> conditional pi rounds
+        reset_readout_relax_delay=5.0,  # [us] after the reset readout; keep = modified_ramsey's
+        post_reset_wait=0.0,  # [us]
+        relax_delay=1000,  # [us] ~5 T1 (Q6 T1 ~185 us) before the next prep
+        plot_disp=True,
+    ),
     "interleaved_coherence": R.interleaved_coherence(cycles=10000, undriven=_UNDRIVEN),
     # regime B: single-shot family (the config switch happens automatically)
     "single_shot": R.single_shot(),
     # drive off: readout-only IQ cloud + telegraph time series (readout from DEVICE / ss_window);
     # its own recipe, not _UNDRIVEN (repeat=10000, interleaved_coherence's)
     "undriven_single_shot": R.undriven_single_shot(
-        shots=1_000_000,  # single shots per pass (~5 min at relax_delay 300)
-        relax_delay=20,  # [us] after each shot; sets the sampling period (None: single_shot group's)
-        relax_delay_sweep=(10, 20, 30, 40, 50, 60, 70, 80, 90, 100),  # [us] e.g. (20, 50, 100, 300): one acquisition each per pass
+        shots=20_000_000,  # single shots per pass (~720 MB of RAM each until the visit ends)
+        relax_delay=5,  # [us] after each shot; sets the sampling period (None: single_shot group's)
+        # relax_delay_sweep=(10, 20, 30, 40, 50, 60, 70, 80, 90, 100),  # [us] e.g. (20, 50, 100, 300): one acquisition each per pass
         min_separation_sigma=2.0,  # blob separation [combined sigma] to call two blobs
         average_shots=1,  # consecutive shots averaged per time-series point (1 = off)
         bin_sizes=(1, 2, 4, 8, 16, 32, 64),  # [shots] rate-vs-averaging sweep
-        charge_sweep=True,  # True: one acquisition per bias of the voltage grid below
-        voltage_start=0.0,  # [V] np.arange(start, end, step), end excluded
-        voltage_end=0.02,  # [V]
-        voltage_step=0.001,  # [V]
+        charge_sweep=False,  # True: one acquisition per bias of the voltage grid below
+       
+        # charge tracking: a sweep over the grid below, then park at the best-separated bias
+        charge_park_every=5,  # passes per tracking sweep (None: off, fixed at SESSION.bias_v)
+        charge_park_shots=100_000,  # shots per bias of the tracking sweep (~3% of a visit)
+        voltage_start=0.0,  # [V] np.arange(start, end, step), end excluded; >= one 2e period
+        voltage_end=0.008,  # [V] ~7.8 mV period (2026-11-05 nucell notes)
+        voltage_step=0.0005,  # [V] 16 biases, <= period / 8
         charge_settle_s=1.0,  # [s] wait after each bias ramp
-        repeat=1,  # passes per qubit visit; the qubit loop (section 4) does the repeating
+
+        # passes per qubit visit (RAM: ~720 MB each at 1e7 shots, held until the visit ends);
+        # the qubit loop (section 4) does the repeating, one tracking sweep per visit
+        repeat=1_000_000,
+        pi_reference=False,
         plot_disp=False,  # no window: the loop runs unattended
+        # live-rate monitor: rate + burst evidence while the shots stream in; press m (or space)
+        # in its window when the external event is triggered (docs: #live-rate-monitor)
+        live_rate=False,
+        live_history_s=120,  # [s] strip-chart span; the bottom panel keeps the whole session
+        live_burst_trace=False,  # no per-burst trace window: it lagged the live plot (None: on)
     ),
     "t1_single_shot": R.t1_single_shot(repetitions=3000),
-    "readout_optimize": R.readout_optimize(),
-    "qubit_optimize": R.qubit_optimize(),
+    # Q6 (2026-11-05) grids around the device values (readout 7334.3 MHz / gain 1000,
+    # qubit 3162 MHz / gain 8000); the printed recommendation is NOT written back
+    "readout_optimize": R.readout_optimize(
+        gain_start=500,  # [DAC] first readout gain
+        gain_stop=2000,  # [DAC] last readout gain (inclusive)
+        gain_pts=7,  # 250 DAC step
+        span=0.5,  # [MHz] full width around the readout freq
+        trans_pts=21,  # 25 kHz step
+    ),
+    # USS readout: parity-blob separation over readout freq x gain at the best charge park,
+    # drift-corrected by the device readout point re-measured every ref_every points; prints a
+    # paste-ready Readout(...) line, writes nothing back. ~30 min at these settings. Run it with
+    # LOOP_QUBITS = None (the loop would repeat it). docs/experiments/undriven_readout_optimize.md
+    "undriven_readout_optimize": R.undriven_readout_optimize(
+        # Q1: the device says 6842.1, the 12 Nov USS runs used 6842.9; this grid has both inside
+        freq_center=6842.5,  # [MHz] (None: the device readout freq)
+        freq_span=2.0,  # [MHz] full width: 6841.5 .. 6843.5
+        freq_pts=41,  # 50 kHz step
+        gain_start=500,  # [DAC]
+        gain_stop=3500,  # [DAC] (included); power ~ gain^2
+        gain_pts=7,  # 500 DAC step
+        shots=100_000,  # per point: 3.5 s at 35 us, long enough for the 2 Hz dropout gate
+        relax_delay=20,  # [us] = the USS runs' shot period
+        voltage_start=0.0,  # [V] charge grid: >= one 2e period (~7.8 mV)
+        voltage_end=0.008,
+        voltage_step=0.0005,
+        charge_settle_s=1.0,
+        ref_every=8,  # reference every 8 map points
+        repark_below=0.75,  # re-run the charge scan when the reference drops below 75 %
+        confirm_shots=1_000_000,  # recommendation / reference / recommendation at the end
+        plot_disp=False,  # the png is saved either way
+    ),
+    "qubit_optimize": R.qubit_optimize(
+        q_gain_span=2000,  # [DAC] gain +- span around Qubit.gain (6000..10000)
+        q_gain_pts=21,  # 200 DAC step
+        q_freq_span=2,  # [MHz] freq +- span around Qubit.freq
+        q_freq_pts=21,  # 0.2 MHz step
+    ),
     "auto_coherence": R.auto_coherence(
         skip_sweet_spot_search=True,
         calibrate_qubit_freq=False,
@@ -151,25 +239,75 @@ STEP = {
 #   transmission_fit -> two_tone_spec -> amplitude_rabi -> t1 -> t2_ramsey -> t2_echo
 #   -> single_shot / readout_optimize
 PLAN = [
+    # live resonator monitor: one ~75 s sweep per loop visit (section 4); each visit reconnects,
+    # so every sweep is centred on the device readout freq and the dip drift is comparable
     # STEP["transmission_fit"],
     # STEP["two_tone_spec"],
     # STEP["amplitude_rabi"],
-    # STEP["t1"],
+    # STEP["t1_t2r_t2e"],
     STEP["undriven_single_shot"],
+    # STEP["undriven_readout_optimize"],  # USS readout freq x gain at the best charge park (Q1)
+    # STEP["t2_ramsey"],  # with BIAS_SWEEP_V below: Q6 Ramsey vs charge bias
+    # Q6 single-shot bring-up: g/e clouds, then pulse and readout maps (regime B)
+    # STEP["single_shot"],
+    # STEP["qubit_optimize"],
+    # STEP["readout_optimize"],
+    # STEP["active_reset_verify"],  # does the reset work on Q6? (verdict printed)
+    # STEP["modified_ramsey"],  # Q6 fixed-tau parity record (regime A), short diagnostic records
 ]
 
 
 # ── 4. QUBIT LOOP (optional): the whole PLAN on each qubit in turn, round after round ──
 # Set LOOP_QUBITS to e.g. (1, 2, 3, 4): PLAN runs on Q1 (readout = pulse = Q1), then Q2, ...,
 # then the round starts again. SESSION.qubit_readout / qubit_pulse are then ignored. In a looped
-# undriven_single_shot use repeat=1 (the loop repeats) and plot_disp=False.
-LOOP_QUBITS = (1, 2, 3, 4, 5, 6)  # None: plain run(SESSION, PLAN)
-LOOP_CYCLES = 1_000_000  # rounds over LOOP_QUBITS; None = until Ctrl-C
+# undriven_single_shot keep repeat small (the loop repeats; RAM is freed between visits) and
+# plot_disp=False.
+# LOOP_QUBITS = (1,)  # Q1 resonator, sweep after sweep in the live window (PLAN above)
+LOOP_QUBITS = None  # undriven_readout_optimize runs once, on SESSION.qubit_readout (Q1)
+LOOP_CYCLES = None  # until Ctrl-C
+# LOOP_QUBITS = (1, 3, 5, 6)  # None: plain run(SESSION, PLAN)
+# LOOP_CYCLES = 1_000_000  # rounds over LOOP_QUBITS; None = until Ctrl-C
+
+
+# ── 5. BIAS SWEEP (optional): the whole PLAN at each charge bias, pass after pass ──
+# One connect per bias (SESSION with bias_v = v): the yoko ramps there, waits BIAS_SETTLE_S,
+# then every step runs; each file's json records the bias as current_voltage.
+# None: no sweep. Takes precedence over LOOP_QUBITS.
+# Q6 (2026-11-05): does the 0.43 MHz Ramsey beat vary periodically with bias (parity)?
+# 0-10 mV in 0.5 mV steps, ~2 periods if the dispersion period is ~4-5 mV; ~25 min per pass.
+BIAS_SWEEP_V = None  # [V]
+# BIAS_SWEEP_V = tuple(round(0.0005 * k, 4) for k in range(11))  # [V]
+BIAS_SETTLE_S = 1.0  # [s] after each ramp, before the first step
+BIAS_PASSES = 1  # repeat the grid to tell bias dependence from offset-charge jumps
+
+
+def run_bias_sweep(session, plan, voltages, settle_s=0.0, passes=1, dry_run=False):
+    """run(session with bias_v = v, plan) for v in voltages, `passes` times; settle_s [s] after
+    the ramp (connect) and before the first step. dry_run: each bias on the fakes."""
+    for p in range(1, passes + 1):
+        for i, v in enumerate(voltages, 1):
+            print(
+                f"\n[session] ===== bias sweep: pass {p}/{passes}, {i}/{len(voltages)}: {v} V "
+                f"{time.strftime('%Y-%m-%d %H:%M:%S')} ====="
+            )
+            s = dataclasses.replace(session, bias_v=v)
+            if dry_run:
+                run(s, plan, dry_run=True)
+                continue
+            ctx = connect(s)  # ramps the yoko to v
+            try:
+                time.sleep(settle_s)
+                for step in plan:
+                    run_step(ctx, step)
+            finally:
+                ctx.yoko.close()
 
 
 if __name__ == "__main__":
     dry = "--dry-run" in sys.argv[1:]
-    if LOOP_QUBITS:
+    if BIAS_SWEEP_V:
+        run_bias_sweep(SESSION, PLAN, BIAS_SWEEP_V, BIAS_SETTLE_S, BIAS_PASSES, dry_run=dry)
+    elif LOOP_QUBITS:
         run_qubit_loop(SESSION, PLAN, LOOP_QUBITS, cycles=LOOP_CYCLES, dry_run=dry)
     else:
         run(SESSION, PLAN, dry_run=dry)
