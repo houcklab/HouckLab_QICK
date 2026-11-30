@@ -6,8 +6,9 @@ History and decisions of the 2026-10 refactor: `docs/dev/refactor-2026-10/HANDOF
 
 `qicklab` is the Houck Lab QM-team package for measuring superconducting qubits with a Xilinx
 RFSoC running QICK (tProc v1, client `qick==0.2.334`); the production chip is CSTQ03. The
-2026-10-29 BFC cooldown holds two CSTQ03 samples, `CSTQ03_nucell_fab2026_10` (neutrino cell) and
-`CSTQ03_qcage_fab2026_09` (Qcage), and starts with TWPA calibration (`docs/experiments/twpa.md`).
+2026-10-29 BFC cooldown (warmed up 2026-11-30; its device files and runners are archived in
+`devices/archive/` and `runners/archive/`) held two CSTQ03 samples, `CSTQ03_nucell_fab2026_10` (neutrino
+cell) and `CSTQ03_qcage_fab2026_09` (Qcage), and started with TWPA calibration (`docs/experiments/twpa.md`).
 A device file holds one sample's measured numbers, a `Session` picks the qubits, the bias and the shared
 settings, and a `PLAN` is an ordered list of steps (`R.t1()`, `R.single_shot()`, ...) that `run()`
 executes. Each step wraps an experiment class that compiles a tProc program, acquires, fits,

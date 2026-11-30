@@ -1,8 +1,8 @@
 # CSTQ03
 
 Device record for CSTQ03, a six-qubit BFC chip design and the production target for the
-zero-span / Modified Ramsey charge-parity measurements. Current cooldown: **2026-10-29** (BFC
-cooldown), with two samples of the design in the fridge (next section). This page holds the
+zero-span / Modified Ramsey charge-parity measurements. Last cooldown: **2026-10-29** (BFC
+cooldown, warmed up 2026-11-30), with two samples of the design in the fridge (next section). This page holds the
 history and the measurements behind the numbers in the device files. The parameter set used
 before the 2026-10-01 table ("v2b nu cell") is archived at the bottom and in
 `devices/archive/CSTQ03_v2b.py`.
@@ -18,6 +18,14 @@ as "CSTQ03 Qn, YYYY-MM-DD"; from 2026-10-29 on, name the sample too
 |---|---|---|---|---|---|
 | `CSTQ03_nucell_fab2026_10` | neutrino cell | 2026-10 | `devices/CSTQ03_nucell_fab2026_10.py` | `runners/CSTQ03_nucell_fab2026_10_session.py` | `V:/t1Team/Data/2026-10-29_BFC_cooldown/CSTQ03_nucell_fab2026_10/RFSOC` |
 | `CSTQ03_qcage_fab2026_09` | Qcage | 2026-09 | `devices/CSTQ03_qcage_fab2026_09.py` | `runners/CSTQ03_qcage_fab2026_09_session.py` | `V:/t1Team/Data/2026-10-29_BFC_cooldown/CSTQ03_qcage_fab2026_09/RFSOC` |
+
+Archived at the warm-up (2026-11-30), byte copies of the files as the cooldown ended:
+`devices/archive/CSTQ03_nucell_fab2026_10_2026_10_29.py`, `devices/archive/CSTQ03_qcage_fab2026_09_2026_10_29.py`
+and the runners `runners/archive/CSTQ03_nucell_fab2026_10_2026_10_29_session.py`,
+`runners/archive/CSTQ03_qcage_fab2026_09_2026_10_29_session.py` (only their `DEVICE` import changed). The live
+files stay until the next cooldown edits them. The measured values of both samples, with provenance, are in the
+neutrino-detection knowledge base (`knowledge/devices/<sample>.md`; final tables in
+`knowledge/devices/archive/current-parameters_2026-10-29_BFC.md`). The nucell chip will not be cooled again.
 
 TWPA calibration data and the TWPA state log: `V:/t1Team/Data/2026-10-29_BFC_cooldown/TWPA_calibration`.
 The cooldown starts with TWPA calibration (flux sweep, bias, pump sweep, gain compare;
