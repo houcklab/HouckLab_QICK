@@ -36,8 +36,9 @@ DEVICE = Device(
         ),
     ),
     # 2026-11-26: all six qubits measured on this sample (user-approved update). Q2, Q4, Q5 and Q6 lie in
-    # Nyquist zone 2 (above fs/2 = 3440.64 MHz): the pi gains below are for qubit_nqz 2; with the board
-    # default qubit_nqz 1 the drive reaches them through the zone-1 image and needs the gain in `notes`.
+    # Nyquist zone 2 (above fs/2 = 3440.64 MHz): their pi gains were calibrated with qubit_nqz 2, so they
+    # carry drive_nqz=2 and every step that pulses them sets the qubit DAC to zone 2. The zone-1 image
+    # path (board default qubit_nqz 1) needs the image frequency and gain in `notes` instead.
     qubits={
         1: Qubit(
             # charge-parity doublet midpoint at the gate plateau center (branches 3270.8 / 3268.9, eps01 1.8-2.0
@@ -61,6 +62,7 @@ DEVICE = Device(
             freq=4493.65,
             gain=2274,
             sigma=0.02,
+            drive_nqz=2,
             readout=Readout(freq=7524.5, gain=1000, kappa_mhz=1.71),
             t1_us=161.0,
             notes="zone 2 (qubit_nqz 2). With qubit_nqz 1: request 2387.63 MHz (image), pi gain 3771. T2E 7.0-7.5 us; "
@@ -84,6 +86,7 @@ DEVICE = Device(
             freq=4879.94,
             gain=2219,
             sigma=0.02,
+            drive_nqz=2,
             readout=Readout(freq=7668.3, gain=1000, kappa_mhz=3.50),
             t1_us=118.0,
             notes="2026-11-26: zone 2 (qubit_nqz 2; the zone-1 image path only saturates). +1.0 MHz satellite from an "
@@ -93,6 +96,7 @@ DEVICE = Device(
             freq=4107.01,
             gain=4549,
             sigma=0.02,
+            drive_nqz=2,
             readout=Readout(freq=7162.6, gain=1000, kappa_mhz=1.95),
             t1_us=168.0,
             notes="2026-11-26: zone 2 (qubit_nqz 2). With qubit_nqz 1: request 2774.5 MHz (image), pi gain 6922. "
@@ -107,6 +111,7 @@ DEVICE = Device(
             freq=4460.61,
             gain=3006,
             sigma=0.02,
+            drive_nqz=2,
             readout=Readout(freq=7353.7, gain=1000, kappa_mhz=1.62),
             t1_us=99.0,
             notes="zone 2 (qubit_nqz 2). With qubit_nqz 1: request 2420.67 MHz (image), pi gain 5470. Two-level USS "
