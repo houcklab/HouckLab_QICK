@@ -116,7 +116,7 @@ integration tail averages in decayed population.
 | field | units | meaning |
 |---|---|---|
 | `freq` | MHz | qubit drive frequency (for a charge-sensitive qubit: the doublet centre or the single peak at the sweet spot) |
-| `gain` | DAC units, 0..32767 | pi-pulse gain at this `sigma` and `drive_nqz` |
+| `gain` | DAC units, 0..32767 | pi-pulse gain at this `sigma` and `drive_nqz` (see [one calibration](#gain-sigma-and-zone-are-one-calibration)) |
 | `sigma` | us | Gaussian sigma; the envelope is 4 sigma long |
 | `drive_nqz` | 1 or 2 | Nyquist zone of the qubit DAC while this qubit is driven; `None` uses the board's `qubit_nqz` (1). See [drive Nyquist zone](#drive-nyquist-zone) |
 | `readout` | `Readout` | readout resonator of this qubit |
@@ -127,6 +127,25 @@ integration tail averages in decayed population.
 | `t1_us` | us | last measured T1; used to sanity-check relax delays (3-5 x T1) |
 | `parity` | `ParityParams` or `None` | charge-parity calibration (below) |
 | `notes` | str | one-line current status |
+
+#### Gain, sigma and zone are one calibration
+
+A pi gain is the result of one amplitude Rabi at one `sigma`, one drive frequency and one
+DAC Nyquist zone (`drive_nqz`). Change them together, from a Rabi taken at the new values,
+and cite that file in a dated comment next to the qubit, e.g.
+
+```python
+# pi at sigma 0.6: AmplitudeRabi_2026_11_03_01_28_50
+gain=23000,
+sigma=0.6,
+```
+
+A Gaussian's rotation angle scales with gain x sigma, so a new `sigma` at the old `gain`
+rotates by (new sigma / old sigma) x pi, not by pi, and every pi-referenced step (single shot,
+T1, the parity proof's pi reference) then plays that fraction silently. `validate` cannot see
+it: the comment is the record. A `sigma` whose pi needs a gain above 32767 (about
+gain x old sigma / new sigma) cannot be reached on that drive line at all (CSTQ03 nucell Q1,
+2026-11: pi 23000 at sigma 0.6, so sigma 0.1 would need ~138000).
 
 #### Drive Nyquist zone
 

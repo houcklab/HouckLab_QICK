@@ -39,9 +39,13 @@ DEVICE = Device(
         # before He: freqs += 0.3 (300 kHz) --> went down by 0.3 after the He
         1: Qubit(
             freq=2993,
+            # pi at sigma 0.6: AmplitudeRabi_2026_11_03_01_28_50 (0-29600, sigma 0.6) rises to its
+            # first plateau at ~22000-28000 (I fit 27714). 2026-11-29: sigma 0.1 (5747c342) reverted:
+            # no Rabi at 0.1 exists, and at 0.1 the pi needs ~6 x 23000, beyond the 32767 DAC limit
+            # (23000 plays ~30 deg). Re-run a Rabi before relying on the pi reference.
             gain=23000,
-            sigma=0.1,
-            readout=Readout(freq=6841.5, gain=3000), 
+            sigma=0.6,
+            readout=Readout(freq=6841.5, gain=3000),
         ),
         2: Qubit(
             freq=3755,
