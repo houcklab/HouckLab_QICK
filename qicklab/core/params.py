@@ -200,6 +200,11 @@ _DEVICE = (
      "Qubit.effective_pi2_gain Device.validate", "None: gain // 2"),
     ("Qubit.flattop_length", "us", "flat segment of a flat-top pulse (cfg flattop_length)",
      "core", "Device.legacy_parameters Device.validate", "None: plain Gaussian"),
+    ("Qubit.drive_nqz", "1", "Nyquist zone (1 or 2) of the qubit DAC while this qubit is driven "
+     "(cfg qubit_nqz); its gains belong to it", "core",
+     "Device.legacy_parameters Device.drive_nqz Device.validate build_context "
+     "rebuild_singleshot_config",
+     "None: the board's qubit_nqz (1)"),
     ("Qubit.spec_gain", "DAC units", "spectroscopy drive gain the spec steps play", "core",
      "groups.resolve Device.validate", "fills the spec group's gain when that is None"),
     ("Qubit.bias_v", "V", "preferred charge-line bias of this qubit", "core", (),

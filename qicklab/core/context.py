@@ -169,6 +169,9 @@ def build_context(
 
     UpdateConfig = trans_config | qubit_config | expt_cfg | tl | charge_params
     config = BaseConfig | UpdateConfig
+    # the pulse qubit's drive zone (Device Qubit.drive_nqz); its gains were calibrated in it
+    if qubit_entry.get("nqz") is not None:
+        config["qubit_nqz"] = qubit_entry["nqz"]
     print(config)
     config["FF_Qubits"] = FF_Qubits
     config["cavity_min"] = cavity_min  # look for dip, not peak

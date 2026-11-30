@@ -137,6 +137,29 @@ def rebuild_singleshot_config(ctx, SS_params):
     }
 
     config = BaseConfig | UpdateConfig
+    zone = pulse_drive_nqz(ctx.Qubit_Parameters, SS_params["Qubit_Pulse"])
+    if zone is not None:
+        config["qubit_nqz"] = zone
     config["FF_Qubits"] = FF_Qubits
     config["Read_Indeces"] = ctx.Qubit_Readout
     ctx.config = config
+
+
+def pulse_drive_nqz(Qubit_Parameters, pulse_qubits):
+    """The qubit DAC's Nyquist zone for driving `pulse_qubits`, or None for the board's.
+
+    Each qubit's zone is its `["Qubit"]["nqz"]` (Device Qubit.drive_nqz), else BaseConfig's
+    qubit_nqz. None when no pulse qubit sets one (the legacy config, unchanged). One qubit DAC
+    plays one zone, so pulse qubits that need different zones raise ValueError.
+    """
+    given = [Qubit_Parameters[str(q)]["Qubit"].get("nqz") for q in pulse_qubits]
+    if all(z is None for z in given):
+        return None
+    zones = {BaseConfig["qubit_nqz"] if z is None else z for z in given}
+    if len(zones) > 1:
+        raise ValueError(
+            f"pulse qubits {list(pulse_qubits)} need different drive Nyquist zones "
+            f"{dict(zip(pulse_qubits, given))} (None: the board's {BaseConfig['qubit_nqz']}); "
+            "the qubit DAC plays one zone at a time"
+        )
+    return zones.pop()

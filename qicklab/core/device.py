@@ -110,6 +110,10 @@ class Qubit:
     readout: Readout
     pi2_gain: int | None = None
     flattop_length: float | None = None  # us; None = plain Gaussian
+    # Nyquist zone (1 or 2) the qubit DAC is set to while this qubit is driven; None = the board's
+    # qubit_nqz. `gain` / `pi2_gain` / `spec_gain` belong to it: set 2 for a qubit above fs/2 whose
+    # pi gain was calibrated with qubit_nqz 2 (docs/adding_a_device.md#drive-nyquist-zone)
+    drive_nqz: int | None = None
     spec_gain: int | None = None  # spectroscopy drive gain; None = the spec group's
     bias_v: float | None = None  # preferred charge-line bias
     t1_us: float | None = None  # last measured T1
@@ -201,21 +205,35 @@ class Device:
         return r.window or self.readout_window
 
     def legacy_parameters(self):
-        """A fresh dict in the old `Qubit_Parameters` shape (str keys, legacy key order)."""
-        return {
-            str(q): {
+        """A fresh dict in the old `Qubit_Parameters` shape (str keys, legacy key order).
+
+        A qubit with `drive_nqz` set also carries it as `["Qubit"]["nqz"]`, which build_context
+        and rebuild_singleshot_config apply as the cfg's qubit_nqz; without it the entry is the
+        legacy one, key for key.
+        """
+        out = {}
+        for q, qb in sorted(self.qubits.items()):
+            drive = {
+                "Frequency": qb.freq,
+                "Gain": qb.gain,
+                "pi2_Gain": qb.effective_pi2_gain,
+                "sigma": qb.sigma,
+                "flattop_length": qb.flattop_length,
+            }
+            if qb.drive_nqz is not None:
+                drive["nqz"] = qb.drive_nqz
+            out[str(q)] = {
                 "Readout": {"Frequency": qb.readout.freq, "Gain": qb.readout.gain},
-                "Qubit": {
-                    "Frequency": qb.freq,
-                    "Gain": qb.gain,
-                    "pi2_Gain": qb.effective_pi2_gain,
-                    "sigma": qb.sigma,
-                    "flattop_length": qb.flattop_length,
-                },
+                "Qubit": drive,
                 "outerfoldername": self.folder(q),
             }
-            for q, qb in sorted(self.qubits.items())
-        }
+        return out
+
+    def drive_nqz(self, q):
+        """Nyquist zone of the qubit DAC while qubit q is driven: `Qubit.drive_nqz`, else the
+        board's qubit_nqz."""
+        zone = self.qubits[q].drive_nqz
+        return self.setup.board_config()["qubit_nqz"] if zone is None else zone
 
     def with_qubit(self, q, **changes):
         """New Device with qubit q's fields replaced (dataclasses.replace); self is untouched."""
@@ -318,6 +336,12 @@ def _check_fields(dev):
                 errors.append(f"{where}.{label} must be a positive frequency [MHz], got {v!r}")
         if not _is_number(qb.sigma) or qb.sigma <= 0:
             errors.append(f"{where}.sigma must be > 0 us, got {qb.sigma!r}")
+        if qb.drive_nqz is not None and (
+            isinstance(qb.drive_nqz, bool)
+            or not isinstance(qb.drive_nqz, numbers.Integral)
+            or qb.drive_nqz not in (1, 2)
+        ):
+            errors.append(f"{where}.drive_nqz must be None, 1 or 2, got {qb.drive_nqz!r}")
         if qb.flattop_length is not None and (
             not _is_number(qb.flattop_length) or qb.flattop_length < 0
         ):
@@ -456,7 +480,7 @@ def _check_zones(dev, soccfg, image_tol_mhz, coincide_tol_mhz):
     tones = []  # (label, freq, gen ch, nqz)
     for q, qb in sorted(dev.qubits.items()):
         tones.append((f"Q{q} readout", qb.readout.freq, board["res_ch"], board["nqz"]))
-        tones.append((f"Q{q} qubit", qb.freq, board["qubit_ch"], board["qubit_nqz"]))
+        tones.append((f"Q{q} qubit", qb.freq, board["qubit_ch"], dev.drive_nqz(q)))
     errors, warns, report = [], [], []
     for label, f, ch, nqz in tones:
         fs = float(soccfg["gens"][ch]["fs"])

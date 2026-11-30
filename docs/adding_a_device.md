@@ -116,8 +116,9 @@ integration tail averages in decayed population.
 | field | units | meaning |
 |---|---|---|
 | `freq` | MHz | qubit drive frequency (for a charge-sensitive qubit: the doublet centre or the single peak at the sweet spot) |
-| `gain` | DAC units, 0..32767 | pi-pulse gain at this `sigma` |
+| `gain` | DAC units, 0..32767 | pi-pulse gain at this `sigma` and `drive_nqz` |
 | `sigma` | us | Gaussian sigma; the envelope is 4 sigma long |
+| `drive_nqz` | 1 or 2 | Nyquist zone of the qubit DAC while this qubit is driven; `None` uses the board's `qubit_nqz` (1). See [drive Nyquist zone](#drive-nyquist-zone) |
 | `readout` | `Readout` | readout resonator of this qubit |
 | `pi2_gain` | DAC units | pi/2 gain; `None` means `gain // 2` (read it as `qubit.effective_pi2_gain`; a `with_qubit(q, gain=...)` trial re-derives it). Set it explicitly once calibrated (qubit optimise with two pulses) |
 | `flattop_length` | us | flat segment of a flat-top pulse; `None` for plain Gaussian. Flat-top gains do not transfer to a Gaussian envelope |
@@ -126,6 +127,19 @@ integration tail averages in decayed population.
 | `t1_us` | us | last measured T1; used to sanity-check relax delays (3-5 x T1) |
 | `parity` | `ParityParams` or `None` | charge-parity calibration (below) |
 | `notes` | str | one-line current status |
+
+#### Drive Nyquist zone
+
+The qubit DAC plays every frequency together with its images at k fs +/- f. `qubit_nqz` picks
+which zone's image gets the power: 1 (NRZ) favors 0..fs/2, 2 (mix mode) favors fs/2..fs. A
+qubit above fs/2 (3440.64 MHz at fs = 6881.28 MS/s) can be driven either directly in zone 2
+(`drive_nqz=2`) or through its zone-1 image at fs - f with the board default; the two paths
+need different pi gains (CSTQ03 Qcage Q2: 2274 in zone 2, 3771 through the image). Set
+`drive_nqz` to the zone the gains were calibrated in. `build_context` and the regime-B rebuild
+then put it in the cfg's `qubit_nqz` whenever this qubit is the pulse qubit, so `freq`, `gain`
+and the zone always travel together; a regime-B step that pulses qubits needing different
+zones raises. With `drive_nqz=None` the cfg is the legacy one, key for key. `validate(soccfg)`
+checks each qubit tone against its own zone.
 
 ### Readout
 
@@ -169,7 +183,9 @@ Only for charge-sensitive qubits used in Modified Ramsey / zero-span work.
 
 CSTQ03 runs with readouts at 6.8-7.6 GHz in `nqz` 2 and qubits at 2.5-4.2 GHz in `qubit_nqz` 1
 (the `BASE_CONFIG` values). At a DAC fs of 6881.28 MS/s Q2 and Q4 are then in Nyquist zone 2 at
-`qubit_nqz` 1, which `validate` reports (below). That fs is the regression harness's board variant
+`qubit_nqz` 1, which `validate` reports (below). A qubit driven in zone 2 sets
+`Qubit.drive_nqz=2` rather than `board_overrides` (which `connect` refuses, and which would move
+every qubit). That fs is the regression harness's board variant
 A, implied by the 430.08 MHz fabric clock the runs assume; it has not been read from a soccfg dump
 of the lab board, so run `validate(soc_cfg)` on the real board to confirm.
 
@@ -190,13 +206,13 @@ Hard errors: qubit keys are not the ints 1..N; a gain (`gain`, `pi2_gain`, `read
 not `4200.0` or a fitted `4200.5`); `pi2_gain > gain`; a non-positive frequency or `sigma`; a negative
 `flattop_length`; a window with `length_us <= 0` or `adc_offset_us < 0`; `kappa_mhz <= 0`;
 `parity.df_mhz` or `f_upper_mhz <= 0` or a mapping probability outside 0..1; a `board_overrides`
-key that is not in `BASE_CONFIG`; `nqz` / `qubit_nqz` not 1 or 2. With `soccfg`: a tone at or above
+key that is not in `BASE_CONFIG`; `nqz` / `qubit_nqz` / a qubit's `drive_nqz` not 1 or 2. With `soccfg`: a tone at or above
 2 fs, or within `coincide_tol_mhz` of a multiple of fs/2 (tone and image coincide).
 
 Warnings: an explicit `pi2_gain` on a Gaussian pulse with `pi2_gain / gain` more than 0.1 from 0.5
 (CSTQ03 Q1 and Q3: `3975 // 2` against 5000); `parity.f_upper_mhz` further than
 max(`df_mhz`, `cd_max_mhz`) + 1 MHz from `freq` (wrong qubit or stale value). With `soccfg`, per
-readout (gen `res_ch`, `nqz`) and qubit tone (gen `qubit_ch`, `qubit_nqz`), with
+readout (gen `res_ch`, `nqz`) and qubit tone (gen `qubit_ch`, the qubit's `drive_nqz` or else `qubit_nqz`), with
 zone = floor(f / (fs/2)) + 1 and fs = `soccfg["gens"][ch]["fs"]`: a tone outside zone 1 at nqz 1 (its first-zone image is
 the stronger output), a tone outside zones 2-3 at nqz 2; and every DAC image k fs +/- (f mod fs)
 below 2 fs that lands within `image_tol_mhz` of another device frequency (CSTQ03 at harness variant A's fs:
