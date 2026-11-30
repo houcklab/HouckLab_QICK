@@ -39,7 +39,8 @@ DEVICE = Device(
     # 2026-10-29: all values below are the 2026-10-01 CSTQ03 ones, not measured on this sample
     # 2026-11-30: readout freqs stay the RFSoC values. The PNA-X dips of TWPA_calibration/
     # 20261130_024922_nucell_resolved_s21.npz (-25 dBm) lie 3.9-5.7 MHz below the RFSoC dips at the
-    # readout gains (stage-0 sweeps 03:03-03:05), likely the high-power (bare) resonator: not used
+    # readout gains (stage-0 sweeps 03:03-03:11), likely the resonator at high power, no longer
+    # dressed by its qubit (both tonight, same helium state): not used
     qubits={
         # before He: freqs += 0.3 (300 kHz) --> went down by 0.3 after the He
         1: Qubit(
