@@ -79,10 +79,12 @@ class ParityParams:
 
     df_mhz: float  # parity branch splitting
     f_upper_mhz: float  # UPPER branch, not the doublet centre
-    cd_max_mhz: float | None = (
-        None  # peak charge dispersion of S(V) = cd_max |cos(2 pi (V - V0) / T)|
-    )
-    cd_period_mv: float | None = None  # T of that fit, mV of yoko voltage
+    # The doublet splitting vs charge bias, S(V) = cd_max |cos(pi (V - V0) / cd_period_mv)|
+    # (docs/concepts/charge_period.md). cd_period_mv is the period of the splitting itself, the
+    # repeat a charge sweep shows: one e of gate charge, so each parity branch repeats every
+    # 2 x cd_period_mv. Half of it goes from a splitting maximum to the sweet spot.
+    cd_max_mhz: float | None = None  # peak splitting, MHz
+    cd_period_mv: float | None = None  # splitting period, mV of yoko voltage
     p_e_state0: float = 0.1  # Ramsey mapping P(e | parity state 0)
     p_e_state1: float = 0.9  # Ramsey mapping P(e | parity state 1)
     calibrated: bool = False  # True once the mapping comes from a device calibration

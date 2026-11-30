@@ -65,17 +65,17 @@ def _hold_npz(voltage_pts, v_hold, acq_times):
     }
 
 
-# points per S period (S(V) repeats every cd_period_mv/2) below which the grid gets a warning
+# points per splitting period (cd_period_mv) below which the grid gets a warning
 CHARGE_GRID_MIN_PTS_PER_S_PERIOD = 8
 
 
 def report_grid_sampling(voltage_pts, cd_period_mv=None):
     """Print the charge grid's range, step and points per mV; with a known period, its points per
-    S period, and a WARNING when |step| > T_S / CHARGE_GRID_MIN_PTS_PER_S_PERIOD.
+    splitting period, and a WARNING when |step| > cd_period_mv / CHARGE_GRID_MIN_PTS_PER_S_PERIOD.
 
-    T_S = cd_period_mv / 2: the modified_ramsey_control model S(V) = cd_max |cos(2 pi (V - V0)/T)|
-    repeats every T/2 (the conservative reading). Never raises. Returns the points per S period
-    (NaN when the period is unknown). docs/experiments/charge_sweep.md#sampling-the-period
+    cd_period_mv is the period of the doublet splitting S(V) = cd_max |cos(pi (V - V0) / P)|
+    (docs/concepts/charge_period.md). Never raises. Returns the points per splitting period (NaN
+    when the period is unknown). docs/experiments/charge_sweep.md#sampling-the-period
     """
     v_mv = 1e3 * np.asarray(voltage_pts, dtype=float)
     step = abs(v_mv[1] - v_mv[0]) if v_mv.size > 1 else float("nan")
@@ -84,19 +84,20 @@ def report_grid_sampling(voltage_pts, cd_period_mv=None):
         f"step {step:.4g} mV ({1.0 / step:.3g} points per mV)"
     )
     if cd_period_mv is None or not np.isfinite(step):
-        print("[ChargeSweep] charge-dispersion period unknown: sampling not checked")
+        print("[ChargeSweep] splitting period unknown: sampling not checked")
         return float("nan")
-    t_s = float(cd_period_mv) / 2.0
-    pts = t_s / step
+    period = float(cd_period_mv)
+    pts = period / step
     print(
-        f"[ChargeSweep] {pts:.2f} points per S period (T_S = cd_period_mv/2 = {t_s:.4g} mV), "
-        f"{(v_mv[-1] - v_mv[0]) / t_s:.2f} S periods covered"
+        f"[ChargeSweep] {pts:.2f} points per splitting period (cd_period_mv = {period:.4g} mV), "
+        f"{(v_mv[-1] - v_mv[0]) / period:.2f} periods covered"
     )
     if pts < CHARGE_GRID_MIN_PTS_PER_S_PERIOD:
         print(
-            f"WARNING: [ChargeSweep] step {step:.4g} mV > T_S/{CHARGE_GRID_MIN_PTS_PER_S_PERIOD} "
-            f"= {t_s / CHARGE_GRID_MIN_PTS_PER_S_PERIOD:.4g} mV: the splitting vs bias is "
-            "undersampled and the map aliases (docs/experiments/charge_sweep.md)"
+            f"WARNING: [ChargeSweep] step {step:.4g} mV > cd_period_mv/"
+            f"{CHARGE_GRID_MIN_PTS_PER_S_PERIOD} = {period / CHARGE_GRID_MIN_PTS_PER_S_PERIOD:.4g} "
+            "mV: the splitting vs bias is undersampled and the map aliases "
+            "(docs/experiments/charge_sweep.md)"
         )
     return pts
 
@@ -128,8 +129,8 @@ def _slice_doublet(data_spec, min_sep, fit_window):
 def run_charge_sweep(ctx, Spec_relevant_params, cd_period_mv=None):
     """QubitSpecSliceFF at every charge bias -> heatmap, parity doublet per slice, splitting fit.
 
-    cd_period_mv (optional): the device's charge-dispersion period T (modified_ramsey_control
-    convention) for the grid-sampling check and the fit's alias guard.
+    cd_period_mv (optional): the device's splitting period P [mV] (Qubit.parity.cd_period_mv,
+    docs/concepts/charge_period.md) for the grid-sampling check and the fit's alias guard.
     docs/experiments/charge_sweep.md
     """
     cfg = ctx.working_config()
@@ -330,10 +331,9 @@ def _splitting_fit(voltage_pts, sep, f_mean, exclude, censor_mhz, cd_period_mv, 
     print(f"[ChargeSweep] doublet resolved in {int(np.isfinite(sep).sum())}/{len(sep)} slices")
     if cd["status"] == "ok":
         print(
-            "[ChargeSweep] sep(V) = cd_max |cos(pi (V - V0)/T_S)|: "
+            "[ChargeSweep] sep(V) = cd_max |cos(pi (V - V0)/P)|: "
             f"cd_max = {cd['cd_max_mhz']:.4f} +- {cd['cd_max_err_mhz']:.4f} MHz, "
-            f"T_S = {cd['s_period_mv']:.4f} +- {cd['s_period_err_mv']:.4f} mV "
-            f"(cd_period_mv = 2 T_S = {cd['cd_period_mv']:.4f} +- {cd['cd_period_err_mv']:.4f}), "
+            f"P = cd_period_mv = {cd['cd_period_mv']:.4f} +- {cd['cd_period_err_mv']:.4f} mV, "
             f"V0 = {cd['v0_mv']:.4f} +- {cd['v0_err_mv']:.4f} mV"
         )
         if cd["message"]:

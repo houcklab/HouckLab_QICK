@@ -576,11 +576,11 @@ def analyze_charge_dispersion(avgamp_map, x_pts, voltage_pts, save_base=None, pl
     }
 
 
-# Fit of the parity-doublet splitting vs charge bias (run_charge_sweep, F40). Conventions:
-# docs/experiments/charge_sweep.md#doublet-splitting-fit. S(V) = cd_max |cos(pi (V - V0) / T_S)|
-# repeats every T_S (the S period); the modified_ramsey_control model writes the same curve as
-# cd_max |cos(2 pi (V - V0) / T)| with T = cd_period_mv = 2 T_S.
-CD_FIT_MIN_PTS_PER_PERIOD = 4  # grid points per S period below which no fit is reported
+# Fit of the parity-doublet splitting vs charge bias (run_charge_sweep, F40). Convention
+# (docs/concepts/charge_period.md): S(V) = cd_max |cos(pi (V - V0) / P)| with P = cd_period_mv, the
+# period of the splitting itself (what a charge sweep shows; one e of gate charge, each parity
+# branch repeats every 2 P).
+CD_FIT_MIN_PTS_PER_PERIOD = 4  # grid points per splitting period below which no fit is reported
 
 
 def _projected_trace(data_spec):
@@ -702,25 +702,26 @@ def fit_charge_dispersion_splitting(
     min_pts_per_period=CD_FIT_MIN_PTS_PER_PERIOD,
     exclude=None,
 ):
-    """Fit sep(V) = cd_max |cos(pi (V - V0) / T_S)| to the doublet splitting of a charge sweep.
+    """Fit sep(V) = cd_max |cos(pi (V - V0) / P)| to the doublet splitting of a charge sweep.
 
     voltage_v: bias of each slice [V]. sep_mhz: splitting [MHz], NaN where the slice showed one
     line (doublet unresolved): those points are censored, sep < censored_below_mhz, and enter
     the fit as one-sided constraints, never as sep = 0. censored_below_mhz is the resolution
     [MHz], a scalar or one value per slice (run_charge_sweep: single_line_splitting_bound);
     a censored slice whose level is NaN has no known bound and is dropped like `exclude`.
-    cd_period_mv: the model period T of modified_ramsey_control (T_S = T/2), if known.
+    cd_period_mv: the splitting period P [mV] (Qubit.parity.cd_period_mv), if known.
     exclude: optional mask of slices that carry no splitting information (a single line whose
     partner failed the significance gate); they are dropped but still define the grid step.
 
     Returns a dict: status ('ok', 'undersampled', 'insufficient_coverage', 'too_few_points',
-    'fit_failed'), message, and only for 'ok' cd_max_mhz, s_period_mv (T_S), cd_period_mv
-    (2 T_S, the MRC convention), v0_mv (a maximum of S, the one in [V_min, V_min + T_S)) with
-    1-sigma errors (covariance scaled by the residual variance of the resolved points); always
-    step_mv, span_mv, n_resolved, n_censored, pts_per_s_period, periods_covered. A known
-    period refuses grids coarser than T_S / min_pts_per_period (the fit would return an
-    alias); without one the scan only looks at periods of at least min_pts_per_period steps,
-    so a true period shorter than that is aliased and cannot be detected from the data.
+    'fit_failed'), message, and only for 'ok' cd_max_mhz, cd_period_mv (P, the value for the
+    device file; s_period_mv is the same number, kept for older readers), v0_mv (a maximum of
+    S, the one in [V_min, V_min + P)) with 1-sigma errors (covariance scaled by the residual
+    variance of the resolved points); always step_mv, span_mv, n_resolved, n_censored,
+    pts_per_s_period (points per P), periods_covered. A known period refuses grids coarser than
+    P / min_pts_per_period (the fit would return an alias); without one the scan only looks at
+    periods of at least min_pts_per_period steps, so a true period shorter than that is aliased
+    and cannot be detected from the data.
     """
     v_mv = 1e3 * np.asarray(voltage_v, dtype=float).ravel()
     sep = np.asarray(sep_mhz, dtype=float).ravel()
@@ -741,21 +742,21 @@ def fit_charge_dispersion_splitting(
     }
 
     if cd_period_mv is not None and np.isfinite(step) and step > 0:
-        t_s_prior = float(cd_period_mv) / 2.0
-        info["pts_per_s_period"] = t_s_prior / step
-        info["periods_covered"] = span / t_s_prior
-        if step > t_s_prior / min_pts_per_period:
+        p_prior = float(cd_period_mv)
+        info["pts_per_s_period"] = p_prior / step
+        info["periods_covered"] = span / p_prior
+        if step > p_prior / min_pts_per_period:
             return _cd_result(
                 "undersampled",
-                f"step {step:.4g} mV gives {t_s_prior / step:.2f} points per S period "
-                f"T_S = cd_period_mv/2 = {t_s_prior:.4g} mV (need >= {min_pts_per_period}): "
+                f"step {step:.4g} mV gives {p_prior / step:.2f} points per splitting period "
+                f"cd_period_mv = {p_prior:.4g} mV (need >= {min_pts_per_period}): "
                 "the splitting is aliased, no fit",
                 **info,
             )
     if resolved.sum() < 5 or not np.isfinite(step) or step <= 0:
         return _cd_result(
             "too_few_points",
-            f"{int(resolved.sum())} resolved doublets (need >= 5 for cd_max, V0, T_S)",
+            f"{int(resolved.sum())} resolved doublets (need >= 5 for cd_max, V0, P)",
             **info,
         )
     t_min = min_pts_per_period * step
@@ -808,12 +809,12 @@ def fit_charge_dispersion_splitting(
     info["periods_covered"] = span / t_s
     if t_s / step < min_pts_per_period:
         return _cd_result(
-            "undersampled", f"fitted T_S = {t_s:.4g} mV is only {t_s / step:.2f} steps", **info
+            "undersampled", f"fitted period P = {t_s:.4g} mV is only {t_s / step:.2f} steps", **info
         )
     if span < t_s:
         return _cd_result(
             "insufficient_coverage",
-            f"the grid spans {span:.4g} mV, less than one fitted S period ({t_s:.4g} mV)",
+            f"the grid spans {span:.4g} mV, less than one fitted splitting period ({t_s:.4g} mV)",
             **info,
         )
     out = _cd_result("ok", "", **info)
@@ -824,12 +825,12 @@ def fit_charge_dispersion_splitting(
         v0_err_mv=float(err[1]),
         s_period_mv=t_s,
         s_period_err_mv=float(err[2]),
-        cd_period_mv=2.0 * t_s,
-        cd_period_err_mv=2.0 * float(err[2]),
+        cd_period_mv=t_s,
+        cd_period_err_mv=float(err[2]),
     )
     if cd_period_mv is None:
         out["message"] = (
-            "period from the data alone: valid only if the true S period is longer than "
+            "period from the data alone: valid only if the true splitting period is longer than "
             f"{min_pts_per_period} steps ({t_min:.4g} mV); a shorter one aliases"
         )
     return out

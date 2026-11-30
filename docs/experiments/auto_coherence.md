@@ -25,7 +25,7 @@ Recipe: `R.auto_coherence(...)` (`qicklab.runs.recipes`, `help(R.auto_coherence)
 | `ss_voltage_min` | `0.0` | V | lower end of the sweet-spot search window |  |
 | `ss_voltage_max` | `0.01` | V | upper end of the sweet-spot search window |  |
 | `ss_max_tries` | `200` | 1 | search attempts before giving up |  |
-| `cd_period_mv` | `None` | mV | charge-dispersion period; enables the half-period step | None: Qubit.parity.cd_period_mv, else no half-period step |
+| `cd_period_mv` | `None` | mV | splitting period; enables the half-period step | None: Qubit.parity.cd_period_mv, else no half-period step |
 | `calibrate_qubit_freq` | `True` | flag | re-centre f_ge on a two-tone spec before the Rabi |  |
 | `freqcal_auto_gain` | `True` | flag | raise the spec gain when the peak is weak |  |
 | `freqcal_min_snr` | `4.0` | 1 | peak SNR below which the gain is raised |  |
@@ -282,9 +282,10 @@ Accept immediately if the spectrum clears the gate and has one peak or a separat
 `ss_accept_sep`; without a yoko, use the midpoint. Otherwise:
 
 - *Strategy A* (only if `cd_period_mv` is set, the start spectrum clears the gate and its
-  separation is >= `ss_search_df_trigger`): ramp once by +`cd_period_mv`/2 (clipped to the
-  voltage bounds), re-measure, accept if the peaks merged. It typically converges in 1-2
-  spectra.
+  separation is >= `ss_search_df_trigger`): ramp once by +`cd_period_mv`/2 (half a splitting
+  period, from near a maximum of the splitting to near its zero:
+  [charge period](../concepts/charge_period.md); clipped to the voltage bounds), re-measure,
+  accept if the peaks merged. It typically converges in 1-2 spectra.
 - *Strategy B* (fallback): walk in steps of `ss_dV`, up first, reversing at the bounds and
   passing over voltages already measured, so each voltage of the grid in
   [`ss_voltage_min`, `ss_voltage_max`] is measured once (21 spectra with the defaults, about
@@ -464,8 +465,8 @@ single-shot analysis (`hist_process`, see Findings).
   `T1_repetitions` 3, `T2_step` 0.1, `T2_expts` 401, `T2_repetitions` 3, `T2E_max_us` 500,
   `T2E_repetitions` 3.
 - The CSTQ03 runner's commented example sets `cd_period_mv = 4.37` mV, the same period
-  quoted there for modified_ramsey_control (S(V) period 4.37 mV, cd_max 0.682 MHz, from an
-  independent calibration; device, qubit and date not recorded). Strategy A needs it.
+  quoted there for modified_ramsey_control (cd_max 0.682 MHz, from an independent
+  calibration; device, qubit, date and period convention not recorded). Strategy A needs it.
 
 ## Known issues
 

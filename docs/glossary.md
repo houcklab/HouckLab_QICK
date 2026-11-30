@@ -226,7 +226,9 @@ In `modified_ramsey`, `f_ge` means the **upper** branch; the lower is `f_ge - df
 
 ### Charge dispersion
 Dependence of the branch splitting on the charge bias, modelled as
-`S(V) = cd_max_mhz * |cos(2 pi (V - V0) / T)|` with period `T = cd_period_mv` (mV).
+`S(V) = cd_max_mhz * |cos(pi (V - V0) / P)|` with `P = cd_period_mv` (mV), the period of the
+splitting itself: one e of gate charge, half the 2e period of each branch
+([charge period](concepts/charge_period.md)).
 
 ### Sweet spot
 Charge bias where the dispersion (branch splitting) is smallest. Found by `auto_coherence` and

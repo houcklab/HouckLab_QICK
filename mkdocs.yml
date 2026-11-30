@@ -164,6 +164,7 @@ nav:
       - Averaging and repetition: concepts/averaging.md
       - Timing and units: concepts/timing_and_units.md
       - IQ data conventions: concepts/iq_conventions.md
+      - "Charge period (cd_period_mv)": concepts/charge_period.md
   - Experiments:
       - experiments/README.md
       - Amplifier:

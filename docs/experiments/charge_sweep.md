@@ -16,7 +16,7 @@ Recipe: `R.charge_sweep(...)` (`qicklab.runs.recipes`, `help(R.charge_sweep)`): 
 | `min_sep_mhz` | `None` (spec group: `0.2`) | MHz | smallest separation accepted as a parity doublet |  |
 | `fit_window_mhz` | `None` (spec group: `0.5`) | MHz | Lorentzian fit window around each peak |  |
 | `prominent_ratio` | `None` (spec group: `0.1`) | 1 | second-peak height threshold, fraction of the first |  |
-| `cd_period_mv` | `None` | mV | dispersion period for the grid-sampling check | None: Qubit.parity.cd_period_mv, else unchecked |
+| `cd_period_mv` | `None` | mV | splitting period for the grid-sampling check | None: Qubit.parity.cd_period_mv, else unchecked |
 
 <!-- params:end -->
 
@@ -95,18 +95,15 @@ Without `yoko_fixed`, every slice records the grid value the yoko was ramped to.
 
 Before the first slice the step prints the grid range, the step and the points per mV.
 `run_charge_sweep(ctx, Spec_relevant_params, cd_period_mv=None)` takes the device's
-charge-dispersion period T (the `cd_period_mv` of
-[modified_ramsey_control](modified_ramsey_control.md); the CSTQ03 runner passes
-`ModifiedRamsey_Control_params["cd_period_mv"]`). With it the step also prints the points
-per **S period** and warns (never raises) when |step| > T_S/8.
+splitting period P (`Qubit.parity.cd_period_mv`, [charge period](../concepts/charge_period.md)).
+With it the step also prints the points per **splitting period** and warns (never raises)
+when |step| > P/8.
 
-- **Period convention.** The model S(V) = cd_max·|cos(2π(V − V0)/T)| repeats every
-  T_S = T/2, so the check uses T_S = `cd_period_mv`/2. This is the conservative reading
-  (see the open question in
-  [modified_ramsey_control](modified_ramsey_control.md#known-issues)).
-- Example: the runner's 5 mV step against T = 4.37 mV gives 0.44 points per S period. The
-  map is fully aliased: it shows an apparent period of tens of mV that is not the device's.
-  A step of 0.27 mV or less is needed for 8 points per S period.
+- **Period convention.** `cd_period_mv` is the period of the splitting itself,
+  S(V) = cd_max·|cos(π(V − V0)/P)|: the repeat of the doublet map (one e of gate charge).
+- Example: Qcage Q1's P = 6.37 mV needs a step of 0.8 mV or less for 8 points per period. The
+  runner's 5 mV step gives 1.3 points per period: the map is aliased and shows an apparent
+  period that is not the device's.
 - Under `yoko_fixed` there is no bias axis and nothing is checked.
 
 ## Parameters
@@ -115,8 +112,8 @@ per **S period** and warns (never raises) when |step| > T_S/8.
 |---|---|---|---|
 | `voltage_start` | 0.0 | V | First bias. |
 | `voltage_end` | 0.05 | V | End of the grid (exclusive). |
-| `voltage_step` | 0.005 | V | Step. Runner note: "0.0001 has two periods in it" (meaning unclear). Against `cd_period_mv` = 4.37 mV this step aliases; see [Sampling the period](#sampling-the-period). |
-| `cd_period_mv` | None | mV | Function argument, not a cfg key: the model period T for the sampling check and the fit's alias guard. |
+| `voltage_step` | 0.005 | V | Step. Runner note: "0.0001 has two periods in it" (meaning unclear). Against a splitting period of a few mV this step aliases; see [Sampling the period](#sampling-the-period). |
+| `cd_period_mv` | None | mV | Function argument, not a cfg key: the splitting period P for the sampling check and the fit's alias guard ([charge period](../concepts/charge_period.md)). |
 | `reps` / `rounds` | 20 / 10 | count | Spectroscopy averaging (spec group). |
 | `Gauss` | False | bool | Gaussian (σ, gain) or const (`qubit_length`, `qubit_gain`) spec pulse. |
 | `sigma` / `gain` | 2 / 800 | µs / DAC | Used only when `Gauss`. |
@@ -162,8 +159,9 @@ per **S period** and warns (never raises) when |step| > T_S/8.
   - `lorentz_centers_mhz`, `lorentz_fwhm_mhz`, `lorentz_r2` (rows × 2, NaN-padded): the
     display's Lorentzian fits.
 - **Splitting fit** (in the npz, see below): `fit_status`, `fit_message`,
-  `fit_cd_max_mhz`, `fit_s_period_mv` (T_S), `fit_cd_period_mv` (2·T_S, the
-  `cd_period_mv` convention), `fit_v0_mv`, each value with an `_err` 1σ partner; the
+  `fit_cd_max_mhz`, `fit_cd_period_mv` (P, the value for `ParityParams.cd_period_mv`;
+  `fit_s_period_mv` is the same number, kept for older readers; files saved before
+  2026-11-29 hold 2·P in `fit_cd_period_mv`), `fit_v0_mv`, each value with an `_err` 1σ partner; the
   f_mean line `fit_f0_mhz` and `fit_f_slope_mhz_per_mv` with errors; and
   `prior_cd_period_mv` (the argument, NaN if not given). Values are NaN unless
   `fit_status` is `ok`. Under `yoko_fixed`, `fit_status` is `yoko_fixed` and nothing is
@@ -209,13 +207,11 @@ After the last slice, `fit_charge_dispersion_splitting` (`qicklab.analysis.spect
 fits
 
 ```
-sep(V) = cd_max · |cos(π (V − V0) / T_S)|,     T_S = cd_period_mv / 2
+sep(V) = cd_max · |cos(π (V − V0) / P)|,     P = cd_period_mv
 ```
 
-This is the same curve as the [modified_ramsey_control](modified_ramsey_control.md) model
-cd_max·|cos(2π(V − V0)/T)| with T = `cd_period_mv`. The fit reports T_S and
-`cd_period_mv` = 2·T_S. V0 is a maximum of the splitting, the one in
-[V_min, V_min + T_S).
+P is the period of the splitting ([charge period](../concepts/charge_period.md)), the number
+the device file stores. V0 is a maximum of the splitting, the one in [V_min, V_min + P).
 
 - **Censoring.** A `single_line_unresolved` slice is a point with sep below a per-slice
   bound, not sep = 0. The bound (`single_line_splitting_bound`) is max(`min_sep_MHz`, W).
@@ -234,7 +230,7 @@ cd_max·|cos(2π(V − V0)/T)| with T = `cd_period_mv`. The fit reports T_S and
     apart are not bounded. Parity lines more unequal than about 70/30 are outside the
     check.
   - End to end (`run_charge_sweep` with the real display, 0 to 20 mV in 0.2 mV steps,
-    `cd_period_mv` = 4.37, 12 seeds per case) no censored slice was bounded below its true
+    a splitting period of 2.185 mV, 12 seeds per case) no censored slice was bounded below its true
     splitting. Mean cd_max pull (SD about 1, so ±0.3 is noise): HWHM 0.2 MHz −0.02 at
     SNR 20, −0.06 at SNR 8, +0.11 at 60/40 heights, −0.17 at 67/33, −0.12 at SNR 8 and
     60/40; HWHM 0.1 MHz +0.17 (SNR 20) and +0.18 (SNR 8); HWHM 0.3 MHz −0.39 (SNR 20) and
@@ -254,13 +250,13 @@ cd_max·|cos(2π(V − V0)/T)| with T = `cd_period_mv`. The fit reports T_S and
     bound. A trace whose tallest bin is under 5 noise sigmas, or whose quarter-peak level is
     under 3 sigmas of the smoothed trace, has no trustworthy bound and is dropped, as is a
     `partner_not_significant` slice (no splitting information).
-- **Method.** The seed comes from a scan of the period: sep² is a sinusoid of period T_S.
-  A least-squares fit of (cd_max, V0, T_S) follows. The 1σ errors come from the Jacobian,
+- **Method.** The seed comes from a scan of the period: sep² is a sinusoid of period P.
+  A least-squares fit of (cd_max, V0, P) follows. The 1σ errors come from the Jacobian,
   scaled by the residual variance.
 - **Refusals.** The fit reports a status other than `ok`, with NaN values, when:
-  - `undersampled`: a known `cd_period_mv` gives fewer than 4 grid points per T_S (the
-    runner's 5 mV grid: 0.44), or the fitted T_S is shorter than 4 steps;
-  - `insufficient_coverage`: the grid spans less than one fitted T_S;
+  - `undersampled`: a known `cd_period_mv` gives fewer than 4 grid points per P (the
+    runner's 5 mV grid against P = 2.185 mV: 0.44), or the fitted P is shorter than 4 steps;
+  - `insufficient_coverage`: the grid spans less than one fitted P;
   - `too_few_points`: fewer than 5 resolved doublets;
   - `fit_failed`.
 - **Without `cd_period_mv`** the scan only considers periods of at least 4 steps. A true
@@ -275,10 +271,10 @@ cd_max·|cos(2π(V − V0)/T)| with T = `cd_period_mv`. The fit reports T_S and
   more unequal lines can leave a censored slice bounded below its splitting, which biases
   cd_max low.
 - Checks (`tests/test_charge_dispersion_fit.py`): on synthetic sep(V) over a 0.2 mV grid
-  the fit recovers cd_max = 0.682 MHz and T = 4.37 mV within the errors, and the 5 mV grid
+  the fit recovers cd_max = 0.682 MHz and P = 2.185 mV within the errors, and the 5 mV grid
   is refused. End to end, `run_charge_sweep` with the real `QubitSpecSliceFF.display` on
   simulated spectra (HWHM 0.2 MHz; SNR 20, SNR 8, and SNR 20 with 60/40 heights) recovers
-  cd_max and T within 4σ, and every censored slice's bound is at or above its true
+  cd_max and P within 4σ, and every censored slice's bound is at or above its true
   splitting. The bound alone is checked through the real display at SNR 8 and 20 for
   height ratios 1, 0.6 and 0.5, and in fine steps just above `min_sep_MHz` for narrow
   lines.
@@ -295,9 +291,9 @@ cd_max·|cos(2π(V − V0)/T)| with T = `cd_period_mv`. The fit reports T_S and
 
 - **The yoko is not restored** after the sweep. Every later step runs at the last
   bias.
-- The runner's grid (5 mV step) undersamples the CSTQ03 period (`cd_period_mv` =
-  4.37 mV). The step warns and the splitting fit refuses; use a step ≤ 0.27 mV over at
-  least one period to measure cd_max and T.
+- The runner's grid (5 mV step) undersamples any splitting period of a few mV (Qcage Q1:
+  6.37 mV). The step warns and the splitting fit refuses; use a step ≤ P/8 over at least one
+  period to measure cd_max and P.
 - `cd_max_mhz` / `cd_period_mv` in the runner still come from the earlier, unrecorded
   calibration. The fit here reports values but does not write them back.
 - It ignores the spec group's `relax_delay`, `SpecSpan` and `qubit_length` and uses

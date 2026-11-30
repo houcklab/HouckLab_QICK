@@ -901,6 +901,7 @@ def run_modified_ramsey_control(ctx, ModifiedRamsey_Control_params, ModifiedRams
 
     sweet_max_df_mrc = ModifiedRamsey_Control_params["sweet_spot_max_df_mhz"]
     cd_max_mhz_mrc = ModifiedRamsey_Control_params["cd_max_mhz"]
+    # half a splitting period [V] (docs/concepts/charge_period.md); saved with the record
     half_period_v_mrc = ModifiedRamsey_Control_params["cd_period_mv"] * 1e-3 / 2.0
     num_cycles_mrc = ModifiedRamsey_Control_params["num_cycles"]
 

@@ -1003,8 +1003,10 @@ def modified_ramsey_control(
     voltage_min..voltage_max [V] (library values: the device has no voltage window), at most
     max_voltage_tries; num_cycles cycles. Spec: spec_span
     [MHz] / spec_num_points, reps / rounds, relax_delay [us], Gaussian sigma [us] at gain [DAC],
-    qubit_length [us]. Dispersion S(V) = cd_max_mhz |cos(2 pi V / cd_period_mv)| (None:
-    Qubit.parity). sweet_spot_max_df_mhz [MHz]: verified sweet spot. Ramsey: mr_reps shots,
+    qubit_length [us]. Splitting S(V) = cd_max_mhz |cos(pi (V - V0) / cd_period_mv)|, so
+    cd_period_mv [mV] is the period of the splitting and the half-period step goes from a
+    maximum to the sweet spot (None: Qubit.parity; docs/concepts/charge_period.md).
+    sweet_spot_max_df_mhz [MHz]: verified sweet spot. Ramsey: mr_reps shots,
     mr_relax_delay [us]; hysteresis_low / _high, window_ms [ms]: state trace. ramsey: the
     modified_ramsey Step whose sequence, df (None: Qubit.parity.df_mhz) and mapping the Ramsey
     uses; its f_ge is not used (f_ge is measured at the sweet spot), so symmetric_ramsey needs
@@ -1130,7 +1132,7 @@ def charge_sweep(
 ):
     """Two-tone spec at every bias of the charge group (QubitSpecSliceFF) + splitting fit.
 
-    Spec keywords override the spec group's. cd_period_mv [mV]: dispersion period for the
+    Spec keywords override the spec group's. cd_period_mv [mV]: splitting period for the
     grid-sampling check (None: Qubit.parity.cd_period_mv, else unchecked).
     docs/experiments/charge_sweep.md
     """

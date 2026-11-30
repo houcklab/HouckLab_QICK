@@ -44,7 +44,9 @@ AUTO_COHERENCE_PARAMS = {
     # Strategy (when not skipped):
     #   1. If we already see a single peak (sep < ss_accept_sep) → done.
     #   2. If we see two peaks separated by ≥ ss_search_df_trigger →
-    #      step by cd_period_mv/2 (if known) or walk toward minimum sep.
+    #      step by cd_period_mv/2 (if known: half a splitting period, from near a
+    #      maximum of the splitting to near its zero; docs/concepts/charge_period.md)
+    #      or walk toward minimum sep.
     #   3. Repeat up to ss_max_tries times.
     "ss_search_df_trigger": 0.50,  # MHz – peak sep that flags "off sweet spot"
     "ss_accept_sep": 0.08,  # MHz – sep small enough to call "sweet spot"
@@ -52,7 +54,7 @@ AUTO_COHERENCE_PARAMS = {
     "ss_voltage_min": 0.000,
     "ss_voltage_max": 0.010,
     "ss_max_tries": 200,
-    "cd_period_mv": None,  # mV  – if known; enables half-period step
+    "cd_period_mv": None,  # mV  – splitting period, if known; enables half-period step
     # Qubit-frequency calibration (Stage 1.5)
     # Runs one two-tone spec at the current voltage and re-centres f_ge on the
     # measured peak(s) before AmplitudeRabi.  Unlike the sweet-spot search it
@@ -518,7 +520,7 @@ def _stage_sweet_spot_search(
     _consider(current_voltage, peak_info, snr)
     visited = {_voltage_key(current_voltage)}
 
-    # Strategy A: half-period step if cd_period_mv is known
+    # Strategy A: half a splitting period if cd_period_mv is known (maximum -> zero of S)
     if cd_period is not None and snr_ok and peak_sep >= df_trigger:
         half_period_V = (cd_period * 1e-3) / 2.0
         candidate_v = current_voltage + half_period_V

@@ -1,9 +1,10 @@
 """Hardware-free tests of the charge-sweep doublet splitting fit and grid-sampling check (F40).
 
 run_charge_sweep extracts the parity doublet of every slice, saves sep(V) / f_mean(V) in the
-heatmap npz and fits sep(V) = cd_max |cos(pi (V - V0) / T_S)|, T_S = cd_period_mv / 2 (the
-modified_ramsey_control model repeats every T/2). A grid coarser than T_S / 4 must be refused
-(the runner's 5 mV step against a 4.37 mV period aliases); a fine grid must recover the model.
+heatmap npz and fits sep(V) = cd_max |cos(pi (V - V0) / P)|, P = cd_period_mv, the period of
+the splitting itself (docs/concepts/charge_period.md). A grid coarser than P / 4 must be refused
+(the runner's 5 mV step against the 2.185 mV period here aliases); a fine grid must recover the
+model. The synthetic splitting is the one the earlier "T = 4.37 mV" tests used (P = T / 2).
 The splitting of each slice comes from a joint two-Lorentzian refit (refit_doublet_jointly):
 the display's separate window fits read a resolved doublet low (0.8 x at 2 HWHM), which biased
 cd_max low by 6 to 18 of its own sigmas end to end. A slice showing one line is censored below
@@ -37,15 +38,15 @@ from qicklab.experiments.qubit_spec import QubitSpecSliceFF
 from tests.test_doublet_selection import F0, _display, _grid, _spec_data
 from tests.test_run_charge_sweep import SPEC_PARAMS, _Ctx, _fake_experiment
 
-CD_MAX, T_MV, V0_MV, MIN_SEP = 0.682, 4.37, 1.0, 0.2
+CD_MAX, P_MV, V0_MV, MIN_SEP = 0.682, 2.185, 1.0, 0.2
 
 
 def _sep(v, rng, noise=0.01):
-    s = CD_MAX * np.abs(np.cos(2 * np.pi * (1e3 * v - V0_MV) / T_MV)) + rng.normal(0, noise, v.size)
+    s = CD_MAX * np.abs(np.cos(np.pi * (1e3 * v - V0_MV) / P_MV)) + rng.normal(0, noise, v.size)
     return np.where(s < MIN_SEP, np.nan, s)  # unresolved below the resolution: censored
 
 
-@pytest.mark.parametrize("prior", [None, T_MV])
+@pytest.mark.parametrize("prior", [None, P_MV])
 def test_fine_grid_recovers_model(prior):
     rng = np.random.default_rng(1)
     v = np.arange(0.0, 10e-3, 0.2e-3)
@@ -53,9 +54,9 @@ def test_fine_grid_recovers_model(prior):
     assert r["status"] == "ok"
     assert r["n_censored"] > 0  # the zeros are censored, not fitted as sep = 0
     assert abs(r["cd_max_mhz"] - CD_MAX) < 4 * r["cd_max_err_mhz"]
-    assert abs(r["cd_period_mv"] - T_MV) < 4 * r["cd_period_err_mv"]
-    assert r["s_period_mv"] == pytest.approx(r["cd_period_mv"] / 2)
-    # V0 is a maximum of S inside [V_min, V_min + T_S)
+    assert abs(r["cd_period_mv"] - P_MV) < 4 * r["cd_period_err_mv"]
+    assert r["s_period_mv"] == r["cd_period_mv"]  # the same number, kept for older readers
+    # V0 is a maximum of S inside [V_min, V_min + P)
     assert abs(r["v0_mv"] - V0_MV) < 4 * r["v0_err_mv"]
     assert 0 < r["cd_max_err_mhz"] < 0.02 and 0 < r["cd_period_err_mv"] < 0.05
 
@@ -63,7 +64,7 @@ def test_fine_grid_recovers_model(prior):
 def test_runner_grid_with_known_period_is_refused():
     rng = np.random.default_rng(2)
     v = np.arange(0.0, 0.05, 0.005)  # the runner's charge_params grid
-    r = fit_charge_dispersion_splitting(v, _sep(v, rng, 0.0), MIN_SEP, cd_period_mv=T_MV)
+    r = fit_charge_dispersion_splitting(v, _sep(v, rng, 0.0), MIN_SEP, cd_period_mv=P_MV)
     assert r["status"] == "undersampled"
     assert np.isnan(r["cd_max_mhz"]) and np.isnan(r["cd_period_mv"])  # no alias period
 
@@ -82,11 +83,11 @@ def test_per_slice_censoring_level_removes_cd_max_bias():
     pulls = {"per_slice": [], "min_sep_only": []}
     for seed in range(10):
         rng = np.random.default_rng(seed)
-        s = CD_MAX * np.abs(np.cos(2 * np.pi * (1e3 * v - V0_MV) / T_MV))
+        s = CD_MAX * np.abs(np.cos(np.pi * (1e3 * v - V0_MV) / P_MV))
         s = s + rng.normal(0, 0.02, v.size)
         s = np.where(s < 0.5, np.nan, s)  # true resolution 0.5 MHz (a 0.5 MHz HWHM line)
         for key, level in (("per_slice", np.full(v.size, 0.5)), ("min_sep_only", MIN_SEP)):
-            r = fit_charge_dispersion_splitting(v, s, level, cd_period_mv=T_MV)
+            r = fit_charge_dispersion_splitting(v, s, level, cd_period_mv=P_MV)
             assert r["status"] == "ok"
             pulls[key].append((r["cd_max_mhz"] - CD_MAX) / r["cd_max_err_mhz"])
     assert abs(np.mean(pulls["per_slice"])) < 1.0
@@ -99,7 +100,7 @@ def test_censored_slice_without_bound_is_dropped():
     level = np.full(v.size, MIN_SEP)
     unbounded = np.flatnonzero(np.isnan(s))[:3]
     level[unbounded] = np.nan
-    r = fit_charge_dispersion_splitting(v, s, level, cd_period_mv=T_MV)
+    r = fit_charge_dispersion_splitting(v, s, level, cd_period_mv=P_MV)
     assert r["n_censored"] == int(np.isnan(s).sum()) - 3
     assert r["status"] == "ok"
 
@@ -262,7 +263,7 @@ def test_doublet_mean_line():
 
 @pytest.mark.parametrize(
     "step_v, prior, warned",
-    [(0.005, T_MV, True), (0.2e-3, T_MV, False), (0.005, None, False)],
+    [(0.005, P_MV, True), (0.2e-3, P_MV, False), (0.005, None, False)],
 )
 def test_grid_sampling_report(step_v, prior, warned, capsys):
     pts = cs.report_grid_sampling(np.arange(0.0, 0.05, step_v), prior)
@@ -272,7 +273,7 @@ def test_grid_sampling_report(step_v, prior, warned, capsys):
     if prior is None:
         assert np.isnan(pts) and "period unknown" in out
     else:
-        assert pts == pytest.approx(T_MV / 2 / (1e3 * step_v))
+        assert pts == pytest.approx(P_MV / (1e3 * step_v))
 
 
 def _doublet_spectrum(volts, rng):
@@ -282,7 +283,7 @@ def _doublet_spectrum(volts, rng):
     def data():
         v = next(it)
         x = np.linspace(-1.5, 1.5, 301)
-        s = CD_MAX * abs(np.cos(2 * np.pi * (1e3 * v - V0_MV) / T_MV))
+        s = CD_MAX * abs(np.cos(np.pi * (1e3 * v - V0_MV) / P_MV))
         g = 0.03
         amp = sum(1 / (1 + ((x - c) / g) ** 2) for c in (-s / 2, s / 2))
         amp = amp + rng.normal(0, 0.01, x.size)
@@ -298,7 +299,7 @@ def _real_display_spectrum(volts, hwhm, snr=20.0, ratio=1.0):
 
     def data():
         i, v = next(it)
-        s = CD_MAX * abs(np.cos(2 * np.pi * (1e3 * v - V0_MV) / T_MV))
+        s = CD_MAX * abs(np.cos(np.pi * (1e3 * v - V0_MV) / P_MV))
         return _spec_heights([F0 - s / 2, F0 + s / 2], [1.0, ratio], hwhm, i, snr)["data"]
 
     return data
@@ -329,16 +330,16 @@ def _sweep(tmp_path, monkeypatch, grid, prior, real_display=None):
 
 def test_run_charge_sweep_saves_doublet_and_fit(tmp_path, monkeypatch, capsys):
     grid = {"voltage_start": 0.0, "voltage_end": 9e-3, "voltage_step": 0.2e-3}
-    volts, npz = _sweep(tmp_path, monkeypatch, grid, T_MV)
+    volts, npz = _sweep(tmp_path, monkeypatch, grid, P_MV)
     out = capsys.readouterr().out
-    assert "WARNING" not in out and "points per S period" in out
+    assert "WARNING" not in out and "points per splitting period" in out
 
     nv = len(volts)
     assert npz["doublet_freqs_mhz"].shape == (nv, 2) and npz["doublet_amp"].shape == (nv, 2)
     assert npz["lorentz_centers_mhz"].shape == (nv, 2)  # NaN-padded (fake display fits none)
     assert npz["doublet_refit_mhz"].shape == npz["doublet_refit_hwhm_mhz"].shape == (nv, 2)
     sep, src = npz["sep_mhz"], npz["doublet_source"]
-    true_sep = CD_MAX * np.abs(np.cos(2 * np.pi * (1e3 * volts - V0_MV) / T_MV))
+    true_sep = CD_MAX * np.abs(np.cos(np.pi * (1e3 * volts - V0_MV) / P_MV))
     resolved = np.isfinite(sep)
     assert resolved.any() and (~resolved).any()
     assert set(src[~resolved]) <= {"single_line_unresolved", "partner_not_significant"}
@@ -354,10 +355,10 @@ def test_run_charge_sweep_saves_doublet_and_fit(tmp_path, monkeypatch, capsys):
     assert np.all(np.isnan(npz["f_mean_mhz"][~resolved]))
 
     assert str(npz["fit_status"]) == "ok"
-    assert float(npz["prior_cd_period_mv"]) == T_MV
+    assert float(npz["prior_cd_period_mv"]) == P_MV
     assert float(npz["fit_cd_max_mhz"]) == pytest.approx(CD_MAX, abs=0.02)
-    assert float(npz["fit_cd_period_mv"]) == pytest.approx(T_MV, rel=0.01)
-    assert float(npz["fit_s_period_mv"]) == pytest.approx(T_MV / 2, rel=0.01)
+    assert float(npz["fit_cd_period_mv"]) == pytest.approx(P_MV, rel=0.01)
+    assert float(npz["fit_s_period_mv"]) == pytest.approx(P_MV, rel=0.01)
     assert float(npz["fit_cd_max_err_mhz"]) > 0
     assert abs(float(npz["fit_f_slope_mhz_per_mv"])) < 0.01
 
@@ -373,10 +374,10 @@ def test_run_charge_sweep_real_display_recovers_cd_max(
     their splitting (cd_max -1.5 sigma over 12 seeds); every bound must hold here."""
     grid = {"voltage_start": 0.0, "voltage_end": 10e-3, "voltage_step": 0.2e-3}
     real_display = {"hwhm": 0.2, "snr": snr, "ratio": ratio}
-    volts, npz = _sweep(tmp_path, monkeypatch, grid, T_MV, real_display=real_display)
+    volts, npz = _sweep(tmp_path, monkeypatch, grid, P_MV, real_display=real_display)
     capsys.readouterr()
     src = npz["doublet_source"]
-    true_sep = CD_MAX * np.abs(np.cos(2 * np.pi * (1e3 * volts - V0_MV) / T_MV))
+    true_sep = CD_MAX * np.abs(np.cos(np.pi * (1e3 * volts - V0_MV) / P_MV))
     pair = np.isfinite(npz["doublet_freqs_mhz"][:, 1])
     resolved = np.isfinite(npz["sep_mhz"])
     assert pair.sum() >= 20 and resolved.sum() >= pair.sum() - 1
@@ -393,12 +394,12 @@ def test_run_charge_sweep_real_display_recovers_cd_max(
     cd, err = float(npz["fit_cd_max_mhz"]), float(npz["fit_cd_max_err_mhz"])
     assert abs(cd - CD_MAX) < 4 * err + 0.002, (cd, err)
     t, t_err = float(npz["fit_cd_period_mv"]), float(npz["fit_cd_period_err_mv"])
-    assert abs(t - T_MV) < 4 * t_err + 0.01, (t, t_err)
+    assert abs(t - P_MV) < 4 * t_err + 0.01, (t, t_err)
 
 
 def test_run_charge_sweep_coarse_grid_warns_and_refuses_fit(tmp_path, monkeypatch, capsys):
     grid = {"voltage_start": 0.0, "voltage_end": 0.05, "voltage_step": 0.005}  # runner grid
-    volts, npz = _sweep(tmp_path, monkeypatch, grid, T_MV)
+    volts, npz = _sweep(tmp_path, monkeypatch, grid, P_MV)
     out = capsys.readouterr().out
     assert "WARNING: [ChargeSweep] step 5 mV" in out  # warns, never raises
     assert len(npz["voltage_pts"]) == len(volts) == 10

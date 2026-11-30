@@ -16,6 +16,7 @@ Work through 1-9 once. After that, use 10-14 as reference. 15 is for people who 
 4. **[Averaging](concepts/averaging.md)**: `reps`, `rounds`, `shots`, `soft_avgs`, `repetitions`, `repeat`, `num_cycles`, `cycles`; why to prefer `reps`.
 5. **[Timing and units](concepts/timing_and_units.md)**: clocks, `us2cycles` / `freq2reg` / `deg2reg`, MHz vs Hz, DAC gain units, Nyquist zones, edge-to-edge waits, registers.
 6. **[IQ conventions](concepts/iq_conventions.md)**: cable winding, principal-axis projection, rotations, separators, what "fidelity" means in the plots.
+7. **[Charge period](concepts/charge_period.md)**: `cd_period_mv` is the period of the parity splitting (one e), not the 2e period; what the sweet-spot jump and the charge-sweep check do with it.
 7. **[Running a session](running_a_session.md)**: the session script, plans, overrides, the REPL, where the data goes.
 8. **[Bring-up workflow](bringup_workflow.md)**: characterising a new chip, from cavity to the T1/T2/T2E benchmark.
 9. **[Adding a device](adding_a_device.md)**: writing `devices/<NAME>.py`, archiving a cooldown, calibration write-back.

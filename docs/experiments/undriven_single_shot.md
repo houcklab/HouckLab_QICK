@@ -26,7 +26,7 @@ Recipe: `R.undriven_single_shot(...)` (`qicklab.runs.recipes`, `help(R.undriven_
 | `charge_park_shots` | `None` | shots | shots per bias of the tracking charge sweep | None: shots |
 | `pi_reference` | `False` | flag | parity proof: a pi-pulsed readout after every undriven one, four-blob pair test, four-state HMM |  |
 | `pi_reference_freq` | `None` | MHz | frequency of the reference pi pulse | None: the device f_ge |
-| `charge_period_v` | `None` | V | expected 2e period of the charge bias; the splitting-vs-bias fit is checked against it | None: period fitted freely; needs charge_sweep |
+| `charge_period_v` | `None` | V | expected 2e period of the charge bias, twice the splitting period (2 x Qubit.parity.cd_period_mv / 1000); the splitting-vs-bias fit is checked against it | None: period fitted freely; needs charge_sweep |
 | `parity_hmm_max_pairs` | `None` | shots | reps (undriven + pi shot pairs) fed to the four-state HMM | None: 20000; 0: no HMM |
 | `live_rate` | `None` | flag | live-rate monitor: a window showing the switching rate (parity x blob HMM) and burst evidence while the shots stream in; key m marks an event | None: off; the measurement and its cfg are unchanged either way |
 | `live_window_ms` | `None` | ms | live-rate monitor: window of the fast rate trace | None: 100 |
@@ -388,12 +388,14 @@ the `PI_READOUT` label). The undriven stream gets the whole usual analysis uncha
 **2. The 2e period** (charge sweep only). The |g> and |e> splittings (Mahalanobis, in
 noise σ) at every bias are fitted together to `sqrt((A cos(2π(V − V0)/P))² + c²)`, with
 P and V0 shared and A and c per state. The splitting is |cos|, so it repeats every P/2 and
-vanishes at the charge degeneracies; P is the 2e period that implies.
+vanishes at the charge degeneracies; P is the 2e period that implies, twice the device's
+splitting period `cd_period_mv` ([charge period](../concepts/charge_period.md)).
 
 - To first order in the charge dispersion, every level of a parity pair moves by
   ±ε_m cos(2π n_g), so |g> and |e> must share P and the nodes.
 - `periodic`: ΔBIC > 10 over a flat line per state and an amplitude > 3σ.
-- With `charge_period_v` (the 2e period from charge dispersion, in V), `consistent`:
+- With `charge_period_v` (the 2e period from charge dispersion, in V: 2 × `cd_period_mv` /
+  1000, e.g. 0.01274 for Qcage Q1), `consistent`:
   |P − charge_period_v| ≤ max(3σ_P, 5 %).
 - Warnings: a step > period/8 (undersampled nodes), and a span shorter than one period.
 - Without `charge_period_v`, P is fitted freely between 4 steps and 4 spans.

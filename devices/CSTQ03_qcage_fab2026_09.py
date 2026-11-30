@@ -42,7 +42,8 @@ DEVICE = Device(
     qubits={
         1: Qubit(
             # charge-parity doublet midpoint at the gate plateau center (branches 3270.8 / 3268.9, eps01 1.8-2.0
-            # MHz, gate period 6.37 mV); broadband pi at sigma 0.02 drives both branches
+            # MHz, gate period 6.37 mV = the splitting period cd_period_mv, one e; 2e is 12.74 mV);
+            # broadband pi at sigma 0.02 drives both branches
             freq=3269.87,
             gain=4000,
             sigma=0.02,
@@ -70,7 +71,8 @@ DEVICE = Device(
                   "Anharmonicity_2026_11_27_09_28_00)",
         ),
         3: Qubit(
-            # charge-parity doublet midpoint (eps01 1.04 MHz, gate period 8.0 mV); selective pulses (the zone-2
+            # charge-parity doublet midpoint (eps01 1.04 MHz, gate period 8.0 mV = splitting period, from the
+            # 26 Nov gate-map fit P; drift-limited, by eye ~6.5 mV); selective pulses (the zone-2
             # image of a broadband pulse lies 7 MHz away)
             freq=3437.55,
             gain=2050,

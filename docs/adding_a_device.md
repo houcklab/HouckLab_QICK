@@ -162,8 +162,8 @@ Only for charge-sensitive qubits used in Modified Ramsey / zero-span work.
 |---|---|---|
 | `df_mhz` | MHz | measured splitting between the two parity branches; Modified Ramsey sets tau = k / (2 df) |
 | `f_upper_mhz` | MHz | the upper parity branch, not the doublet centre. Required when `symmetric_ramsey=True` (the recipe raises otherwise) |
-| `cd_max_mhz` | MHz | peak charge dispersion from a charge sweep fit, S(V) = cd_max * \|cos(2 pi (V - V0) / T)\| |
-| `cd_period_mv` | mV of yoko voltage | period T of that fit |
+| `cd_max_mhz` | MHz | peak doublet splitting from a charge sweep fit, S(V) = cd_max * \|cos(pi (V - V0) / cd_period_mv)\| |
+| `cd_period_mv` | mV of yoko voltage | period of the splitting itself, the repeat a charge sweep shows (one e; each branch repeats every 2x this). Paste `run_charge_sweep`'s `fit_cd_period_mv`. See [charge period](concepts/charge_period.md) |
 | `p_e_state0`, `p_e_state1` | probability | Ramsey mapping P(e \| parity state); defaults 0.1 / 0.9 are assumed, not measured |
 | `calibrated` | bool | set `True` only once the mapping probabilities come from a device-specific calibration |
 | `mr_sigma_us` | us | Modified Ramsey's own short Gaussian σ (≈ 0.02–0.04); `None` plays `Qubit.sigma`. Only `modified_ramsey` reads it ([pulse](experiments/modified_ramsey.md#pulse-sequence)) |

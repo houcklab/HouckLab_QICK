@@ -236,9 +236,10 @@ Prerequisites for all of them: stages 2-6 done on this qubit, the device file cu
 
 - [`charge_sweep`](experiments/charge_sweep.md): two-tone spectroscopy at each bias in the `charge` group range
   (`voltage_start`, `voltage_end` exclusive, `voltage_step`, V). Gives the doublet splitting vs
-  bias. Fit S(V) = cd_max \|cos(2 pi (V - V0)/T)\| for `ParityParams.cd_max_mhz` and `cd_period_mv`.
-  CSTQ03 runner values: 0.682 MHz and 4.37 mV (qubit and date not recorded). Choose the step well below the period: the session default
-  0.005 V (5 mV) is longer than one 4.37 mV period and cannot resolve it.
+  bias. Its fit of S(V) = cd_max \|cos(pi (V - V0)/P)\| gives `ParityParams.cd_max_mhz` and
+  `cd_period_mv` = P, the splitting period ([charge period](concepts/charge_period.md); Qcage Q1:
+  1.9 MHz and 6.37 mV). Choose the step well below the period (P/8): the session default
+  0.005 V (5 mV) is close to one period and cannot resolve it.
 - `charge_transmission_sweep`: resonator transmission at each bias (heatmap plus tracked
   frequency). Returns the bias to the start value on error or Ctrl-C.
 - `two_tone_charge_dispersion_quasicw`, `charge_dispersion_quasicw`: quasi-CW telegraph at a

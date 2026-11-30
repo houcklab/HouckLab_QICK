@@ -100,8 +100,8 @@ The values most runs touch, and where each is set; the full tables follow.
 |---|---|---|---|---|---|
 | `df_mhz` | required | MHz | parity branch splitting | modified_ramsey tau = tau_harmonic_k / (2 df) | `recipes.charge_dispersion_ramsey`, `recipes.modified_ramsey`, `recipes.modified_ramsey_control`, `recipes.zero_span_parity` |
 | `f_upper_mhz` | required | MHz | UPPER parity branch (not the doublet centre) | symmetric_ramsey needs it; the lower branch is f_upper - df | `recipes.charge_dispersion_quasicw`, `recipes.modified_ramsey`, `recipes.zero_span_parity` |
-| `cd_max_mhz` | `None` | MHz | peak charge dispersion of S(V) = cd_max \|cos(2 pi (V - V0) / T)\| |  | `recipes.modified_ramsey_control` |
-| `cd_period_mv` | `None` | mV | period T of that fit, in mV of yoko voltage |  | `recipes.auto_coherence`, `recipes.charge_sweep`, `recipes.modified_ramsey_control` |
+| `cd_max_mhz` | `None` | MHz | peak doublet splitting of S(V) = cd_max \|cos(pi (V - V0) / cd_period_mv)\| |  | `recipes.modified_ramsey_control` |
+| `cd_period_mv` | `None` | mV | period of the doublet splitting S(V) in yoko voltage (one e of gate charge; each branch repeats every 2x this) | docs/concepts/charge_period.md | `recipes.auto_coherence`, `recipes.charge_sweep`, `recipes.modified_ramsey_control` |
 | `p_e_state0` | `0.1` | 1 | Ramsey mapping P(e \| parity state 0) |  | `recipes.modified_ramsey`, `recipes.modified_ramsey_control` |
 | `p_e_state1` | `0.9` | 1 | Ramsey mapping P(e \| parity state 1) |  | `recipes.modified_ramsey`, `recipes.modified_ramsey_control` |
 | `calibrated` | `False` | flag | True once the mapping comes from a calibration |  | `recipes.modified_ramsey`, `recipes.modified_ramsey_control` |
@@ -505,7 +505,7 @@ Recipe: `R.auto_coherence(...)` (`qicklab.runs.recipes`, `help(R.auto_coherence)
 | `ss_voltage_min` | `0.0` | V | lower end of the sweet-spot search window |  |
 | `ss_voltage_max` | `0.01` | V | upper end of the sweet-spot search window |  |
 | `ss_max_tries` | `200` | 1 | search attempts before giving up |  |
-| `cd_period_mv` | `None` | mV | charge-dispersion period; enables the half-period step | None: Qubit.parity.cd_period_mv, else no half-period step |
+| `cd_period_mv` | `None` | mV | splitting period; enables the half-period step | None: Qubit.parity.cd_period_mv, else no half-period step |
 | `calibrate_qubit_freq` | `True` | flag | re-centre f_ge on a two-tone spec before the Rabi |  |
 | `freqcal_auto_gain` | `True` | flag | raise the spec gain when the peak is weak |  |
 | `freqcal_min_snr` | `4.0` | 1 | peak SNR below which the gain is raised |  |
@@ -599,7 +599,7 @@ Recipe: `R.undriven_single_shot(...)` (`qicklab.runs.recipes`, `help(R.undriven_
 | `charge_park_shots` | `None` | shots | shots per bias of the tracking charge sweep | None: shots |
 | `pi_reference` | `False` | flag | parity proof: a pi-pulsed readout after every undriven one, four-blob pair test, four-state HMM |  |
 | `pi_reference_freq` | `None` | MHz | frequency of the reference pi pulse | None: the device f_ge |
-| `charge_period_v` | `None` | V | expected 2e period of the charge bias; the splitting-vs-bias fit is checked against it | None: period fitted freely; needs charge_sweep |
+| `charge_period_v` | `None` | V | expected 2e period of the charge bias, twice the splitting period (2 x Qubit.parity.cd_period_mv / 1000); the splitting-vs-bias fit is checked against it | None: period fitted freely; needs charge_sweep |
 | `parity_hmm_max_pairs` | `None` | shots | reps (undriven + pi shot pairs) fed to the four-state HMM | None: 20000; 0: no HMM |
 | `live_rate` | `None` | flag | live-rate monitor: a window showing the switching rate (parity x blob HMM) and burst evidence while the shots stream in; key m marks an event | None: off; the measurement and its cfg are unchanged either way |
 | `live_window_ms` | `None` | ms | live-rate monitor: window of the fast rate trace | None: 100 |
@@ -764,7 +764,7 @@ Recipe: `R.modified_ramsey_control(...)` (`qicklab.runs.recipes`, `help(R.modifi
 | `gain` | `700` | DAC units | search-spectroscopy drive gain |  |
 | `qubit_length` | `2` | us | search-spectroscopy pulse length |  |
 | `cd_max_mhz` | `None` | MHz | peak charge dispersion of S(V) | None: Qubit.parity.cd_max_mhz (raises without it) |
-| `cd_period_mv` | `None` | mV | charge-dispersion period | None: Qubit.parity.cd_period_mv (raises without it) |
+| `cd_period_mv` | `None` | mV | splitting period (the half-period step is half of it) | None: Qubit.parity.cd_period_mv (raises without it) |
 | `sweet_spot_max_df_mhz` | `0.1` | MHz | sweet spot accepted when the doublet separation is below this (or a single peak) | auto_coherence ss_accept_sep |
 | `mr_relax_delay` | `0.0` | us | wait after each Ramsey readout (cfg mr_relax_delay) |  |
 | `mr_reps` | `500` | shots | shots per record (cfg reps) |  |
@@ -870,7 +870,7 @@ Recipe: `R.charge_sweep(...)` (`qicklab.runs.recipes`, `help(R.charge_sweep)`): 
 | `min_sep_mhz` | `None` (spec group: `0.2`) | MHz | smallest separation accepted as a parity doublet |  |
 | `fit_window_mhz` | `None` (spec group: `0.5`) | MHz | Lorentzian fit window around each peak |  |
 | `prominent_ratio` | `None` (spec group: `0.1`) | 1 | second-peak height threshold, fraction of the first |  |
-| `cd_period_mv` | `None` | mV | dispersion period for the grid-sampling check | None: Qubit.parity.cd_period_mv, else unchecked |
+| `cd_period_mv` | `None` | mV | splitting period for the grid-sampling check | None: Qubit.parity.cd_period_mv, else unchecked |
 
 ### R.charge_transmission_sweep
 

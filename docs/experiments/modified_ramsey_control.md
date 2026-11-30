@@ -25,7 +25,7 @@ Recipe: `R.modified_ramsey_control(...)` (`qicklab.runs.recipes`, `help(R.modifi
 | `gain` | `700` | DAC units | search-spectroscopy drive gain |  |
 | `qubit_length` | `2` | us | search-spectroscopy pulse length |  |
 | `cd_max_mhz` | `None` | MHz | peak charge dispersion of S(V) | None: Qubit.parity.cd_max_mhz (raises without it) |
-| `cd_period_mv` | `None` | mV | charge-dispersion period | None: Qubit.parity.cd_period_mv (raises without it) |
+| `cd_period_mv` | `None` | mV | splitting period (the half-period step is half of it) | None: Qubit.parity.cd_period_mv (raises without it) |
 | `sweet_spot_max_df_mhz` | `0.1` | MHz | sweet spot accepted when the doublet separation is below this (or a single peak) | auto_coherence ss_accept_sep |
 | `mr_relax_delay` | `0.0` | us | wait after each Ramsey readout (cfg mr_relax_delay) |  |
 | `mr_reps` | `500` | shots | shots per record (cfg reps) |  |
@@ -97,11 +97,14 @@ and `qicklab.runs.sweet_spot`.
 The device's branch separation vs yoko voltage is modelled as
 
 ```
-S(V) = cd_max · |cos(2π (V − V0) / T)|,     T = cd_period_mv
+S(V) = cd_max · |cos(π (V − V0) / P)|,     P = cd_period_mv
 ```
 
-with `cd_max_mhz` and `cd_period_mv` taken from an independent calibration. The
-model sets the search step (Strategy A below). The Ramsey tau is the modified_ramsey
+with `cd_max_mhz` and `cd_period_mv` taken from an independent calibration
+([charge_sweep](charge_sweep.md#doublet-splitting-fit) fits both). P is the period of the
+splitting itself ([charge period](../concepts/charge_period.md)): the maxima of S are P apart
+and each zero (the sweet spot) lies P/2 from a maximum. The model sets the search step
+(Strategy A below). The Ramsey tau is the modified_ramsey
 one, `tau = tau_harmonic_k/(2 · df)` with the MR `df`; only the fallback without
 `ModifiedRamsey_params` uses `df = cd_max_mhz` (tau = 1/(2 · cd_max_mhz)).
 
@@ -111,8 +114,9 @@ one, `tau = tau_harmonic_k/(2 · df)` with the MR `df`; only the fallback withou
    - Each spectroscopy point is a `QubitSpecSliceFF` acquisition over ±`SpecSpan`
      around the qubit centre.
    - **Strategy A** (when `cd_period_mv` is known): if the first spectrum shows two
-     peaks separated by ≥ `df`, jump **half a period** from the current V, then take
-     one more spectrum. Typically 1–2 acquisitions.
+     peaks separated by ≥ `df`, jump **half a splitting period** (`cd_period_mv`/2) from
+     the current V, from near a maximum of S to near its zero, then take one more
+     spectrum. Typically 1–2 acquisitions.
    - **Strategy B** (fallback): walk in `dV` steps between `voltage_min` and
      `voltage_max`, measuring each voltage once (one pass of the range; at most
      `max_voltage_tries` steps), tracking the minimum separation. Return to the best
@@ -174,7 +178,7 @@ Legacy `ModifiedRamsey_Control_params` keys. Defaults are the CSTQ03 runner valu
 | Key | Default | Units | Meaning |
 |---|---|---|---|
 | `cd_max_mhz` | 0.682 | MHz | Peak charge dispersion of the model (the sweet-spot search). Sets tau and the Ramsey `df` only on the fallback path without `ModifiedRamsey_params`; with them (the runner path) both come from the MR dict. Required. |
-| `cd_period_mv` | 4.37 | mV | Model period T. Enables Strategy A. Required (read with `[]`). |
+| `cd_period_mv` | 4.37 | mV | Splitting period P. Enables Strategy A. Required (read with `[]`). |
 | `sweet_spot_max_df_mhz` | 0.1 | MHz | Accept the sweet spot if the separation is below this (or a single peak). |
 | `df` | 0.5 | MHz | Separation that triggers the Strategy-A half-period jump. |
 | `dV` | 0.0005 | V | Strategy-B step. |
@@ -322,16 +326,17 @@ Diagnostics (plots and the `diagnostic_only` npz keys; no null distribution):
 
 - Charge-dispersion model parameters `cd_max_mhz = 0.682 MHz`, `cd_period_mv =
   4.37 mV`. They come from an independent calibration; the device and date are not
-  recorded in the code. [charge_sweep](charge_sweep.md#doublet-splitting-fit) now fits
-  both from the doublet splitting vs bias, in this T convention (it reports T_S = T/2 as
-  well). It needs a grid finer than the runner's 5 mV, and its values are not written
-  back.
+  recorded in the code, nor is whether 4.37 mV was the splitting period or the 2e period
+  ([charge period](../concepts/charge_period.md#history)).
+  [charge_sweep](charge_sweep.md#doublet-splitting-fit) now fits both from the doublet
+  splitting vs bias, in the convention used here (`fit_cd_period_mv` is P). It needs a grid
+  finer than the runner's 5 mV, and its values are not written back.
 - CSTQ03 Q2, 2026-08-04: the measured doublet splitting df = 2.7 MHz is 4× this
   `cd_max_mhz`. Either the fit is stale, or that doublet is not charge parity (see
   [modified_ramsey](modified_ramsey.md#findings--notes)).
 - Runner note, undated: `start_voltage = 0.0059 V` "worked for good T2R", i.e. a
-  charge-insensitive point. Under the model, the maxima sit a quarter period
-  (~1.09 mV) away from a sweet spot.
+  charge-insensitive point. Under the model, the maxima sit half a splitting period
+  (~2.19 mV for P = 4.37 mV) away from a sweet spot.
 - History: older runner comments said "tau is computed from S1 (the separation at
   V1)", "f_ge from two-tone at V_sweet" and "either way the Ramsey still runs". The
   code took tau = 1/(2·`cd_max_mhz`) (since F41 only on the fallback path without
@@ -385,10 +390,12 @@ Diagnostics (plots and the `diagnostic_only` npz keys; no null distribution):
   closer than its 0.10 MHz minimum separation, so `sep < 0.1 MHz` is effectively
   unreachable for a two-peak spectrum. Acceptance in practice comes only from a
   single peak.
-- **Half-period jump vs the model.** As written, S(V) = cd_max·|cos(2π(V−V0)/T)|
-  repeats every T/2, so a jump of T/2 lands where S is unchanged. Zeros are a
-  quarter period from maxima. If Strategy A never converges, this is the likely
-  reason. Which of the model or the jump is intended is not documented.
+- **Half-period jump vs the model (resolved 2026-11-29).** The model used to be written
+  cd_max·|cos(2π(V−V0)/T)|, under which a jump of T/2 lands where S is unchanged. The
+  convention is now that `cd_period_mv` is the splitting period P, so the jump of P/2 goes
+  from a maximum to a zero, as intended ([charge period](../concepts/charge_period.md)). A
+  device value must be the splitting period for the jump to work; a value that is really the
+  2e period jumps to an equal splitting.
 - Strategy A drops the pre-jump voltage from best-tracking. If the jump makes things
   worse, the search cannot return to the starting voltage.
 - The step mutates the caller's parameter dict (`setdefault` of the hysteresis keys).

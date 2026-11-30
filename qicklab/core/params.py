@@ -222,10 +222,12 @@ _DEVICE = (
     ("ParityParams.f_upper_mhz", "MHz", "UPPER parity branch (not the doublet centre)", "core",
      "recipes.modified_ramsey recipes.charge_dispersion_quasicw recipes.zero_span_parity",
      "symmetric_ramsey needs it; the lower branch is f_upper - df"),
-    ("ParityParams.cd_max_mhz", "MHz", "peak charge dispersion of S(V) = cd_max |cos(2 pi "
-     "(V - V0) / T)|", "core", "recipes.modified_ramsey_control", ""),
-    ("ParityParams.cd_period_mv", "mV", "period T of that fit, in mV of yoko voltage", "core",
-     "recipes.modified_ramsey_control recipes.charge_sweep recipes.auto_coherence", ""),
+    ("ParityParams.cd_max_mhz", "MHz", "peak doublet splitting of S(V) = cd_max |cos(pi "
+     "(V - V0) / cd_period_mv)|", "core", "recipes.modified_ramsey_control", ""),
+    ("ParityParams.cd_period_mv", "mV", "period of the doublet splitting S(V) in yoko voltage "
+     "(one e of gate charge; each branch repeats every 2x this)", "core",
+     "recipes.modified_ramsey_control recipes.charge_sweep recipes.auto_coherence",
+     "docs/concepts/charge_period.md"),
     ("ParityParams.p_e_state0", "1", "Ramsey mapping P(e | parity state 0)", "core",
      "recipes.modified_ramsey recipes.modified_ramsey_control", ""),
     ("ParityParams.p_e_state1", "1", "Ramsey mapping P(e | parity state 1)", "core",
@@ -571,7 +573,7 @@ _AC = {
     "ss_voltage_min":         ("V", "lower end of the sweet-spot search window"),
     "ss_voltage_max":         ("V", "upper end of the sweet-spot search window"),
     "ss_max_tries":           ("1", "search attempts before giving up"),
-    "cd_period_mv":           ("mV", "charge-dispersion period; enables the half-period step",
+    "cd_period_mv":           ("mV", "splitting period; enables the half-period step",
                                "runs", "None: Qubit.parity.cd_period_mv, else no half-period "
                                "step"),
     "calibrate_qubit_freq":   ("flag", "re-centre f_ge on a two-tone spec before the Rabi"),
@@ -878,7 +880,8 @@ _recipe("undriven_single_shot",
                              "one, four-blob pair test, four-state HMM"),
     "pi_reference_freq":    ("MHz", "frequency of the reference pi pulse", "experiments",
                              "None: the device f_ge"),
-    "charge_period_v":      ("V", "expected 2e period of the charge bias; the splitting-vs-"
+    "charge_period_v":      ("V", "expected 2e period of the charge bias, twice the splitting "
+                             "period (2 x Qubit.parity.cd_period_mv / 1000); the splitting-vs-"
                              "bias fit is checked against it", "analysis",
                              "None: period fitted freely; needs charge_sweep"),
     "parity_hmm_max_pairs": ("shots", "reps (undriven + pi shot pairs) fed to the "
@@ -1020,7 +1023,7 @@ _recipe("modified_ramsey_control",
     "qubit_length":          ("us", "search-spectroscopy pulse length"),
     "cd_max_mhz":            ("MHz", "peak charge dispersion of S(V)", "runs",
                               "None: Qubit.parity.cd_max_mhz (raises without it)"),
-    "cd_period_mv":          ("mV", "charge-dispersion period", "runs",
+    "cd_period_mv":          ("mV", "splitting period (the half-period step is half of it)", "runs",
                               "None: Qubit.parity.cd_period_mv (raises without it)"),
     "sweet_spot_max_df_mhz": ("MHz", "sweet spot accepted when the doublet separation is "
                               "below this (or a single peak)", "runs",
@@ -1073,7 +1076,7 @@ _recipe("charge_dispersion_ramsey", "df relax_delay repetitions", own={
 }, inherit={"repetitions": ("session:coherence", "repetitions")})
 _recipe("charge_sweep",
         "reps rounds gauss sigma gain min_sep_mhz fit_window_mhz prominent_ratio cd_period_mv",
-        own={"cd_period_mv": ("mV", "dispersion period for the grid-sampling check", "runs",
+        own={"cd_period_mv": ("mV", "splitting period for the grid-sampling check", "runs",
                               "None: Qubit.parity.cd_period_mv, else unchecked")},
         inherit=_SPEC)
 _recipe("charge_transmission_sweep",

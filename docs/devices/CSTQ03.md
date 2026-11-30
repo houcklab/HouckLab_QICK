@@ -166,8 +166,9 @@ Other undated runner notes:
 | Charge-dispersion period `cd_period_mv` | 4.37 mV of yoko voltage | same calibration |
 | Charge-dispersion doublet | middle 2306.310396, upper 2306.567327, lower 2306.032673 MHz (split 0.5347 MHz) | runner, device and date not recorded; not a frequency of the current table |
 
-Model used by the sweet-spot logic: S(V) = cd_max_mhz * |cos(2 pi (V - V0) / T)|,
-T = cd_period_mv.
+Model used by the sweet-spot logic: S(V) = cd_max_mhz * |cos(pi (V - V0) / P)|,
+P = cd_period_mv, the splitting period ([charge period](../concepts/charge_period.md)). The
+convention the 4.37 mV calibration used is not recorded.
 
 **Unreconciled:** the 2026-08-04 df of 2.7 MHz is about 4x the 0.682 MHz `cd_max_mhz`. Either the
 two describe different qubits/cooldowns, or the 2.7 MHz doublet is not charge parity. Confirm
