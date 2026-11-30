@@ -30,11 +30,16 @@ DEVICE = Device(
             yoko_addr="GPIB1::12::INSTR",
             synth_port="COM5",
             pnax_addr="GPIB0::16::INSTR",
-            pump=(10.7070, -1, 0),  # 2026-10-01 point; recalibrate (docs/experiments/twpa.md)
-            bias_ua=13,  # set after this cooldown's flux_sweep
+            # 2026-11-30 rough optimum on this path (set_pump 02:38): +9.1 dB band mean over
+            # 6.8-7.7 GHz (gain_compare 02:31, resolved trace 02:49); was (10.7070, -1, 0)
+            pump=(10.6883, -5, 0),
+            bias_ua=18,  # YOKO read-back in every 2026-11-30 run; was 13
         ),
     ),
     # 2026-10-29: all values below are the 2026-10-01 CSTQ03 ones, not measured on this sample
+    # 2026-11-30: readout freqs = low-power resonator dips of the resolved PNA-X trace
+    # TWPA_calibration/20261130_024922_nucell_resolved_s21.npz (-25 dBm, 100 kHz grid), 3.4-7.2 MHz
+    # below the earlier values (kept in the comments); re-centre on each qubit's transmission_fit
     qubits={
         # before He: freqs += 0.3 (300 kHz) --> went down by 0.3 after the He
         1: Qubit(
@@ -45,13 +50,13 @@ DEVICE = Device(
             # (23000 plays ~30 deg). Re-run a Rabi before relying on the pi reference.
             gain=23000,
             sigma=0.6,
-            readout=Readout(freq=6841.5, gain=3000),
+            readout=Readout(freq=6838.1, gain=3000),  # was 6841.5 (helium-era USS point)
         ),
         2: Qubit(
             freq=3755,
             gain=3800,
             sigma=0.2,
-            readout=Readout(freq=7511.3, gain=1500),
+            readout=Readout(freq=7504.6, gain=1500),  # was 7511.3
         ),
         3: Qubit(
             freq=2512,
@@ -60,7 +65,7 @@ DEVICE = Device(
             # ss_window 150 us (2026-11-05): USS parity d ~0.8 sigma at 15 us, ~sqrt(10) more
             # here; 150.3 us tone = 64.6k of the 65535-cycle limit at 430.08 MHz (200 us fails)
             readout=Readout(
-                freq=6967.95,
+                freq=6962.7,  # was 6967.95
                 gain=1500,
                 # ss_window=ReadoutWindow(length_us=45, adc_offset_us=0.3),
             ),
@@ -69,19 +74,19 @@ DEVICE = Device(
             freq=3826.5,
             gain=4900,
             sigma=0.1,
-            readout=Readout(freq=7651.2, gain=1200),
+            readout=Readout(freq=7644.0, gain=1200),  # was 7651.2
         ),
         5: Qubit(
             freq=2382.84,
             gain=4200,
             sigma=0.2,
-            readout=Readout(freq=7146.7, gain=1500),
+            readout=Readout(freq=7142.1, gain=1500),  # was 7146.7
         ),
         6: Qubit(
             freq=3162,
             gain=8000,
             sigma=0.04,
-            readout=Readout(freq=7334.0, gain=1000),
+            readout=Readout(freq=7328.4, gain=1000),  # was 7334.0
         ),
     },
 )
