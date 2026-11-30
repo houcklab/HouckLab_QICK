@@ -32,6 +32,7 @@ from qicklab.core.session import (
     run_qubit_loop,
     run_step,
 )
+from qicklab.hardware.yoko import ChargeLineError, ramp_to
 from qicklab.runs import groups as G
 from qicklab.runs import recipes as R
 from tests.regression import capture
@@ -422,6 +423,62 @@ def test_run_qubit_loop_stops_when_a_whole_cycle_fails(fake_board, device):
     with pytest.raises(RuntimeError, match="every visit of cycle 1 failed"):
         run_qubit_loop(Session(device, 5, 5), [Step("probe", fn, "A")], (1, 3), cycles=None)
     assert seen == [1, 3]
+
+
+def test_run_qubit_loop_stops_when_the_charge_line_misbehaves(fake_board, device, capsys):
+    seen = []
+
+    def fn(ctx):
+        seen.append(ctx.Qubit_Readout)
+        if ctx.Qubit_Readout == 1:
+            raise ChargeLineError("yoko level reads 1.2 V after ramping to 1.5 V")
+
+    with pytest.raises(ChargeLineError, match="reads 1.2 V"):
+        run_qubit_loop(Session(device, 5, 5), [Step("probe", fn, "A")], (1, 3), cycles=2)
+    assert seen == [1]  # Q3 never ran: it would bias through the same source
+    assert fakes.STATE.yoko[-1] == "CLOSE"
+    assert "charge-line source misbehaved" in capsys.readouterr().out
+
+
+def test_run_qubit_loop_stops_on_a_failed_bias_restore_after_a_step_error(fake_board, device):
+    # a step fails, then its finally-restore fails: the restore's ChargeLineError propagates
+    # with the step's error as context, and the reverse order also stops the loop
+    seen = []
+
+    def restore_fails(ctx):
+        seen.append(ctx.Qubit_Readout)
+        try:
+            raise ValueError("fit broke")
+        finally:
+            raise ChargeLineError("restore did not land")
+
+    def step_fails_after_charge_error(ctx):
+        seen.append(ctx.Qubit_Readout)
+        try:
+            raise ChargeLineError("park did not land")
+        finally:
+            raise OSError("VISA timeout while ramping home")
+
+    for fn in (restore_fails, step_fails_after_charge_error):
+        seen.clear()
+        with pytest.raises(Exception):
+            run_qubit_loop(Session(device, 5, 5), [Step("probe", fn, "A")], (1, 3), cycles=1)
+        assert seen == [1], fn.__name__
+
+
+def test_ramp_to_raises_charge_line_error_on_a_clipped_setpoint():
+    class Clipped:
+        level = 0.0
+
+        def query(self, cmd):
+            return str(self.level)
+
+        def write(self, cmd):
+            self.level = min(float(cmd.split()[-1]), 1.2)  # the 1 V range clips at 1.2 V
+
+    with pytest.raises(ChargeLineError, match="reads 1.2 V after ramping to 1.5 V"):
+        ramp_to(Clipped(), 1.5, step=0.5, delay=0)
+    assert issubclass(ChargeLineError, RuntimeError)  # callers catching RuntimeError still do
 
 
 def test_run_qubit_loop_ctrl_c_still_stops_it(fake_board, device):

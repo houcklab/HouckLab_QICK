@@ -312,8 +312,18 @@ against the device before anything runs. The other session fields (bias, groups)
 for every qubit, and so is every step's parameters. A step that raises an error ends that
 visit only: the traceback and one `Q<n> FAILED <time>: <error>` line are printed, the yoko is
 closed and the loop goes on to the next qubit (a summary `cycle <k> done, failed: [...]` line
-follows the round). If every visit of a round fails (the board or the yoko is gone), the loop
-raises `RuntimeError` rather than spin. Ctrl-C still stops it at once.
+follows the round). The next visit's connect re-opens the yoko and ramps it to `bias_v` with a
+read-back check, so a visit that failed with the bias somewhere else (a charge park, a ramp cut
+short) is put back before the next qubit runs, or that connect fails. If every visit of a round
+fails (the board or the yoko is gone), the loop raises `RuntimeError` rather than spin. Ctrl-C
+still stops it at once.
+
+One kind of failure stops the loop at once instead: a `ChargeLineError`
+(`qicklab.hardware.yoko`), raised when the charge-line source refuses to open as a voltage
+source (found sourcing current with its output on) or does not read back the setpoint just
+written (clipped by its range). Going on to the next qubit would drive the same source, so the
+loop prints why and re-raises. This also holds when the `ChargeLineError` comes from a step's
+cleanup (the bias restore after a charge park) or is the context of the error that ends the visit.
 
 Return values are not kept, so a loop that runs overnight does not fill the RAM; every step saves
 its own files. In the runner, set `LOOP_QUBITS` (and `LOOP_CYCLES`, `None` = until Ctrl-C) to

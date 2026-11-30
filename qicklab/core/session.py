@@ -28,6 +28,7 @@ from qicklab.core.config import rebuild_singleshot_config
 from qicklab.core.context import build_context
 from qicklab.core.experiment import ExperimentClass
 from qicklab.hardware import yoko as yoko_module
+from qicklab.hardware.yoko import ChargeLineError
 
 # session-wide parameter groups (qicklab.runs.groups), shared by every step that names them
 GROUPS = ("transmission", "spec", "charge", "tones", "coherence", "echo", "single_shot")
@@ -453,10 +454,13 @@ def run_qubit_loop(session, plan, qubits, cycles=None, dry_run=False):
     """Run the whole PLAN on each of `qubits` in turn (readout = pulse = q), the round `cycles` times.
 
     One visit is `run(session with qubit_readout = qubit_pulse = q, plan)`: a fresh connect
-    (yoko ramped back to session.bias_v, regime A, the device's numbers for q), every step,
-    yoko closed. A visit that raises an Exception is logged (traceback + one FAILED line) and
-    the loop goes on to the next qubit; a round in which every visit failed (board or yoko
-    gone) raises RuntimeError instead of spinning. cycles=None repeats the round until Ctrl-C.
+    (yoko re-opened and ramped back to session.bias_v with a read-back check, regime A, the
+    device's numbers for q), every step, yoko closed. A visit that raises an Exception is
+    logged (traceback + one FAILED line) and the loop goes on to the next qubit, whose connect
+    re-establishes the bias or fails; a round in which every visit failed (board or yoko gone)
+    raises RuntimeError instead of spinning. A ChargeLineError anywhere in the failure (the
+    charge source refused, or did not land on a setpoint) stops the loop at once: the next
+    visit would bias through the same source. cycles=None repeats the round until Ctrl-C.
     Results are not kept (a long loop of undriven shots would fill the RAM); every step saves
     its own files. dry_run=True
     dry-runs the plan once per qubit and returns {q: report}.
@@ -488,6 +492,13 @@ def run_qubit_loop(session, plan, qubits, cycles=None, dry_run=False):
                 run(s, plan)
             except Exception as err:
                 traceback.print_exc()
+                if _charge_line_error(err) is not None:
+                    print(
+                        f"[session] qubit loop: cycle {cycle}, Q{q}: the charge-line source "
+                        f"misbehaved ({_charge_line_error(err)!r}); stopping the loop "
+                        f"{time.strftime('%Y-%m-%d %H:%M:%S')}"
+                    )
+                    raise
                 failed.append(q)
                 print(
                     f"[session] qubit loop: cycle {cycle}, Q{q} FAILED "
@@ -500,6 +511,21 @@ def run_qubit_loop(session, plan, qubits, cycles=None, dry_run=False):
             )
         if failed:
             print(f"[session] qubit loop: cycle {cycle} done, failed: {failed}")
+
+
+def _charge_line_error(err):
+    """The ChargeLineError in `err`'s cause / context chain, or None.
+
+    A step's error can be followed by a failed bias restore in a `finally` (then the restore's
+    error carries the step's as context), or the reverse; either one stops run_qubit_loop.
+    """
+    seen = set()
+    while err is not None and id(err) not in seen:
+        if isinstance(err, ChargeLineError):
+            return err
+        seen.add(id(err))
+        err = err.__cause__ or err.__context__
+    return None
 
 
 # --------------------------------------------------------------------------------------------

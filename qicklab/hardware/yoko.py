@@ -18,6 +18,15 @@ LEVEL_READBACK_TOL_V = 1e-4
 _LAST_LEVELS = {}
 
 
+class ChargeLineError(RuntimeError):
+    """The charge-line source is not doing what the code set: it refused to open as a voltage
+    source (found sourcing current with its output on), or its level does not read back as the
+    setpoint just written (clipped by the active range, or rounded by a coarse one).
+
+    Unlike a failed fit or a dropped call, retrying with another qubit drives the same source,
+    so qicklab.core.session.run_qubit_loop stops on it instead of going on to the next visit."""
+
+
 def _note_level(source, yoko, unit, setpoint, readback):
     _LAST_LEVELS[source] = {
         "address": getattr(yoko, "resource_name", None),
@@ -60,8 +69,9 @@ def _func(reply):
 def ramp_to(yoko, target, step=0.001, delay=0.01):
     """Ramp the voltage setpoint to `target` in `step` V every `delay` s, then verify the level.
 
-    Rejects |target| > 10 V (both signs). Raises RuntimeError if the read-back level differs from
-    `target` by more than LEVEL_READBACK_TOL_V (e.g. the setpoint was clipped by the active range)."""
+    Rejects |target| > 10 V (both signs). Raises ChargeLineError (a RuntimeError) if the
+    read-back level differs from `target` by more than LEVEL_READBACK_TOL_V (e.g. the setpoint
+    was clipped by the active range)."""
     if abs(target) > CHARGE_V_LIMIT:  # docs/hardware.md#charge-bias-yoko
         raise ValueError(
             f"|target| = {abs(target)} V exceeds the {CHARGE_V_LIMIT:g} V charge-line limit"
@@ -75,7 +85,7 @@ def ramp_to(yoko, target, step=0.001, delay=0.01):
     landed = float(yoko.query(":SOUR:LEV?"))
     _note_level("charge_yoko", yoko, "V", target, landed)
     if abs(landed - target) > LEVEL_READBACK_TOL_V:
-        raise RuntimeError(
+        raise ChargeLineError(
             f"yoko level reads {landed} V after ramping to {target} V "
             "(setpoint clipped by the active range, or rounded by a coarse one: the 30 V range "
             "resolves only 1 mV)"
@@ -86,7 +96,7 @@ def open_charge_yoko(rm, address, start_voltage):
     """Open the charge-line GS200 in voltage mode with its output on, without stepping the output.
 
     Refuses the TWPA source address, and a source found in current mode with its output on (it is
-    biasing something else). Output OFF: selects VOLT, sets the level to 0 and turns the output on
+    biasing something else: ChargeLineError). Output OFF: selects VOLT, sets the level to 0 and turns the output on
     (ramp_to then ramps from 0). Output ON in VOLT: leaves the level alone (ramp_to ramps from it).
     Raises if |start_voltage| exceeds the active voltage range, or if that range is above 10 V
     (the 30 V range resolves 1 mV, coarser than ramp_to's read-back tolerance); never changes it.
@@ -102,7 +112,7 @@ def open_charge_yoko(rm, address, start_voltage):
             f"[charge yoko] {address}: function {func}, output {'ON' if on else 'OFF'}, setpoint {stored}"
         )
         if func == "CURR" and on:
-            raise RuntimeError(
+            raise ChargeLineError(
                 f"{address} is sourcing current with its output ON; refusing to switch it to "
                 "voltage mode (wrong address? the TWPA bias source?)"
             )
