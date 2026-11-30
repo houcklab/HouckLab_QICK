@@ -280,6 +280,67 @@ def test_no_qualified_point_means_no_recommendation(board, tmp_path, monkeypatch
     assert "no recommendation" in out and "device file:" not in out
 
 
+def _report_payload(w_new, w_ref=0.50, slow_new=0.70, slow_ref=0.70):
+    """A finished map with one sweep-qualified candidate (resolved blobs, parity-like, passes the
+    sweep's back-action screen) and an A/B/A confirmation with the given statistics."""
+    return {
+        "ref_sep_sigma": np.array([4.0, 4.0]),
+        "n_charge_scans": 2,
+        "sep_sigma_mat": np.full((1, 1), 4.5),
+        "parity_like_mat": np.ones((1, 1), bool),
+        "backaction_ok_mat": np.ones((1, 1), bool),
+        "contrast_best_freq": F_OPT,
+        "contrast_best_gain": G_OPT,
+        "best_freq": F_OPT,
+        "best_gain": G_OPT,
+        "objective": "separation relative to the reference",
+        "best_objective": 1.8,
+        "best_objective_err": 0.1,
+        "best_sep_sigma": 4.5,
+        "tied_mask": np.ones((1, 1), bool),
+        "confirm_done": True,
+        "confirm_new_sep_sigma": np.array([4.4, 4.5]),
+        "confirm_ref_sep_sigma": 2.5,
+        "confirm_ref_voltage": 0.003,
+        "confirm_gain_factor": 1.8,
+        "confirm_new_spacing_iq": np.array([0.4, 0.4]),
+        "confirm_ref_spacing_iq": 0.3,
+        "confirm_new_blob_sigma_iq": np.array([0.1, 0.1]),
+        "confirm_ref_blob_sigma_iq": 0.1,
+        "confirm_new_w_minor": np.array([w_new, w_new]),
+        "confirm_ref_w_minor": w_ref,
+        "confirm_new_slow_fraction": np.array([slow_new, slow_new]),
+        "confirm_ref_slow_fraction": slow_ref,
+    }
+
+
+def _run_report(payload):
+    exp = object.__new__(uro.UndrivenReadoutOptimize)  # _report needs only the plan and the edges
+    exp.plan = {"ref_freq": F_REF, "ref_gain": G_REF}
+    exp._edges = []
+    exp._report(payload)
+
+
+def test_report_withholds_the_setting_when_the_confirmation_fails(capsys):
+    """A candidate that passes the sweep but whose A/B/A confirmation moves the minority weight
+    (0.20 vs 0.50) is rejected for rate measurements: no copy-ready device-file line. The
+    measured sweep optimum stays in the payload for analysis."""
+    d = _report_payload(w_new=0.20)
+    _run_report(d)
+    out = capsys.readouterr().out
+    assert "device file:" not in out and "Readout(" not in out
+    assert "FAILS the screen" in out and "do not use this readout for rate measurements" in out
+    assert "REJECTED" in out and "measured sweep optimum" in out
+    assert d["best_freq"] == F_OPT and d["best_gain"] == G_OPT  # kept for analysis
+
+
+def test_report_prints_the_setting_when_the_confirmation_passes(capsys):
+    _run_report(_report_payload(w_new=0.48))
+    out = capsys.readouterr().out
+    assert "passes the screen" in out and "REJECTED" not in out
+    assert f"device file: readout=Readout(freq={F_OPT:.4f}, gain={G_OPT})" in out
+
+
 def test_without_charge_scan_the_yoko_is_not_needed(board, tmp_path):
     board.v0 = board.yoko.level = 0.0  # session bias already at the best charge
     data = single_shot.run_undriven_readout_optimize(

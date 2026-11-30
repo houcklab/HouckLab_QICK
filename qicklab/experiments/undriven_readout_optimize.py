@@ -472,6 +472,7 @@ class UndrivenReadoutOptimize(ExperimentClass):
                 f"  WARNING: on the edge of the {' and '.join(self._edges)} range: extend the "
                 "sweep if the map still rises toward it"
             )
+        rejected = False
         if d["confirm_done"]:
             new, ref = d["confirm_new_sep_sigma"], d["confirm_ref_sep_sigma"]
             v = d["confirm_ref_voltage"]
@@ -493,6 +494,14 @@ class UndrivenReadoutOptimize(ExperimentClass):
                 f"{s_ref:.2f}: {'passes' if same else 'FAILS'} the screen"
                 + ("" if same else " (do not use this readout for rate measurements)")
             )
+            rejected = not same
+        if rejected:
+            print(
+                f"  REJECTED for rate measurements: no device-file line. The measured sweep "
+                f"optimum ({d['best_freq']:.4f} MHz, gain {int(d['best_gain'])}) stays in the "
+                "saved data for analysis only"
+            )
+            return
         print(
             f"  device file: readout=Readout(freq={d['best_freq']:.4f}, gain={int(d['best_gain'])})"
         )
