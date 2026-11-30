@@ -2,6 +2,7 @@
 
     python -m runners.CSTQ03_nucell_fab2026_10_session              # on the fridge
     python -m runners.CSTQ03_nucell_fab2026_10_session --dry-run    # fake board, keeps nothing
+    python -m runners.CSTQ03_nucell_fab2026_10_session --stage 1    # one FINAL_STAGES stage (3b)
 
 Device numbers: devices/CSTQ03_nucell_fab2026_10.py (carried over, not yet measured on this
 sample). STEP holds every step with the 2026-10-01 CSTQ03 runner's values
@@ -35,6 +36,8 @@ SESSION = Session(
     ),
     coherence=G.coherence(repetitions=1000),
     echo=G.echo(repetitions=3000),
+    # charge_sweep grid [V]: 0-9 mV in 0.5 mV steps (19 biases), > one Q1 period (7.6-8.3 mV)
+    charge=G.charge_range(voltage_start=0.0, voltage_end=0.0095, voltage_step=0.0005),
 )
 
 # ── 2. STEP: every step, the 2026-10-01 runner's values ─────────────────────
@@ -160,7 +163,6 @@ STEP = {
         average_shots=1,  # consecutive shots averaged per time-series point (1 = off)
         bin_sizes=(1, 2, 4, 8, 16, 32, 64),  # [shots] rate-vs-averaging sweep
         charge_sweep=False,  # True: one acquisition per bias of the voltage grid below
-       
         # charge tracking: a sweep over the grid below, then park at the best-separated bias
         charge_park_every=5,  # passes per tracking sweep (None: off, fixed at SESSION.bias_v)
         charge_park_shots=100_000,  # shots per bias of the tracking sweep (~3% of a visit)
@@ -168,7 +170,6 @@ STEP = {
         voltage_end=0.008,  # [V] ~7.8 mV period (2026-11-05 nucell notes)
         voltage_step=0.0005,  # [V] 16 biases, <= period / 8
         charge_settle_s=1.0,  # [s] wait after each bias ramp
-
         # passes per qubit visit (RAM: ~720 MB each at 1e7 shots, held until the visit ends);
         # the qubit loop (section 4) does the repeating, one tracking sweep per visit
         repeat=1_000_000,
@@ -256,6 +257,121 @@ PLAN = [
     # STEP["modified_ramsey"],  # Q6 fixed-tau parity record (regime A), short diagnostic records
 ]
 
+# ── 3b. END-OF-COOLDOWN STAGES (2026-11-30): nucell characterization before the warm-up ──
+# The chip will not be cooled again: f01, E_C and coherence of Q1 (and Q6, Q3) are now or never.
+# TWPA pump OFF (not recalibrated for this path), so averaged readout only. The device readout
+# of Q1 (6841.5 MHz, gain 3000) is the helium-era USS point, where the g/e contrast is about the
+# parity contrast (18 Nov). One stage per run, each on the go-ahead:
+#   python -m runners.CSTQ03_nucell_fab2026_10_session --stage 1 [--dry-run]
+# Paste each stage's results into the device file before the next stage: stages 2-4 read Q1's
+# freq / sigma / pi gain from it, and their sweep ranges are refilled from the earlier stages.
+FINAL_STAGES = {
+    # resonators after the rewiring (dip, depth, helium shift); about a minute per qubit
+    "0": ((1, 6, 3), [R.transmission_fit()]),
+    # Q1: is there a coherent line near 2993 MHz, and how strong is the drive? (3 Nov Rabi:
+    # pi ~23000-28000 at sigma 0.6, ~50x Q6's pulse area, only a first plateau)
+    "1": (
+        (1,),
+        [
+            # wide search, 20-us const drive, +-60 MHz in 0.2 MHz steps, ~2 min
+            R.two_tone_spec(
+                gain=3000,
+                qubit_length=20,
+                spec_span=60,
+                spec_num_points=601,
+                reps=20,
+                rounds=5,
+                relax_delay=2000,
+            ),
+            # gain grid +-10 MHz in 0.05 MHz steps, ~7 min: line width vs gain (saturation fit)
+            # sets the drive strength, hence the Rabi range of stage 2
+            R.spec_gain_length_sweep(
+                sweep_lengths=(20,),
+                sweep_gains=(100, 300, 1000, 3000, 10000),
+                spec_span=10,
+                spec_num_points=401,
+                reps=20,
+                rounds=5,
+                relax_delay=2000,
+            ),
+        ],
+    ),
+    # Q1 Rabi at the device freq / sigma (0.6 us), 0-32000 in steps of 200, ~1 min
+    "2": (
+        (1,),
+        [
+            R.amplitude_rabi(
+                max_gain=32000,
+                number_of_steps=161,
+                reps=20,
+                rounds=10,
+                relax_delay=1500,
+                fit=True,
+            )
+        ],
+    ),
+    # Q1 coherence with the stage-2 pi: T1 0-1000 us, T2R 0-15 us (f_virt 1 MHz), echo 0-40 us;
+    # 3 back-to-back runs (the SESSION coherence group's 1000 would loop), ~4 min each
+    "3": (
+        (1,),
+        [
+            R.t1_t2r_t2e(
+                repetitions=3,
+                t1_step=10,
+                t1_expts=100,
+                t2_step=0.1,
+                t2_expts=150,
+                f_virt_mhz=1.0,
+                relax_delay=1500,
+                t2e_max_us=40,
+                t2e_expts=81,
+                t2e_relax_delay=1500,
+            )
+        ],
+    ),
+    # Q1 charge dispersion: spectroscopy at each bias of the SESSION charge grid (0-9 mV) +
+    # splitting fit, ~16 min (offset-charge jumps ~3/h: run it twice). Gain from stage 1.
+    "4": ((1,), [R.charge_sweep(reps=20, rounds=5, gain=1000)]),
+    # Q6: line at 3162 MHz (zone 1) and drive strength, then Rabi at the device sigma (0.04 us)
+    "5": (
+        (6,),
+        [
+            R.spec_gain_length_sweep(
+                sweep_lengths=(20,),
+                sweep_gains=(10, 30, 100, 300),
+                spec_span=5,
+                spec_num_points=201,
+                reps=20,
+                rounds=5,
+                relax_delay=2000,
+            ),
+            R.amplitude_rabi(
+                max_gain=16000,
+                number_of_steps=101,
+                reps=20,
+                rounds=10,
+                relax_delay=1500,
+                fit=True,
+            ),
+        ],
+    ),
+    # Q3 (optional): search 2212-2812 MHz around the extrapolated 2470, 0.5 MHz steps, ~4 min
+    "6": (
+        (3,),
+        [
+            R.two_tone_spec(
+                gain=300,
+                qubit_length=20,
+                spec_span=300,
+                spec_num_points=1201,
+                reps=20,
+                rounds=5,
+                relax_delay=2000,
+            )
+        ],
+    ),
+}
+
 
 # ── 4. QUBIT LOOP (optional): the whole PLAN on each qubit in turn, round after round ──
 # Set LOOP_QUBITS to e.g. (1, 2, 3, 4): PLAN runs on Q1 (readout = pulse = Q1), then Q2, ...,
@@ -303,9 +419,24 @@ def run_bias_sweep(session, plan, voltages, settle_s=0.0, passes=1, dry_run=Fals
                 ctx.yoko.close()
 
 
+def final_stage(argv):
+    """(qubits, plan) of FINAL_STAGES[N] for `--stage N` in argv, else None."""
+    if "--stage" not in argv:
+        return None
+    i = argv.index("--stage") + 1
+    key = argv[i] if i < len(argv) else None
+    if key not in FINAL_STAGES:
+        raise SystemExit(f"--stage {key}: choose one of {', '.join(FINAL_STAGES)}")
+    return FINAL_STAGES[key]
+
+
 if __name__ == "__main__":
     dry = "--dry-run" in sys.argv[1:]
-    if BIAS_SWEEP_V:
+    stage = final_stage(sys.argv[1:])
+    if stage is not None:
+        qubits, plan = stage
+        run_qubit_loop(SESSION, plan, qubits, cycles=1, dry_run=dry)
+    elif BIAS_SWEEP_V:
         run_bias_sweep(SESSION, PLAN, BIAS_SWEEP_V, BIAS_SETTLE_S, BIAS_PASSES, dry_run=dry)
     elif LOOP_QUBITS:
         run_qubit_loop(SESSION, PLAN, LOOP_QUBITS, cycles=LOOP_CYCLES, dry_run=dry)
