@@ -7,8 +7,11 @@ map is taken and that scales every point's separation alike, so a reference poin
 readout frequency and gain) is re-measured every `ref_every` points and the map is divided by it,
 interpolated in time; when the reference falls below `repark_below` of its best since the last
 park, the charge scan runs again. The recommendation is the argmax of the 3x3-smoothed relative
-map over the parity-like points; a charge scan there and an A/B/A comparison with the reference
-close the run. Nothing is written back. docs/experiments/undriven_readout_optimize.md
+map over the points that are parity-like (slow_fraction) and pass the back-action screen (minority
+weight and slow fraction as the reference sees them, uss_readout.backaction_ok); with none, there
+is no recommendation, and the unscreened contrast optimum is reported beside it for information.
+A charge scan at the recommendation and an A/B/A comparison with the reference close the run.
+Nothing is written back. docs/experiments/undriven_readout_optimize.md
 """
 
 import time
@@ -18,8 +21,12 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 from qicklab.analysis.uss_readout import (
+    BACKACTION_MIN_SEP_SIGMA,
+    BACKACTION_SLOW_RATIO_MIN,
+    BACKACTION_W_MINOR_TOL,
     PARITY_LIKE_MIN,
     POINT_SCALARS,
+    backaction_ok,
     interpolate_reference,
     score_uss_point,
 )
@@ -338,11 +345,24 @@ class UndrivenReadoutOptimize(ExperimentClass):
         objective = ratio if relative else g["sep_sigma"]
         objective_err = np.abs(ratio) * rel if relative else g["sep_err"]
         parity_like = np.nan_to_num(g["slow_fraction"], nan=-1.0) >= PARITY_LIKE_MIN
-        masked = np.where(parity_like, objective, np.nan)
-        mask_used = bool(np.any(np.isfinite(masked)))
-        if not mask_used:
-            masked = objective
-        summary = summarize_contrast_map(masked, objective_err, p["gains"], p["freqs"])
+        # back-action screen: the point's parity statistics vs the reference's at the same park
+        ref_w = interpolate_reference(
+            g["t_s"], g["segment"], d["ref_t_s"], d["ref_w_minor"], d["ref_segment"]
+        )
+        ref_slow = interpolate_reference(
+            g["t_s"], g["segment"], d["ref_t_s"], d["ref_slow_fraction"], d["ref_segment"]
+        )
+        screen = backaction_ok(g["w_minor"], g["slow_fraction"], ref_w, ref_slow, g["sep_sigma"])
+        qualified = parity_like & screen
+        # the contrast optimum (parity-like points) and the recommendation (also back-action
+        # screened): argmax of the map smoothed over every point, taken over the eligible ones;
+        # neither falls back to unqualified points
+        contrast = summarize_contrast_map(
+            objective, objective_err, p["gains"], p["freqs"], eligible=parity_like
+        )
+        summary = summarize_contrast_map(
+            objective, objective_err, p["gains"], p["freqs"], eligible=qualified
+        )
         self._edges = contrast_optimum_edges(summary, p["gains"], p["freqs"])
         d.update(
             ref_interp_mat=ref,
@@ -351,7 +371,10 @@ class UndrivenReadoutOptimize(ExperimentClass):
             objective_mat=objective,
             objective_err_mat=objective_err,
             parity_like_mat=parity_like,
-            parity_mask_used=mask_used,
+            ref_w_minor_interp_mat=ref_w,
+            ref_slow_fraction_interp_mat=ref_slow,
+            backaction_ok_mat=screen,
+            qualified_mat=qualified,
             objective_smooth_mat=summary["fid_smooth_mat"],
             tied_mask=summary["tied_mask"],
             best_freq=summary["best_freq"],
@@ -360,14 +383,23 @@ class UndrivenReadoutOptimize(ExperimentClass):
             best_objective_err=summary["best_fid_err"],
             best_objective_smooth=summary["best_fid_smooth"],
             median_objective_err=summary["median_fid_err"],
+            contrast_best_freq=contrast["best_freq"],
+            contrast_best_gain=contrast["best_gain"],
+            contrast_best_objective=contrast["best_fid"],
+            contrast_best_objective_err=contrast["best_fid_err"],
         )
-        best = np.nan
-        if np.isfinite(summary["best_freq"]):
-            r = int(np.flatnonzero(p["gains"] == int(summary["best_gain"]))[0])
-            c = int(np.flatnonzero(p["freqs"] == summary["best_freq"])[0])
-            best = g["sep_sigma"][r, c]
-        d["best_sep_sigma"] = best
+        d["best_sep_sigma"] = self._at(g["sep_sigma"], summary)
+        d["contrast_best_sep_sigma"] = self._at(g["sep_sigma"], contrast)
         return d
+
+    def _at(self, mat, summary):
+        """mat at a summary's best (gain, freq) grid point; NaN without one."""
+        p = self.plan
+        if not np.isfinite(summary["best_freq"]):
+            return np.nan
+        r = int(np.flatnonzero(p["gains"] == int(summary["best_gain"]))[0])
+        c = int(np.flatnonzero(p["freqs"] == summary["best_freq"])[0])
+        return mat[r, c]
 
     def _confirm_payload(self):
         c = self._confirm
@@ -375,7 +407,7 @@ class UndrivenReadoutOptimize(ExperimentClass):
             return {"confirm_done": False}
         out = {"confirm_done": True}
         for key in ("sep_sigma", "sep_err", "spacing_iq", "blob_sigma_iq", "across_sigma_iq",
-                    "voltage"):  # fmt: skip
+                    "voltage", "w_minor", "slow_fraction"):  # fmt: skip
             out[f"confirm_new_{key}"] = np.array([c["new_1"][key], c["new_2"][key]])
             out[f"confirm_ref_{key}"] = c["ref"][key]
         out["confirm_gain_factor"] = float(
@@ -393,24 +425,44 @@ class UndrivenReadoutOptimize(ExperimentClass):
             f"{d['n_charge_scans']} charge scans"
         )
         measured = np.isfinite(d["sep_sigma_mat"])
-        n_out = int(np.sum(measured & ~d["parity_like_mat"]))
-        if not d["parity_mask_used"]:
+        parity_like = np.asarray(d["parity_like_mat"], bool)
+        n_qubit = int(np.sum(measured & ~parity_like))
+        n_backaction = int(np.sum(measured & parity_like & ~np.asarray(d["backaction_ok_mat"])))
+        if n_qubit:
             print(
-                f"  WARNING: no point is parity-like (slow fraction >= {PARITY_LIKE_MIN}; NaN: "
-                "no shot-to-shot correlation at all), so the recommendation uses every point"
+                f"  {n_qubit} point(s) left out as not parity-like (slow fraction < "
+                f"{PARITY_LIKE_MIN}: the split is mostly qubit |g>/|e>; or NaN: no telegraph at "
+                "all); marked x on the relative map"
             )
-        elif n_out:
+        if n_backaction:
             print(
-                f"  {n_out} point(s) left out of the recommendation as not parity-like (slow "
-                f"fraction < {PARITY_LIKE_MIN}: the split is mostly qubit |g>/|e>; or NaN: no "
-                "telegraph at all); marked x on the relative map"
+                f"  {n_backaction} parity-like point(s) left out by the back-action screen "
+                f"(minority weight more than {BACKACTION_W_MINOR_TOL:.2f} from the reference's, "
+                f"or slow fraction below {BACKACTION_SLOW_RATIO_MIN:.2f} of it: that readout "
+                "changes the parity statistics the reference sees; or blobs not resolved, "
+                f"separation < {BACKACTION_MIN_SEP_SIGMA:.1f} sigma, so they cannot show it); "
+                "marked + on the relative map"
+            )
+        if np.isfinite(d["contrast_best_freq"]) and (
+            d["contrast_best_freq"] != d["best_freq"] or d["contrast_best_gain"] != d["best_gain"]
+        ):
+            print(
+                f"  contrast optimum (parity-like points, NOT back-action screened; not for rate "
+                f"measurements): {d['contrast_best_freq']:.4f} MHz, gain "
+                f"{int(d['contrast_best_gain'])}: {d['contrast_best_objective']:.2f} +/- "
+                f"{d['contrast_best_objective_err']:.2f} (separation "
+                f"{d['contrast_best_sep_sigma']:.2f} sigma)"
             )
         if not np.isfinite(d["best_freq"]):
-            print("  no finite point in the map: no recommendation")
+            print(
+                "  no recommendation: no point is both parity-like and passes the back-action "
+                "screen (and nothing falls back to the unqualified points)"
+            )
             return
         print(
-            f"  recommended (argmax of the {SMOOTH_SIZE}x{SMOOTH_SIZE}-smoothed {d['objective']}; "
-            f"NOT written back): {d['best_freq']:.4f} MHz, gain {int(d['best_gain'])}: "
+            f"  recommended (argmax of the {SMOOTH_SIZE}x{SMOOTH_SIZE}-smoothed {d['objective']} "
+            f"over the parity-like, back-action-screened points; NOT written back): "
+            f"{d['best_freq']:.4f} MHz, gain {int(d['best_gain'])}: "
             f"{d['best_objective']:.2f} +/- {d['best_objective_err']:.2f} "
             f"(separation {d['best_sep_sigma']:.2f} sigma); {int(np.sum(d['tied_mask']))} "
             "point(s) tied within one standard error"
@@ -431,6 +483,15 @@ class UndrivenReadoutOptimize(ExperimentClass):
                 f"{np.nanmean(d['confirm_new_spacing_iq']) / d['confirm_ref_spacing_iq']:.2f}, "
                 f"blob width x"
                 f"{np.nanmean(d['confirm_new_blob_sigma_iq']) / d['confirm_ref_blob_sigma_iq']:.2f}"
+            )
+            w_new, w_ref = d["confirm_new_w_minor"], d["confirm_ref_w_minor"]
+            s_new, s_ref = d["confirm_new_slow_fraction"], d["confirm_ref_slow_fraction"]
+            same = bool(np.all(backaction_ok(w_new, s_new, w_ref, s_ref, new)))
+            print(
+                f"  confirm back-action: minority weight {w_new[0]:.2f} / {w_new[1]:.2f} vs "
+                f"reference {w_ref:.2f}, slow fraction {s_new[0]:.2f} / {s_new[1]:.2f} vs "
+                f"{s_ref:.2f}: {'passes' if same else 'FAILS'} the screen"
+                + ("" if same else " (do not use this readout for rate measurements)")
             )
         print(
             f"  device file: readout=Readout(freq={d['best_freq']:.4f}, gain={int(d['best_gain'])})"
@@ -492,16 +553,25 @@ class UndrivenReadoutOptimize(ExperimentClass):
         show(
             axs[0, 1],
             d["objective_mat"],
-            f"{d['objective']}\n(star: recommendation, circle: reference, x: qubit-like)",
+            f"{d['objective']}\n(star: recommendation, open star: contrast optimum, circle: "
+            "reference, x: qubit-like, +: back-action)",
             "relative separation" if "relative" in d["objective"] else "separation (blob sigma)",
         )
         tied = np.asarray(d["tied_mask"], dtype=float)
         if tied.shape[0] > 1 and tied.shape[1] > 1 and 0 < tied.sum() < tied.size:
             axs[0, 1].contour(freqs, gains, tied, levels=[0.5], colors="w", linewidths=1)
-        qubit = np.isfinite(d["sep_sigma_mat"]) & ~np.asarray(d["parity_like_mat"], bool)
+        parity_like = np.asarray(d["parity_like_mat"], bool)
+        measured = np.isfinite(d["sep_sigma_mat"])
+        qubit = measured & ~parity_like
+        perturbing = measured & parity_like & ~np.asarray(d["backaction_ok_mat"], bool)
+        ff, gg = np.meshgrid(freqs, gains)
         if qubit.any():
-            ff, gg = np.meshgrid(freqs, gains)
             axs[0, 1].plot(ff[qubit], gg[qubit], "x", color="0.2", ms=7)
+        if perturbing.any():
+            axs[0, 1].plot(ff[perturbing], gg[perturbing], "+", color="0.2", ms=8)
+        contrast = (float(d["contrast_best_freq"]), float(d["contrast_best_gain"]))
+        if np.isfinite(contrast[0]) and contrast != best:
+            axs[0, 1].plot(*contrast, "*", mfc="none", mec="tab:red", ms=15)
         show(axs[1, 0], d["spacing_iq_mat"], "blob spacing (signal)", "IQ units")
         show(axs[1, 1], d["blob_sigma_iq_mat"], "blob width along the axis (noise)", "IQ units")
 

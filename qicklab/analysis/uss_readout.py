@@ -7,6 +7,8 @@ number the charge tracking and the trace figure use (telegraph_trace.trace_point
 to it come the pieces that tell a signal loss from a noise gain (blob spacing and blob width in
 IQ units, the across-axis noise floor), a block standard error, and `slow_fraction`, which tells
 a parity split (ms dwell) from a qubit |g>/|e> split (T1 ~0.2 ms) without a pi pulse.
+`backaction_ok` screens a readout setting against the reference readout: same occupation, same
+slow correlation, resolved blobs.
 """
 
 import numpy as np
@@ -21,6 +23,17 @@ PARITY_LAG_US = 500.0
 PARITY_LIKE_MIN = 0.35
 # Contiguous blocks of the record fitted on their own for the separation's standard error.
 N_BLOCKS = 4
+# Back-action screen of a readout setting against the reference readout at the same charge park
+# (backaction_ok; docs/experiments/undriven_readout_optimize.md#back-action-screen). A setting
+# that moves the minority-blob weight (the parity occupation) by more than BACKACTION_W_MINOR_TOL,
+# or whose slow fraction falls below BACKACTION_SLOW_RATIO_MIN of the reference's (faster
+# switching, or more readout-induced |e>), measures a different process than the reference does.
+# Statistical scatter of w_minor is ~0.03 at 20k shots and ~0.015 at 100k (350 Hz telegraph).
+BACKACTION_W_MINOR_TOL = 0.10
+BACKACTION_SLOW_RATIO_MIN = 2.0 / 3.0
+# The blob weights mean something only for resolved blobs: a two-blob fit to one blob returns ~1.5
+# sigma and a weight near 0.5 whatever the occupation, so such a point cannot pass the screen.
+BACKACTION_MIN_SEP_SIGMA = 2.0
 
 # the float entries of score_uss_point's dict, in a fixed order (the optimizer's map names)
 POINT_SCALARS = (
@@ -132,6 +145,36 @@ def score_uss_point(i_shots, q_shots, t_us, n_blocks=N_BLOCKS, lag_us=PARITY_LAG
     except Exception as err:  # one bad point must not end a long scan
         print(f"[score_uss_point] scoring failed ({err!r}); point left NaN")
     return out
+
+
+def backaction_ok(
+    w_minor,
+    slow_frac,
+    ref_w_minor,
+    ref_slow_frac,
+    sep_sigma=None,
+    w_tol=BACKACTION_W_MINOR_TOL,
+    slow_ratio_min=BACKACTION_SLOW_RATIO_MIN,
+    min_sep_sigma=BACKACTION_MIN_SEP_SIGMA,
+):
+    """True where a readout setting leaves the parity statistics as the reference readout sees
+    them: |w_minor - ref_w_minor| <= w_tol and slow_frac >= slow_ratio_min x ref_slow_frac, and
+    (with sep_sigma) the point's blobs resolved, sep_sigma >= min_sep_sigma.
+
+    All arguments broadcast (the reference values interpolated to each point's time within its
+    park). False where any of them is NaN: a point that cannot be compared does not pass.
+    The reference is the readout the USS runs use now, so this asks "does the new setting change
+    what the rate measurement sees", not "is the reference itself free of back-action".
+    """
+    w = np.asarray(w_minor, dtype=float)
+    s = np.asarray(slow_frac, dtype=float)
+    rw = np.asarray(ref_w_minor, dtype=float)
+    rs = np.asarray(ref_slow_frac, dtype=float)
+    with np.errstate(invalid="ignore"):
+        ok = (np.abs(w - rw) <= w_tol) & (s >= slow_ratio_min * rs)
+        if sep_sigma is not None:
+            ok &= np.asarray(sep_sigma, dtype=float) >= min_sep_sigma
+    return ok
 
 
 def interpolate_reference(t, segment, ref_t, ref_value, ref_segment):

@@ -67,13 +67,18 @@ def _box_sum(a, size):
     return out
 
 
-def summarize_contrast_map(fid_mat, fid_err_mat, gain_pts, freq_pts, size=SMOOTH_SIZE):
+def summarize_contrast_map(
+    fid_mat, fid_err_mat, gain_pts, freq_pts, size=SMOOTH_SIZE, eligible=None
+):
     """Recommended grid point of a gain (rows) x frequency (columns) contrast map.
 
     The map is smoothed with a NaN-aware ``size`` x ``size`` box filter (mean of the finite
     neighbours, edges extended by the nearest value) to damp the winner's curse of picking the
     brightest raw pixel; no 2-D fit. The recommendation is the argmax of the smoothed map over
-    the points that have a finite contrast. Returns a dict of h5-ready values:
+    the points that have a finite contrast and, with ``eligible`` (a boolean mask), are eligible.
+    The smoothing uses every finite point, eligible or not: masking before smoothing would drop
+    a point's ineligible neighbours from its average and favour the edge of the mask. Returns a
+    dict of h5-ready values:
     ``fid_smooth_mat``; ``best_gain``, ``best_freq`` (axis values there), ``best_fid`` and
     ``best_fid_err`` (raw contrast and its standard error there), ``best_fid_smooth`` (the
     smoothed maximum); ``tied_mask`` (points with fid_mat >= best_fid_smooth - best_fid_err,
@@ -99,14 +104,15 @@ def summarize_contrast_map(fid_mat, fid_err_mat, gain_pts, freq_pts, size=SMOOTH
         "best_fid_smooth": np.nan,
         "median_fid_err": float(np.median(finite_err)) if finite_err.size else np.nan,
     }
-    candidates = np.where(finite, smooth, np.nan)
+    pick = finite if eligible is None else finite & np.asarray(eligible, dtype=bool)
+    candidates = np.where(pick, smooth, np.nan)
     if not np.any(np.isfinite(candidates)):
         return out
     row, col = np.unravel_index(int(np.nanargmax(candidates)), fid.shape)
     best_smooth = float(smooth[row, col])
     best_err = float(err[row, col])
     out.update(
-        tied_mask=finite & (fid >= best_smooth - best_err),
+        tied_mask=pick & (fid >= best_smooth - best_err),
         best_gain=float(gain_pts[row]),
         best_freq=float(freq_pts[col]),
         best_fid=float(fid[row, col]),

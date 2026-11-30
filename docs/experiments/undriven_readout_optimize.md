@@ -74,7 +74,8 @@ for each (gain, freq) in random order:          # shuffle=True
             -> charge scan at the reference, park again, reference
     point: USS acquisition at (freq, gain), shots
 reference                                       # every point is bracketed
-recommendation = argmax of the 3x3-smoothed relative map over the parity-like points
+recommendation = argmax of the 3x3-smoothed relative map over the points that are
+                 parity-like AND pass the back-action screen (none: no recommendation)
 [charge scan at the recommendation]             -> park
 recommendation, reference, recommendation       # confirm_shots each (A/B/A)
 yoko back to the bias the step started at (also on error or Ctrl-C)
@@ -112,22 +113,39 @@ PLAN = [R.undriven_readout_optimize(freq_span=1.2, freq_pts=25, gain_start=500,
 
 ## Reading the result
 
-The summary printed at the end gives the reference's range over the run, the
-recommendation with its standard error and the number of points tied with it, and the
-confirm line:
+The summary printed at the end gives the reference's range over the run, how many points
+each screen left out, the **contrast optimum** when it differs from the recommendation, the
+**recommendation** with its standard error and the number of points tied with it, and the
+confirm lines:
 
 ```
-confirm at 3.000 mV: recommendation 3.31 / 3.28 sigma vs reference 1.62 sigma (x2.03);
-blob spacing x2.01, blob width x0.99
+contrast optimum (parity-like points, NOT back-action screened; not for rate measurements):
+    6842.3000 MHz, gain 3000: 1.95 +/- 0.03 (separation 4.90 sigma)
+recommended (...over the parity-like, back-action-screened points; NOT written back):
+    6842.3000 MHz, gain 1500: 1.51 +/- 0.03 (separation 3.82 sigma)
+confirm at 3.000 mV: recommendation 3.85 / 3.87 sigma vs reference 2.54 sigma (x1.52);
+blob spacing x1.54, blob width x1.01
+confirm back-action: minority weight 0.49 / 0.48 vs reference 0.50, slow fraction
+    0.74 / 0.75 vs 0.74: passes the screen
 ```
+
+Two answers, for two uses. The **recommendation** is the readout to put in the device file
+for rate measurements: the best separation among the settings that leave the parity
+statistics as the current readout sees them. The **contrast optimum** is the best separation
+at any parity-like setting, printed for information: a higher-power readout often separates
+the blobs better and changes the switching it is meant to measure (Qcage Q1, 2026-11: gain
+3000 with a 15 µs read gave P(B) ≈ 0.48 at a 3 ms shot period against 0.06-0.22 near 20 µs).
+With no point passing both screens there is no recommendation, no confirm and no device-file
+line; nothing falls back to the unscreened points.
 
 The confirm is the number to trust. It compares the two settings back to back at the same
-charge park, so the drift is not in it. The figure (`.png`) has six panels:
+charge park, so the drift is not in it, and its back-action line repeats the screen on those
+three records. The figure (`.png`) has six panels:
 
 | Panel | Shows |
 |---|---|
 | raw separation | separation in blob σ per point, unnormalized (drift included) |
-| relative map | the objective: separation / interpolated reference. Star: recommendation; circle: reference; white contour: points within one standard error of the smoothed maximum; ×: qubit-like points |
+| relative map | the objective: separation / interpolated reference. Star: recommendation; open star: contrast optimum (when different); circle: reference; white contour: points within one standard error of the smoothed maximum; ×: qubit-like points; +: parity-like points the back-action screen left out |
 | blob spacing | blob distance in IQ units: the **signal** |
 | blob width | mean blob σ along the axis in IQ units: the **noise** |
 | charge scans | separation vs bias of every scan (start, re-parks, confirm) |
@@ -161,15 +179,40 @@ Per acquisition, `score_uss_point` (`qicklab.analysis.uss_readout`):
   one shot, on kept shot pairs. White readout noise cancels in both. A parity telegraph keeps
   ~exp(−2Γ·lag) of it (~0.7 at Γ = 350 Hz), while a qubit |g⟩/|e⟩ split (thermal |e⟩,
   T1 ~0.2 ms) keeps ~0.1. Points below 0.35 are **qubit-like**: at that readout the blob
-  split is mostly |g⟩/|e⟩, not parity. They are left out of the recommendation, and the
-  step says how many. If no point is parity-like it falls back to all points and warns.
-  The threshold assumes a parity rate ≲ 1 kHz.
+  split is mostly |g⟩/|e⟩, not parity. They are left out of both the contrast optimum and
+  the recommendation, and the step says how many. If no point is parity-like there is
+  neither. The threshold assumes a parity rate ≲ 1 kHz.
+
+### Back-action screen
+
+A readout can separate the blobs well and still change what it measures: readout-induced
+transitions move the parity occupation or speed up the switching. The screen compares each
+parity-like point with the reference readout at the same charge park (the reference's values
+interpolated to the point's time, as for the separation; `uss_readout.backaction_ok`). A point
+passes when all three hold:
+
+| check | rule | catches |
+|---|---|---|
+| resolved | `sep_sigma` ≥ 2.0 | a fit to one blob (~1.5 σ) returns a weight near 0.5 whatever the occupation, so it cannot show one |
+| occupation | \|`w_minor` − reference's\| ≤ 0.10 | a readout that pumps one parity state (the minority-blob weight) |
+| slow correlation | `slow_fraction` ≥ 2/3 × reference's | faster switching, or more readout-induced \|e⟩ (both shorten the correlation) |
+
+`w_minor` scatters by about 0.03 at 20k shots and 0.015 at 100k for a 350 Hz telegraph, so
+0.10 is several standard errors at the default `shots`. The recommendation is the smoothed
+argmax over the points that are parity-like and pass; the contrast optimum ignores the screen.
+
+What it does not do: the reference is the readout the USS runs use now, so the screen asks
+whether a new setting changes what the rate measurement sees, not whether the reference
+itself is free of back-action. A low-duty check of the reference (a `relax_delay` series)
+is a separate measurement.
 
 Map summary: the relative map (or the raw separation when no reference fit succeeded) is
 smoothed with the 3 × 3 NaN-aware box filter of [readout_optimize](readout_optimize.md#analysis)
-(`summarize_contrast_map`). The recommendation is the smoothed argmax over the parity-like
-points, and `tied_mask` marks the points within one standard error of it. A recommendation
-on the edge of a ≥ 3-point axis is flagged: border points are noisier after smoothing, so
+(`summarize_contrast_map`), over every measured point. The contrast optimum and the
+recommendation are the smoothed argmax over their eligible points (`eligible=`; masking
+before smoothing would drop ineligible neighbours from each average and favour the edge of
+the mask), and `tied_mask` marks the eligible points within one standard error of the
+recommendation. A recommendation on the edge of a ≥ 3-point axis is flagged: border points are noisier after smoothing, so
 extend the sweep only if the map clearly rises toward that edge.
 
 ## Outputs
@@ -185,11 +228,13 @@ The saved cfg is the reference's (`pulse_freq`, `pulse_gain` of the device).
 | `ref_<x>` | (R,) | the same per reference measurement, in time order; `ref_segment` numbers the parks |
 | `ref_interp_mat`, `ratio_mat` | (G, F) | reference interpolated to each point's time within its park; separation / reference |
 | `objective`, `objective_mat`, `objective_err_mat` | text, (G, F), (G, F) | what was maximized and its standard error |
-| `parity_like_mat`, `parity_mask_used` | (G, F), flag | slow fraction ≥ 0.35; whether the mask was applied |
-| `objective_smooth_mat`, `tied_mask` | (G, F) | smoothed map; points within one s.e. of its maximum |
-| `best_freq`, `best_gain`, `best_objective`, `best_objective_err`, `best_objective_smooth`, `best_sep_sigma`, `median_objective_err` | scalars | the recommendation |
+| `parity_like_mat` | (G, F) | slow fraction ≥ 0.35 |
+| `ref_w_minor_interp_mat`, `ref_slow_fraction_interp_mat`, `backaction_ok_mat`, `qualified_mat` | (G, F) | the reference's minority weight and slow fraction at each point's time; the [back-action screen](#back-action-screen); parity-like and screened (eligible for the recommendation) |
+| `objective_smooth_mat`, `tied_mask` | (G, F) | smoothed map; eligible points within one s.e. of the recommendation |
+| `best_freq`, `best_gain`, `best_objective`, `best_objective_err`, `best_objective_smooth`, `best_sep_sigma`, `median_objective_err` | scalars | the recommendation (NaN: none) |
+| `contrast_best_freq`, `contrast_best_gain`, `contrast_best_objective`, `contrast_best_objective_err`, `contrast_best_sep_sigma` | scalars | the contrast optimum (parity-like, not screened) |
 | `n_charge_scans`, `chg<n>_<x>` | scalar, (V,) | per charge scan: `label`, `freq`, `gain`, `voltages`, `best_index`, `best_v` and `sep_sigma sep_err score w_minor slow_fraction spacing_iq blob_sigma_iq t_s` per bias |
-| `confirm_done`, `confirm_new_<x>`, `confirm_ref_<x>`, `confirm_gain_factor` | flag, (2,), scalar, scalar | the A/B/A confirm, x in `sep_sigma sep_err spacing_iq blob_sigma_iq across_sigma_iq voltage` |
+| `confirm_done`, `confirm_new_<x>`, `confirm_ref_<x>`, `confirm_gain_factor` | flag, (2,), scalar, scalar | the A/B/A confirm, x in `sep_sigma sep_err spacing_iq blob_sigma_iq across_sigma_iq voltage w_minor slow_fraction` |
 | `point_order`, `n_points_done` | (G·F,), scalar | flat index `g * F + f` in measured order; points finished |
 | `shots_<tag>_i`, `shots_<tag>_q` | (shots,) float32 | raw shots (`save_shots`); tag `g<r>_f<c>`, `ref<n>`, `chg<n>_v<k>`, `confirm_new_1`, `confirm_ref`, `confirm_new_2` |
 
@@ -209,3 +254,7 @@ re-raises; the yoko returns to the start bias either way.
   qubit, parity-like points can read as qubit-like.
 - The readout length (`ss_window`) is not swept. In the white-noise regime the separation
   grows as √(window), at the cost of time resolution.
+- The back-action screen compares with the reference readout only (see its section), and its
+  tolerances (0.10 in weight, 2/3 in slow fraction) are fixed module constants, not fitted
+  significance levels. Files saved before 2026-11-29 have no screen and may carry a
+  `parity_mask_used` flag instead (False: the recommendation then used every point).

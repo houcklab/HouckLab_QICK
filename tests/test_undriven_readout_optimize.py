@@ -19,7 +19,9 @@ import pytest
 import qicklab.experiments.undriven_readout_optimize as uro
 import qicklab.hardware.yoko as yoko_mod
 from qicklab.analysis.uss_readout import (
+    BACKACTION_W_MINOR_TOL,
     PARITY_LIKE_MIN,
+    backaction_ok,
     interpolate_reference,
     score_uss_point,
     slow_fraction,
@@ -114,6 +116,7 @@ class _Board:
     jump_after = None  # acquisitions after which the offset charge jumps by a quarter period
     n = 0
     yoko = None
+    perturb_from_gain = None  # readout back-action: from this gain on, P(minority) 0.26, not 0.5
 
 
 class _Yoko:
@@ -143,7 +146,13 @@ class _Prog:
         if _Board.jump_after is not None and _Board.n == _Board.jump_after:
             _Board.v0 += PERIOD_V / 2  # a node moves onto the park
         sep = _sep(self.cfg["pulse_freq"], self.cfg["pulse_gain"], _Board.yoko.level)
-        i, q, _ = _record(int(self.cfg["shots"]), sep, seed=_Board.n)
+        rates = (350.0, 350.0)
+        if (
+            _Board.perturb_from_gain is not None
+            and self.cfg["pulse_gain"] >= _Board.perturb_from_gain
+        ):
+            rates = (350.0, 1000.0)  # the readout drives the odd state out: occupation 0.26
+        i, q, _ = _record(int(self.cfg["shots"]), sep, *rates, seed=_Board.n)
         return [[i]], [[q]]
 
     def scheduled_rep_period_us(self):
@@ -153,6 +162,7 @@ class _Prog:
 @pytest.fixture
 def board(monkeypatch):
     _Board.v0, _Board.jump_after, _Board.n, _Board.yoko = V_OPT, None, 0, _Yoko()
+    _Board.perturb_from_gain = None
     monkeypatch.setattr(uro, "UndrivenReadoutOptimizeProgram", _Prog)
     monkeypatch.setattr(yoko_mod.time, "sleep", lambda s: None)
     return _Board
@@ -224,6 +234,50 @@ def test_reparks_when_the_offset_charge_jumps(board, tmp_path, capsys):
     assert set(np.unique(d["ref_segment"])) == {0.0, 1.0}
     # the relative map survives the jump
     assert d["best_freq"] == pytest.approx(F_OPT, abs=0.21)
+
+
+def test_backaction_screen_compares_with_the_reference():
+    ok = backaction_ok(
+        [0.48, 0.30, 0.45, np.nan, 0.48],
+        [0.70, 0.70, 0.40, 0.70, 0.70],
+        0.50,
+        [0.72] * 4 + [np.nan],
+    )
+    # same; occupation moved 0.20; slow fraction 0.56 of the reference's; NaN point; NaN reference
+    assert ok.tolist() == [True, False, False, False, False]
+    # a fit to one unresolved blob (~1.5 sigma, weight ~0.5) cannot show its occupation
+    assert backaction_ok([0.49, 0.49], [0.7, 0.7], 0.5, 0.72, sep_sigma=[1.55, 3.0]).tolist() == [
+        False,
+        True,
+    ]
+
+
+def test_recommendation_skips_readouts_that_change_the_parity_statistics(board, tmp_path, capsys):
+    """Gains >= 2000 change the occupation (0.26 vs 0.5 at the reference): the contrast optimum
+    sits there, the recommendation must not, and the figure marks those points."""
+    board.perturb_from_gain = 2000
+    data = single_shot.run_undriven_readout_optimize(_ctx(tmp_path, board.yoko), _params())
+    d = data["data"]
+    assert d["contrast_best_gain"] in (2000, 2500)
+    assert d["best_gain"] < 2000 and d["best_freq"] == pytest.approx(F_OPT, abs=0.21)
+    high = (np.asarray(d["gains"]) >= 2000)[:, None] & np.ones_like(d["backaction_ok_mat"])
+    assert not d["backaction_ok_mat"][high].any()  # perturbed, or unresolved (cannot show it)
+    resolved_low = ~high & (d["sep_sigma_mat"] >= 2.5)
+    assert d["backaction_ok_mat"][resolved_low].all()
+    assert abs(d["confirm_new_w_minor"] - d["confirm_ref_w_minor"]).max() < BACKACTION_W_MINOR_TOL
+    out = capsys.readouterr().out
+    assert "left out by the back-action screen" in out and "contrast optimum" in out
+    assert "passes the screen" in out
+
+
+def test_no_qualified_point_means_no_recommendation(board, tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(uro, "backaction_ok", lambda *a, **k: np.zeros(np.shape(a[0]), bool))
+    data = single_shot.run_undriven_readout_optimize(_ctx(tmp_path, board.yoko), _params())
+    d = data["data"]
+    assert np.isnan(d["best_freq"]) and not d["confirm_done"]
+    assert d["contrast_best_freq"] == pytest.approx(F_OPT, abs=0.21)  # still reported
+    out = capsys.readouterr().out
+    assert "no recommendation" in out and "device file:" not in out
 
 
 def test_without_charge_scan_the_yoko_is_not_needed(board, tmp_path):
