@@ -47,3 +47,7 @@ def make_proxy(host="192.168.0.103", port=8888, name="myqick", timeout=DEFAULT_T
 
 
 makeProxy = make_proxy
+
+if __name__ == "__main__":
+    soc, soccfg = makeProxy()
+    print(soccfg)

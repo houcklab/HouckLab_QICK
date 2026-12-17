@@ -26,10 +26,10 @@ from qicklab.twpa.common import (
 from qicklab.twpa.rfsoc_s21 import RfsocS21, signal_freqs_hz, transmission_source
 
 PUMP_SYNTH_PORT = "COM5"  # SynthHD USB/serial COM port
-PUMP_CHANNELS = [1]  # SynthHD channels to drive identically
+PUMP_CHANNELS = [0]  # SynthHD channels to drive identically
 
 # Pump ON operating point (the optimum from qicklab.twpa.pump_sweep for this band).
-PUMP_ON_FREQ_GHz = 10.6693
+PUMP_ON_FREQ_GHz = 10.6883
 PUMP_ON_POWER_dBm = -5  # per channel, identical
 PUMP_POWER_MAX_dBm = 5.0  # hard ceiling — script refuses ON power above this
 # After a run that completes, leave the pump ON at the ON point and the SynthHD port open (as

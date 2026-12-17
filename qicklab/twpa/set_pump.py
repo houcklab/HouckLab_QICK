@@ -14,8 +14,8 @@ PUMP_SYNTH_PORT = "COM5"  # SynthHD USB/serial COM port
 
 # One (freq_GHz, power_dBm) per SynthHD channel.
 PUMP_SETTINGS = {
-    # 0: (10.6883, 2),
-    1: (10.6693, -5), # early Oct cooldown
+    0: (10.6883, -5),
+    1: (10.6693, -5),  # early Oct cooldown
 }
 PUMP_POWER_MAX_dBm = 5.0  # hard ceiling — script refuses power above this
 

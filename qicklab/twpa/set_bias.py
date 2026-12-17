@@ -21,7 +21,7 @@ from qicklab.twpa.common import append_state, read_bias_state
 # (the charge-line opener refuses this address).
 TWPA_YOKO_ADDRESS = _hw_yoko.TWPA_YOKO_ADDRESS
 
-TARGET_CURRENT_uA = 18  # datasheet nominal ≈ 11 uA; history in docs/experiments/twpa.md
+TARGET_CURRENT_uA = 0  # 2026-11-30: 0 for the warm-up (was 18); datasheet nominal ≈ 11 uA; history in docs/experiments/twpa.md
 # was 13 uA up until 11/12/26 11:30 am where there was that weird jump?
 # recalibrated at 11/13/26 and now looks to be around 7 uA
 

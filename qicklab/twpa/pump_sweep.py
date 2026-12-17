@@ -30,11 +30,11 @@ from qicklab.twpa.common import (
 from qicklab.twpa.rfsoc_s21 import RfsocS21, signal_freqs_hz, transmission_source
 
 PUMP_SYNTH_PORT = "COM5"  # SynthHD USB/serial COM port
-PUMP_CHANNELS = [1]  # SynthHD channels to drive identically
+PUMP_CHANNELS = [0]  # SynthHD channels to drive identically
 
-F_START_GHz = 10.6
-F_STOP_GHz = 10.8
-N_FREQ_POINTS = 301
+F_START_GHz = 10.65
+F_STOP_GHz = 10.75
+N_FREQ_POINTS = 10
 
 P_START_dBm = -10
 P_STOP_dBm = 5
