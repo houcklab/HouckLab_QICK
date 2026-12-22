@@ -176,7 +176,8 @@ Per acquisition, `score_uss_point` (`qicklab.analysis.uss_readout`):
   fitted on its own; the error is their standard deviation / 2. It includes the drift
   within the record.
 - **Balance** `4 w0 w1` and **score** = separation × balance: the charge scans park at the
-  best score (as `charge_park_every` does), so a bias where the fit splits off a small tail
+  best score among the biases with blobs ≥ 2 σ apart, or among all two-blob biases if none
+  is (as `charge_park_every` does), so a bias where the fit splits off a small tail
   does not win.
 - **Slow fraction**: the autocovariance of the projected trace at a 500 µs lag over that at
   one shot, on kept shot pairs. White readout noise cancels in both. A parity telegraph keeps

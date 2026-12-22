@@ -153,12 +153,15 @@ PLAN = [R.undriven_single_shot(charge_sweep=True, voltage_start=0.0,
     bias (`None`: `shots`; ~1e5 is plenty to score the blobs and keeps the sweep short).
   - It then ramps the yoko to the bias with the best blob separation × population
     balance on the first read, the same score that picks the trace figure's bias
-    (separation in mean blob σ × 4 w₀w₁, after gating the readout dropout), and waits
+    (separation in mean blob σ × 4 w₀w₁, after gating the readout dropout; a bias with
+    blobs ≥ 2 σ apart goes before any without), and waits
     `charge_settle_s`. The passes until the next sweep are plain acquisitions there;
     their cfg carries `current_voltage` (the park bias) and `charge_park_sweep` (the
     sweep file that chose it).
-  - A sweep with no two-blob fit at any bias keeps the previous park (the start bias the
-    first time) and says so.
+  - A sweep where BIC prefers one blob at every bias keeps the previous park (the start
+    bias the first time) and says so. Before 2026-12-21 this never happened: the fit of one
+    blob returned ~1.5 σ with even weights, so such a sweep parked at a random bias, and an
+    unresolved bias could win over a resolved one with uneven occupation.
   - The yoko returns to the bias the step started at when the step ends, also on error
     or Ctrl-C, so later steps do not inherit the park.
   - Use a grid that covers at least one 2e period, so it always contains the

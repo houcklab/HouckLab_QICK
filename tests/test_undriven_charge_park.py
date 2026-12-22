@@ -151,3 +151,26 @@ def test_best_charge_bias_picks_the_best_separated_balanced_bias():
     best = best_charge_bias(d)
     assert best["index"] == 1 and best["voltage"] == 0.005
     assert best["separation_sigma"] > 6
+
+
+def _sweep(*blobs, n=40_000):
+    """Charge-sweep dict with one (separation, upper weight) per bias."""
+    rng = np.random.default_rng(1)
+    d = {"sweep_voltages": 0.005 * np.arange(len(blobs)), "read_indices": np.array([3])}
+    for k, (sep, w1) in enumerate(blobs):
+        i, q = _blobs(rng, n, sep, w1)
+        perm = rng.permutation(n)
+        d[f"V{k}_i_raw3"], d[f"V{k}_q_raw3"] = i[perm], q[perm]
+        d[f"V{k}_shot_time_us3"] = np.arange(n) * 10.0
+    return d
+
+
+def test_a_resolved_bias_goes_before_an_unresolved_balanced_one():
+    # 1.7 sigma x balance 1 = 1.7 beats 4 sigma x 4 (0.07) (0.93) = 1.04 on the score alone
+    assert best_charge_bias(_sweep((1.7, 0.5), (4.0, 0.07), (0.0, 0.5)))["index"] == 1
+    # without a resolved bias the best two-blob one is taken
+    assert best_charge_bias(_sweep((0.0, 0.5), (1.7, 0.5)))["index"] == 1
+
+
+def test_no_bias_with_two_blobs_keeps_the_park():
+    assert best_charge_bias(_sweep((0.0, 0.5), (0.0, 0.5))) is None

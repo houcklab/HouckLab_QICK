@@ -20,6 +20,7 @@ from qicklab.analysis.parity_proof import (
     fit_parity_period,
     parity_split_model,
 )
+from qicklab.analysis.mixture import RESOLVED_SIGMA
 from qicklab.analysis.telegraph_trace import (
     pick_trace_window,
     plot_trace_figure,
@@ -543,14 +544,19 @@ def _trace_inputs(d, prefix, tag):
 
 
 def _best_trace_point(d, prefixes, tag):
-    """(quality, k) of the prefix with the highest trace_point_quality score, or (None, None)."""
+    """(quality, k) of the best prefix, or (None, None): the highest trace_point_quality score
+    among the points with resolved blobs (RESOLVED_SIGMA), among all points if none is resolved."""
+
+    def rank(qual):
+        return qual["separation_sigma"] >= RESOLVED_SIGMA, qual["score"]
+
     best, best_k = None, None
     for k, prefix in enumerate(prefixes):
         shots = _trace_inputs(d, prefix, tag)
         if shots is None:
             continue
         qual = trace_point_quality(*shots, max_shots=_TRACE_MAX_SHOTS)
-        if best is None or qual["score"] > best["score"]:
+        if best is None or rank(qual) > rank(best):
             best, best_k = qual, k
     return best, best_k
 
@@ -636,8 +642,9 @@ def best_charge_bias(d):
 
     `d`: a charge-sweep data dict (sweep_voltages, read_indices, V<k>_ raw shots). Scored on
     the first read as the trace figure scores it: separation (mean blob sigma) x population
-    balance 4 w0 w1, after gating the readout dropout. Returns {index, voltage, separation_sigma,
-    weights, score}, or None when no bias has a two-blob fit.
+    balance 4 w0 w1, after gating the readout dropout; a bias with resolved blobs (RESOLVED_SIGMA)
+    goes before any without. Returns {index, voltage, separation_sigma, weights, score}, or None
+    when no bias shows two blobs.
     """
     volts = np.asarray(d["sweep_voltages"], dtype=float)
     tag = str(int(np.atleast_1d(d["read_indices"])[0]))

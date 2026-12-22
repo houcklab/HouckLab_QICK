@@ -405,3 +405,31 @@ def test_abort_saves_the_points_and_restores_the_bias(board, tmp_path, monkeypat
     with h5py.File(day / h5, "r") as f:
         assert f["n_points_done"][()] == 14 - 8 - 1  # minus the start scan and first reference
         assert "aborted" in f.attrs["config"]
+
+
+@pytest.mark.parametrize(
+    ("rows", "best"),
+    [
+        ([(1.7, 0.5), (4.0, 0.07), (0.0, 0.0)], 1),  # resolved before a better unresolved score
+        ([(1.7, 0.5), (1.2, 0.5), (0.0, 0.0)], 0),  # none resolved: the best two-blob bias
+        ([(0.0, 0.0), (0.0, 0.0), (0.0, 0.0)], -1),  # one blob everywhere: the park stays
+    ],
+)
+def test_charge_scan_parks_at_a_resolved_bias(rows, best):
+    exp = object.__new__(uro.UndrivenReadoutOptimize)
+    exp.plan = {"voltages": np.array([0.0, 0.001, 0.002]), "settle_s": 0, "charge_shots": 100}
+    exp.yoko, exp._scans, exp._v_park, exp._v_home = _Yoko(0.0), [], 0.0015, 0.0
+    points = iter(rows)
+
+    def point(freq, gain, shots, tag):
+        sep, w = next(points)
+        balance = 4 * w * (1 - w)
+        row = dict.fromkeys(uro.POINT_SCALARS, np.nan) | dict.fromkeys(uro._SCAN_KEYS, np.nan)
+        return row | {"sep_sigma": sep, "w_minor": w, "balance": balance, "score": sep * balance}
+
+    exp._acquire_point = point
+    scan = exp._charge_scan(6842.0, 1500, "start")
+    assert scan["best_index"] == best
+    parked = 0.0015 if best < 0 else [0.0, 0.001, 0.002][best]
+    assert exp._v_park == scan["best_v"] == pytest.approx(parked)
+    assert exp.yoko.level == pytest.approx(parked)
