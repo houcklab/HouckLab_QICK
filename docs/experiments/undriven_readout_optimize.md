@@ -229,7 +229,7 @@ The saved cfg is the reference's (`pulse_freq`, `pulse_gain` of the device).
 | `ref_freq`, `ref_gain`, `voltages` | scalar, scalar, (V,) | the reference point; the charge grid [V] (empty without charge scans) |
 | `<x>_mat` | (G, F) | per point, x in `sep_sigma sep_err balance score w_minor spacing_iq blob_sigma_iq across_sigma_iq center_i center_q slow_fraction kept_fraction t_s voltage segment period_us`; NaN where not measured |
 | `ref_<x>` | (R,) | the same per reference measurement, in time order; `ref_segment` numbers the parks |
-| `ref_interp_mat`, `ratio_mat` | (G, F) | reference interpolated to each point's time within its park; separation / reference |
+| `ref_interp_mat`, `ratio_mat` | (G, F) | reference interpolated to each point's time within its park; separation / reference. NaN next to a reference that showed one blob |
 | `objective`, `objective_mat`, `objective_err_mat` | text, (G, F), (G, F) | what was maximized and its standard error |
 | `parity_like_mat` | (G, F) | slow fraction ≥ 0.35 |
 | `ref_w_minor_interp_mat`, `ref_slow_fraction_interp_mat`, `backaction_ok_mat`, `qualified_mat` | (G, F) | the reference's minority weight and slow fraction at each point's time; the [back-action screen](#back-action-screen); parity-like and screened (eligible for the recommendation) |

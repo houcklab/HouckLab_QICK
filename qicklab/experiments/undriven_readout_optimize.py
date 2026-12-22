@@ -28,6 +28,7 @@ from qicklab.analysis.uss_readout import (
     POINT_SCALARS,
     backaction_ok,
     interpolate_reference,
+    interpolate_reference_separation,
     score_uss_point,
 )
 from qicklab.core.acquisition import acquire_with_retry
@@ -330,13 +331,12 @@ class UndrivenReadoutOptimize(ExperimentClass):
         d["n_charge_scans"] = len(self._scans)
 
         g = self._grid
-        ref = interpolate_reference(
+        ref = interpolate_reference_separation(
             g["t_s"], g["segment"], d["ref_t_s"], d["ref_sep_sigma"], d["ref_segment"]
         )
         ref_err = interpolate_reference(
             g["t_s"], g["segment"], d["ref_t_s"], d["ref_sep_err"], d["ref_segment"]
         )
-        ref = np.where(ref > 0, ref, np.nan)  # 0: the reference showed one blob
         with np.errstate(divide="ignore", invalid="ignore"):
             ratio = g["sep_sigma"] / ref
             rel = np.hypot(

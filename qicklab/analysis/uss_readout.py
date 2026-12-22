@@ -199,3 +199,14 @@ def interpolate_reference(t, segment, ref_t, ref_value, ref_segment):
         pts = segment == s
         out[pts] = np.interp(t[pts], ref_t[sel][order], ref_value[sel][order])
     return out
+
+
+def interpolate_reference_separation(t, segment, ref_t, ref_sep, ref_segment):
+    """interpolate_reference of the reference separations, NaN for a point next to a reference that
+    showed one blob (separation 0): the offset charge may have moved between them, so a ratio to an
+    interpolated value would be arbitrary."""
+    ref_sep = np.asarray(ref_sep, dtype=float)
+    ref = interpolate_reference(t, segment, ref_t, ref_sep, ref_segment)
+    one_blob = np.where(np.isfinite(ref_sep), (ref_sep == 0).astype(float), np.nan)
+    near = interpolate_reference(t, segment, ref_t, one_blob, ref_segment)
+    return np.where(near > 0, np.nan, ref)

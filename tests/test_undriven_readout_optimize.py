@@ -23,6 +23,7 @@ from qicklab.analysis.uss_readout import (
     PARITY_LIKE_MIN,
     backaction_ok,
     interpolate_reference,
+    interpolate_reference_separation,
     score_uss_point,
     slow_fraction,
 )
@@ -107,6 +108,14 @@ def test_reference_is_interpolated_within_its_own_park():
 
 F_REF, G_REF = 6842.1, 1500
 F_OPT, G_OPT, V_OPT, PERIOD_V = F_REF + 0.2, 2000, 0.003, 0.008
+
+
+def test_points_next_to_a_one_blob_reference_get_no_ratio():
+    # references at 0, 10, 20, 30; the one at 20 showed one blob (the charge jumped)
+    ref_t, ref = np.array([0.0, 10.0, 20.0, 30.0]), np.array([3.0, 3.2, 0.0, 3.1])
+    t = np.array([5.0, 10.0, 19.0, 21.0, 30.0])
+    got = interpolate_reference_separation(t, np.zeros(5, int), ref_t, ref, np.zeros(4, int))
+    np.testing.assert_allclose(got, [3.1, 3.2, np.nan, np.nan, 3.1])
 
 
 class _Board:
