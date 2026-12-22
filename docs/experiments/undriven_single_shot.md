@@ -391,7 +391,10 @@ the `PI_READOUT` label). The undriven stream gets the whole usual analysis uncha
   label before vs after the pulse, and its correlation φ.
   - Parity shifts |g> and |e> alike and survives the pulse, so φ → 1 (this also decides
     which |e> blob is p0).
-  - Thermal |e> or a readout artefact has no such partner: φ ≈ 0.
+  - Thermal |e> has no such partner: φ ≈ 0.
+  - A readout gain or offset that switches slowly between two levels shifts |g> and |e>
+    alike too, so it passes: `pr_pair_ok` excludes thermal |e>, not a readout change. The
+    charge dependence (test 2) excludes that.
   - Null: φ with the π record circularly shifted by 24 lags. `pr_pair_z` is
     (φ − mean) / spread. A slow label is not N independent samples, so this replaces a χ²
     p-value. `pr_pair_ok`: φ ≥ 0.3 and z ≥ 5.

@@ -7,7 +7,8 @@ pi pulse, both in one rep. Hidden states are (qubit q, parity p), index s = 2 q 
 Three tests (docs/experiments/undriven_single_shot.md#parity-proof):
 1. fit_four_state_mixture + parity_pair_correlation: the undriven blob a shot sits in predicts
    which |e> blob the pi pulse lands it in half a rep later. A slow variable that shifts |g>
-   and |e> alike (parity) does that; thermal |e> or a readout artefact does not.
+   and |e> alike does that; thermal |e> does not. Parity is one such variable, a readout gain or
+   offset that switches between two levels is another: test 2 tells them apart.
 2. fit_parity_period: across a charge sweep the |g> and |e> splittings both follow
    |cos(2 pi (V - V0) / P)|, with nodes at the charge degeneracies, P the 2e period.
 3. fit_four_state_hmm: parity rates separated from the qubit's own |g> <-> |e> jumps.
