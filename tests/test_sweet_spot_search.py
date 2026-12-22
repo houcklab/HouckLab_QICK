@@ -47,6 +47,7 @@ class _Source:
         self.yoko, self.sep, self.amp = yoko, sep, amp
         self.rng = np.random.default_rng(seed)
         self.calls = []  # (voltage, gain) per spectrum
+        self.saved_voltages = []  # cfg["current_voltage"] per spectrum
         self.ramps = []
 
     def ramp_to(self, yoko, v):
@@ -65,6 +66,7 @@ class _Source:
                 amp = amp + height / (1.0 + ((x - f0) / HWHM) ** 2)
         peak_info = dict(find_two_tone_peaks(x, amp), call=len(self.calls))
         self.calls.append((v, gain))
+        self.saved_voltages.append(cfg.get("current_voltage"))
         return x, amp, np.zeros_like(x), amp, peak_info
 
 
@@ -80,7 +82,13 @@ def _run(monkeypatch, src, **overrides):
         "cd_period_mv": None,
         **overrides,
     }
-    return find_sweet_spot(None, None, {}, "unused/", CENTER, 1, src.yoko, params)
+    # the session bias in the caller's cfg (regime A) is not where the walk measures
+    out = find_sweet_spot(
+        None, None, {"current_voltage": -1.0}, "unused/", CENTER, 1, src.yoko, params
+    )
+    # every spectrum of every search is saved with the bias it was taken at
+    assert src.saved_voltages == [v for v, _ in src.calls]
+    return out
 
 
 def _grid(v):

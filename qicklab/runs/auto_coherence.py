@@ -441,9 +441,18 @@ def _stage_sweet_spot_search(
     log.append("STAGE 1 – Two-tone spec / sweet-spot search")
     log.append("=" * 60)
 
+    current_voltage = None
+    if yoko is not None:
+        current_voltage = float(yoko.query(":SOUR:LEV?"))
+
+    def _spec_cfg(voltage):
+        """cfg of a spectrum taken at `voltage`: saved with it, so the walk's records carry the
+        bias they were measured at, not the session's."""
+        return cfg if voltage is None else {**cfg, "current_voltage": float(voltage)}
+
     min_snr = float(params.get("freqcal_min_snr", 4.0))
     x_pts, avgi, avgq, avgamp0, peak_info, snr, _, gain = _acquire_spec_auto_gain(
-        soc, soccfg, cfg, auto_folder, qubit_freq_center, params, log
+        soc, soccfg, _spec_cfg(current_voltage), auto_folder, qubit_freq_center, params, log
     )
     if snr >= min_snr:
         params = {**params, "spec_gain": gain}  # the walk keeps the gain that showed the line
@@ -452,9 +461,6 @@ def _stage_sweet_spot_search(
         # can power-broaden a doublet into one line
         log.append(f"  No line at the start voltage; the walk uses spec_gain={params['spec_gain']}")
 
-    current_voltage = None
-    if yoko is not None:
-        current_voltage = float(yoko.query(":SOUR:LEV?"))
     start_voltage, start_peak_info, start_snr = current_voltage, peak_info, snr
 
     peak_sep = peak_info["peak_sep"]
@@ -535,7 +541,12 @@ def _stage_sweet_spot_search(
         visited.add(_voltage_key(current_voltage))
 
         x_pts, avgi, avgq, avgamp0, peak_info = _acquire_spec(
-            soc, soccfg, cfg, auto_folder, qubit_freq_center, params
+            soc,
+            soccfg,
+            _spec_cfg(current_voltage),
+            auto_folder,
+            qubit_freq_center,
+            params,
         )
         snr = _spec_peak_snr(avgamp0, peak_info)
         peak_sep = peak_info["peak_sep"]
@@ -568,7 +579,12 @@ def _stage_sweet_spot_search(
         visited.add(_voltage_key(current_voltage))
 
         x_pts, avgi, avgq, avgamp0, peak_info = _acquire_spec(
-            soc, soccfg, cfg, auto_folder, qubit_freq_center, params
+            soc,
+            soccfg,
+            _spec_cfg(current_voltage),
+            auto_folder,
+            qubit_freq_center,
+            params,
         )
         snr = _spec_peak_snr(avgamp0, peak_info)
         peak_sep = peak_info["peak_sep"]
@@ -612,7 +628,12 @@ def _stage_sweet_spot_search(
         ramp_to(yoko, best_voltage)
         current_voltage = best_voltage
         x_pts, avgi, avgq, avgamp0, peak_info = _acquire_spec(
-            soc, soccfg, cfg, auto_folder, qubit_freq_center, params
+            soc,
+            soccfg,
+            _spec_cfg(current_voltage),
+            auto_folder,
+            qubit_freq_center,
+            params,
         )
         snr = _spec_peak_snr(avgamp0, peak_info)
     else:
