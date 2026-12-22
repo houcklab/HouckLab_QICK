@@ -82,8 +82,18 @@ def test_a_broad_background_does_not_hide_the_second_blob():
         size=60_000
     )
     fit = fit_two_gaussians(x)
-    assert max(fit["sigmas"]) <= 2.001 * min(fit["sigmas"])
+    assert max(fit["sigmas"]) <= 1.201 * min(fit["sigmas"])
     assert np.diff(fit["means"])[0] / np.mean(fit["sigmas"]) > 2
+
+
+@pytest.mark.parametrize("third", [4.0, -2.0])
+def test_a_third_cloud_does_not_unbalance_the_parity_pair(third):
+    # balanced parity blobs 2.2 sigma apart and a 9 % |e> cloud
+    rng = np.random.default_rng(0)
+    which = rng.choice(3, 60_000, p=[0.455, 0.455, 0.09])
+    fit = fit_two_gaussians(np.array([0.0, 2.2, third])[which] + rng.normal(size=60_000))
+    assert fit["weights"].min() > 0.4
+    assert np.diff(fit["means"])[0] / np.mean(fit["sigmas"]) == pytest.approx(2.0, abs=0.2)
 
 
 def test_unusable_input_gives_none():

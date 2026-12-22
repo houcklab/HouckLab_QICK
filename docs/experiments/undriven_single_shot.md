@@ -288,8 +288,8 @@ ragged list) raises `TypeError` naming the key and nothing is written.
      same way.
    - Fit one and two Gaussians to the projection by maximum likelihood
      (`qicklab.analysis.mixture.fit_two_gaussians`, within ~0.05 nat of the maximum),
-     with widths at most a factor 2 apart: both blobs carry the same readout noise, and without
-     the bound a record with more than two clouds is fitted by a narrow and a broad Gaussian.
+     with widths at most a factor 1.2 apart: both blobs carry the same readout noise, and with
+     free widths a third cloud (|e>) turns the fit into a narrow and a broad Gaussian.
    - `n_blobs = 2` only if BIC(2) < BIC(1) **and** the separation ≥
      `blob_min_separation_sigma` (in units of the mean component σ). The secondary
      population is the weight of the minority component. `separation_sigma` is 0 when BIC

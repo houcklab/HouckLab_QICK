@@ -15,11 +15,11 @@ RESOLVED_SIGMA = 2.0
 # Histogram bin in units of the narrower fitted sigma: it widens a sigma by < 0.05 %.
 _BIN_PER_SIGMA = 0.1
 _MAX_BINS = 1 << 16
-# Bound on the ratio of the two widths. Both blobs carry the same readout noise (converged fits of
-# CSTQ03 parity blobs: ratio 1.2 in the median, 1.6 at most), so a much wider component is not a blob. Without the bound, records
-# with more than two clouds (nucell Q2, 2026-11-04) are fitted best by a narrow and a 4 times wider
-# Gaussian, which hides their second blob; one shot alone could also attract a component.
-_MAX_WIDTH_RATIO = 2.0
+# Bound on the ratio of the two widths. Both blobs carry the same readout noise. With freer widths a
+# third cloud (|e>) turns the fit into one narrow and one wide blob: a balanced parity pair 2.2
+# sigma apart with a 9 % |e> cloud read w 0.21 to 0.25 at a bound of 2, and 0.45 to 0.47 at 1.2. A
+# true ratio of 1.4 costs 9 % in the separation (3.0 reads 3.3 sigma).
+_MAX_WIDTH_RATIO = 1.2
 # Starting points, in units of the total standard deviation from the mean: (blob means, weight of
 # the upper blob). Balanced, a small upper blob, a small lower blob.
 _STARTS = (((-1.0, 1.0), 0.5), ((0.0, 3.0), 0.1), ((-3.0, 0.0), 0.9))
