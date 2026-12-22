@@ -307,7 +307,8 @@ def run_zero_span_parity(ctx, p):
         p["ZSP_Separator_Cached"]["normal"] = sep["normal"]
         p["ZSP_Separator_Cached"]["midpoint"] = sep["midpoint"]
         p["ZSP_Separator_Cached"]["probe_freq"] = float(ctx.resonator_frequency_center)
-        p["ZSP_Separator_Cached"].update({k: float(v) for k, v in zsp_readout.items()})
+        p["ZSP_Separator_Cached"]["pulse_gain"] = float(zsp_readout["pulse_gain"])
+        p["ZSP_Separator_Cached"]["res_phase"] = float(zsp_readout["res_phase"])
     elif p["ZSP_AnalysisParams"]["classifier_method"] in SEPARATOR_METHODS:
         # rule 7 (docs/experiments/zero_span_parity.md): cached fields must be shape (2,)
         for _k in ("g_center", "e_center", "normal", "midpoint"):
@@ -341,8 +342,12 @@ def run_zero_span_parity(ctx, p):
                 f"Set ZSP_RecalibrateSeparator=True, or set the readout frequency to that probe."
             )
         # res_phase turns the axis by that angle, pulse_gain scales the clouds and the midpoint
-        for _k, _now in zsp_readout.items():
-            _cal = p["ZSP_Separator_Cached"].get(_k)
+        _cal_readout = {
+            "pulse_gain": p["ZSP_Separator_Cached"].get("pulse_gain"),
+            "res_phase": p["ZSP_Separator_Cached"].get("res_phase"),
+        }
+        for _k, _cal in _cal_readout.items():
+            _now = zsp_readout[_k]
             if _cal is not None and float(_cal) != float(_now):
                 raise RuntimeError(
                     f"[ZeroSpanParity §5.3 rule 7] the cached separator was calibrated with "
