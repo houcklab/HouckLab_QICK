@@ -27,7 +27,7 @@ SESSION = Session(
     qubit_readout=1,
     qubit_pulse=1,
     bias_v=0.000,  # [V] charge yoko, held for the whole session
-    yoko_fixed=False,  # True: charge_sweep holds the bias and repeats in time
+    yoko_fixed=False,  # True: hold the bias at bias_v in every step (locked)
     # resonator sweep of transmission_fit / transmission_sweep, centred on the readout freq
     transmission=G.transmission(
         span=3,  # [MHz] half-span: sweeps readout freq +- span (inclusive)

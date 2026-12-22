@@ -110,7 +110,8 @@ PLAN = [R.undriven_readout_optimize(freq_span=1.2, freq_pts=25, gain_start=500,
 - **relax_delay** sets the shot period, as in USS. Use the USS value (20 µs): the separation
   hardly depends on it, but readout-induced effects scale with the readout duty cycle.
 - `charge_scan=False` keeps the session bias and needs no yoko. Re-parking is then off, and
-  the step only warns when the reference drops.
+  the step only warns when the reference drops. The session flag
+  [`yoko_fixed`](../hardware.md#holding-the-bias-yoko_fixed) does the same.
 - Nothing is written back. The step prints a paste-ready `readout=Readout(freq=..., gain=...)`
   line for the device file.
 

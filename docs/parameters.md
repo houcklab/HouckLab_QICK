@@ -141,7 +141,7 @@ The values most runs touch, and where each is set; the full tables follow.
 | `qubit_readout` | required | index | qubit whose resonator is read: readout freq, gain, window and data folder | legacy Qubit_Readout | `Session.groups`, `connect` |
 | `qubit_pulse` | required | index | qubit that is driven: freq, pi gain, sigma; recipes resolve device values from it | legacy Qubit_Pulse | `Session.qubit`, `connect` |
 | `bias_v` | `0.0` | V | charge-line yoko voltage set at connect (cfg current_voltage) | legacy start_voltage | `build_context`, `connect` |
-| `yoko_fixed` | `False` | flag | charge_sweep and charge_transmission_sweep hold the bias and repeat over time; other steps still move it |  | `connect`, `run_charge_sweep` |
+| `yoko_fixed` | `False` | flag | hold the bias at bias_v in every step: the charge yoko is locked after connect (a write raises), charge sweeps repeat over time, bias searches, charge scans and parking are off; each such step prints what it does instead | docs/hardware.md#holding-the-bias-yoko_fixed | `build_context`, `connect`, `run_charge_sweep` |
 | `interactive_plots` | `False` | flag | show plots in windows | no effect yet (warns): importing qicklab.analysis selects the Agg backend | `connect` |
 
 Shared groups: `Session(<group>=G.<function>(...))` (`qicklab.runs.groups`); a group left out is the library `G.<function>()` shown here. Every step that names the group reads it ([shared groups](running_a_session.md#shared-groups)).

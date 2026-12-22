@@ -18,7 +18,7 @@ from qicklab.core.experiment import finish
 from qicklab.core.io import save_cycle_summary, save_record, timestamp
 from qicklab.experiments.charge_dispersion import ChargeDispersion, ChargeDispersionQuasiCW
 from qicklab.experiments.qubit_spec import QubitSpecSliceFF
-from qicklab.hardware.yoko import ramp_to
+from qicklab.hardware.yoko import bias_held, ramp_to
 from qicklab.runs.charge_sweep import choose_next_voltage
 
 
@@ -116,6 +116,11 @@ def run_two_tone_charge_dispersion_quasicw(
 
     current_voltage = float(ctx.yoko.query(":SOUR:LEV?"))
     direction = +1
+    held = bias_held(
+        ctx.yoko,
+        "TwoToneChargeDispersion",
+        f"up to {max_tries} spectra per cycle in time at this bias, no voltage steps",
+    )
 
     cycle_summary = []
 
@@ -259,6 +264,9 @@ def run_two_tone_charge_dispersion_quasicw(
 
                 success = True
                 break
+
+            if held:
+                continue
 
             next_voltage, direction = choose_next_voltage(
                 current_v=current_voltage,

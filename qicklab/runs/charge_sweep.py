@@ -19,7 +19,7 @@ from qicklab.core.experiment import finish
 from qicklab.core.io import write_provenance
 from qicklab.experiments.qubit_spec import QubitSpecSliceFF
 from qicklab.experiments.transmission import CavitySpecFF
-from qicklab.hardware.yoko import ramp_to
+from qicklab.hardware.yoko import bias_held, ramp_to
 from qicklab.runs.resonator import live_transmission
 
 
@@ -146,6 +146,7 @@ def run_charge_sweep(ctx, Spec_relevant_params, cd_period_mv=None):
     voltage_pts = charge_sweep_voltages(cfg, {})
     if not ctx.yoko_fixed:
         report_grid_sampling(voltage_pts, cd_period_mv)
+    bias_held(ctx.yoko, "ChargeSweep", f"{len(voltage_pts)} spectra in time, no voltage axis")
     min_sep = Spec_relevant_params["min_sep_MHz"]
     nv = len(voltage_pts)
     doublet_freqs = np.full((nv, 2), np.nan)
@@ -416,6 +417,9 @@ def run_charge_transmission_sweep(ctx, params=None):
     Instance_trans = None
     x_pts = None
 
+    bias_held(
+        ctx.yoko, "ChargeTransmissionSweep", f"{len(voltage_pts)} sweeps in time, no voltage axis"
+    )
     v_return = float(ctx.yoko.query(":SOUR:LEV?"))  # also the held bias under yoko_fixed
     acq_times = []
     row_pts = np.arange(len(voltage_pts)) if ctx.yoko_fixed else voltage_pts

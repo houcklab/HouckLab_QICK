@@ -279,7 +279,9 @@ finder falls back to the global maximum when nothing clears its prominence bar, 
 noise-only spectrum otherwise reads as "one peak" and would end the search.)
 
 Accept immediately if the spectrum clears the gate and has one peak or a separation below
-`ss_accept_sep`; without a yoko, use the midpoint. Otherwise:
+`ss_accept_sep`; without a yoko, or with the bias held
+([`yoko_fixed`](../hardware.md#holding-the-bias-yoko_fixed)), use the midpoint: no other voltage is
+tried, and `sweet_spot_found` says whether the held bias is a sweet spot. Otherwise:
 
 - *Strategy A* (only if `cd_period_mv` is set, the start spectrum clears the gate and its
   separation is >= `ss_search_df_trigger`): ramp once by +`cd_period_mv`/2 (half a splitting

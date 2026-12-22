@@ -27,6 +27,42 @@ class ChargeLineError(RuntimeError):
     so qicklab.core.session.run_qubit_loop stops on it instead of going on to the next visit."""
 
 
+class BiasHeldError(RuntimeError):
+    """Something tried to write to the charge yoko of a session with yoko_fixed=True."""
+
+
+class HeldYoko:
+    """The charge yoko under yoko_fixed=True: queries and close() pass through, a write raises.
+
+    build_context puts it in ctx.yoko after its one ramp to the session bias (`held_v`, volts), so
+    no step can move the bias, whatever its parameters. Steps that would move it ask bias_held()
+    first and do something else. docs/hardware.md#holding-the-bias-yoko_fixed"""
+
+    def __init__(self, yoko, held_v):
+        self._yoko, self.held_v = yoko, float(held_v)
+        self.resource_name = getattr(yoko, "resource_name", None)
+
+    def query(self, cmd):
+        return self._yoko.query(cmd)
+
+    def close(self):
+        return self._yoko.close()
+
+    def write(self, cmd):
+        raise BiasHeldError(
+            f"yoko_fixed=True holds the charge bias at {self.held_v:g} V: refused {cmd!r}. To move "
+            "the bias, make the Session with yoko_fixed=False and connect again"
+        )
+
+
+def bias_held(yoko, step, instead):
+    """True when `yoko` is held (HeldYoko), after printing what `step` does instead of moving it."""
+    if not isinstance(yoko, HeldYoko):
+        return False
+    print(f"[{step}] yoko_fixed: bias held at {yoko.held_v * 1e3:.3f} mV; {instead}")
+    return True
+
+
 def _note_level(source, yoko, unit, setpoint, readback):
     _LAST_LEVELS[source] = {
         "address": getattr(yoko, "resource_name", None),

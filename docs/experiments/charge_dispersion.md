@@ -310,7 +310,8 @@ in the CSTQ03 runner), not a key of its own.
     step's own keys.
 - The centred-peak branch is checked first. Whenever the strongest peak sits within
   0.05 MHz of the qubit centre, the `df` requirement is bypassed (separation may be 0).
-- The yoko is ramped even with `yoko_fixed`, and it is not restored afterwards.
+- The yoko is not restored afterwards. With `yoko_fixed` it is not moved: the search repeats its
+  spectrum at the held bias ([hardware](../hardware.md#holding-the-bias-yoko_fixed)).
 - The summary txt pairs `peak_vals` from the raw peak finder with `peak_freqs` from
   the Lorentzian choice. These can refer to different peaks.
 - `rounds > 1` would keep only the last round in `di_buf`. The program is built in

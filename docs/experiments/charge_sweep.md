@@ -79,9 +79,8 @@ PLAN = [R.charge_sweep()]
 
 With the session flag `yoko_fixed = True` the step never writes to the yoko. The
 voltage grid only sets the **number of repeats**, N = `len(np.arange(voltage_start,
-voltage_end, voltage_step))`. The bias is whatever the yoko already holds, usually
-the session bias, but not always: some steps move it and do not restore it (for
-example `charge_dispersion`).
+voltage_end, voltage_step))`. The bias is the session's `bias_v`: with the flag set no
+step moves it ([hardware](../hardware.md#holding-the-bias-yoko_fixed)).
 
 - The held level is read back once, before the first slice (`:SOUR:LEV?`), and
   recorded as the bias of every slice.

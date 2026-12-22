@@ -13,7 +13,7 @@ from qicklab.experiments.single_shot import SingleShotProgramFFMUX
 from qicklab.experiments.t1_single_shot import T1_SS
 from qicklab.experiments.undriven_readout_optimize import UndrivenReadoutOptimize
 from qicklab.experiments.undriven_single_shot import UndrivenSingleShot, best_charge_bias
-from qicklab.hardware.yoko import ramp_to
+from qicklab.hardware.yoko import bias_held, ramp_to
 
 
 def _extract_iq_from_singleshot_data(data_ss, state="g"):
@@ -261,6 +261,8 @@ def run_undriven_single_shot(ctx, US_params=None):
     With `charge_park_every` = N, passes 1, N+1, 2N+1, ... start with a charge sweep over the
     voltage_* grid (own files, not in the list) and park the yoko at its best-separated bias;
     the bias the step started at is restored at the end.
+    Under yoko_fixed both charge_sweep and charge_park_every are off: every pass is an ordinary
+    acquisition at the held bias.
     Uses the single-shot-regime config; `US_params` keys: docs/experiments/undriven_single_shot.md
     """
     US_params = US_params or {}
@@ -280,6 +282,22 @@ def run_undriven_single_shot(ctx, US_params=None):
     for key in ("voltage_start", "voltage_end", "voltage_step", "charge_settle_s"):
         if key in US_params:
             overrides[key] = US_params[key]
+    # charge tracking: every park_every passes a charge sweep, then park at its best bias
+    park_every = _charge_park_every(US_params.get("charge_park_every"))
+    if park_every is not None:
+        if overrides["charge_sweep"]:
+            raise ValueError(
+                "charge_park_every runs its own charge sweeps; set charge_sweep=False with it"
+            )
+        if ctx.yoko is None:
+            raise ValueError("charge_park_every needs the charge yoko (ctx.yoko is None)")
+    if (overrides["charge_sweep"] or park_every is not None) and bias_held(
+        ctx.yoko,
+        "UndrivenSingleShot",
+        ("charge_sweep" if overrides["charge_sweep"] else "charge_park_every")
+        + " is off, every pass is one ordinary acquisition at this bias",
+    ):
+        overrides["charge_sweep"], park_every = False, None
     # parity proof: a pi-pulsed reference read in every rep (off: the cfg is not touched)
     pi_reference = bool(US_params.get("pi_reference", False))
     if pi_reference:
@@ -297,16 +315,6 @@ def run_undriven_single_shot(ctx, US_params=None):
     point_overrides = [overrides]
     for key in swept:
         point_overrides = [p | {key: v} for p in point_overrides for v in grids[key]]
-
-    # charge tracking: every park_every passes a charge sweep, then park at its best bias
-    park_every = _charge_park_every(US_params.get("charge_park_every"))
-    if park_every is not None:
-        if overrides["charge_sweep"]:
-            raise ValueError(
-                "charge_park_every runs its own charge sweeps; set charge_sweep=False with it"
-            )
-        if ctx.yoko is None:
-            raise ValueError("charge_park_every needs the charge yoko (ctx.yoko is None)")
 
     # live-rate monitor: one window per Python process, fed by every main acquisition (not by
     # the charge-tracking sweeps); docs/experiments/undriven_single_shot.md#live-rate-monitor
@@ -495,8 +503,8 @@ def run_undriven_readout_optimize(ctx, USRO_params):
 
     The reference point is the working config's readout (Readout.freq / gain of the readout
     qubit); the frequency grid is centered on freq_center (None: that freq). With charge_scan the
-    yoko returns to the bias the step started at, also on error or Ctrl-C. Everything is checked
-    before anything is acquired. Returns the data dict; the recommendation is printed, not
+    yoko returns to the bias the step started at, also on error or Ctrl-C; under yoko_fixed the
+    step runs as with charge_scan=False. Everything is checked before anything is acquired. Returns the data dict; the recommendation is printed, not
     written back. Keys: docs/experiments/undriven_readout_optimize.md
     """
     overrides = {"shots": _whole(USRO_params["shots"], "shots", 1)}
@@ -522,9 +530,13 @@ def run_undriven_readout_optimize(ctx, USRO_params):
     if len(set(gains.tolist())) < gains.size:
         raise ValueError(f"readout gains repeat after rounding to DAC units: {gains.tolist()}")
     voltages = None
-    if USRO_params["charge_scan"]:
-        if ctx.yoko is None:
-            raise ValueError("charge_scan needs the charge yoko (ctx.yoko is None)")
+    if USRO_params["charge_scan"] and ctx.yoko is None:
+        raise ValueError("charge_scan needs the charge yoko (ctx.yoko is None)")
+    if USRO_params["charge_scan"] and not bias_held(
+        ctx.yoko,
+        "UndrivenReadoutOptimize",
+        "charge_scan is off, the whole map and the confirmation run at this bias",
+    ):
         voltages = _charge_grid(
             USRO_params["voltage_start"], USRO_params["voltage_end"], USRO_params["voltage_step"]
         )

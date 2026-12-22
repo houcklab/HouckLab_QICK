@@ -424,8 +424,9 @@ def _print_plan(session, plan, tag="plan"):
     d = session.device
     print(
         f"[session] {tag}: {d.name} ({d.cooldown}), readout Q{session.qubit_readout}, "
-        f"pulse Q{session.qubit_pulse}, bias {session.bias_v} V, {len(plan)} step(s): "
-        + ", ".join(s.name for s in plan)
+        f"pulse Q{session.qubit_pulse}, bias {session.bias_v} V"
+        f"{' (HELD: yoko_fixed, no step moves it)' if session.yoko_fixed else ''}, "
+        f"{len(plan)} step(s): " + ", ".join(s.name for s in plan)
     )
 
 

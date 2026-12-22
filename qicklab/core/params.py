@@ -282,9 +282,10 @@ _SESSION = (
      "device values from it", "connect Session.qubit", "legacy Qubit_Pulse"),
     ("bias_v", "V", "charge-line yoko voltage set at connect (cfg current_voltage)",
      "connect build_context", "legacy start_voltage"),
-    ("yoko_fixed", "flag", "charge_sweep and charge_transmission_sweep hold the bias and repeat over time; other "
-     "steps still move it",
-     "connect run_charge_sweep", ""),
+    ("yoko_fixed", "flag", "hold the bias at bias_v in every step: the charge yoko is locked after "
+     "connect (a write raises), charge sweeps repeat over time, bias searches, charge scans and "
+     "parking are off; each such step prints what it does instead",
+     "connect build_context run_charge_sweep", "docs/hardware.md#holding-the-bias-yoko_fixed"),
     ("interactive_plots", "flag", "show plots in windows", "connect",
      "no effect yet (warns): importing qicklab.analysis selects the Agg backend"),
 )

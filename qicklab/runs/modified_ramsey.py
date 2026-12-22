@@ -989,7 +989,8 @@ def run_modified_ramsey_control(ctx, ModifiedRamsey_Control_params, ModifiedRams
             f"\n================ ModifiedRamsey_Control Cycle {cycle_idx_mrc + 1}/{num_cycles_mrc} ================"
         )
 
-        # moves the yoko; strategies in docs/experiments/modified_ramsey_control.md
+        # moves the yoko, unless held (yoko_fixed: one spectrum there);
+        # strategies in docs/experiments/modified_ramsey_control.md
         f_ge_mrc, V_sweet_mrc, pki_sw, log_mrc = find_sweet_spot(
             soc=ctx.soc,
             soccfg=ctx.soccfg,

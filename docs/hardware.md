@@ -148,12 +148,31 @@ Yokogawa GS200 at `GPIB1::9::INSTR` in voltage mode, connected to the charge lin
   measurement would silently run at that charge offset, while the cfg still records the session
   value. `undriven_single_shot` (charge sweep) and `charge_transmission_sweep` return to the start
   bias in `finally` (also on Ctrl-C). Other steps that move the bias do not; see Known issues.
-- `yoko_fixed=True` in the session is not a lock on the bias: only `charge_sweep` and
-  `charge_transmission_sweep` honor it (they then repeat their spectrum over time). Steps that
-  move the bias for another reason still do: the `auto_coherence` and `modified_ramsey_control`
-  sweet-spot walks, `two_tone_charge_dispersion_quasicw`, `undriven_single_shot` with
-  `charge_sweep` or `charge_park_every`, and the charge scans of `undriven_readout_optimize`.
+- `yoko_fixed=True` in the session locks the bias: [below](#holding-the-bias-yoko_fixed).
 - Read the actual level with `:SOUR:LEV?` (`yoko.read_voltage`) when in doubt.
+
+### Holding the bias (yoko_fixed)
+
+With `Session(yoko_fixed=True)` the bias is ramped to `bias_v` once, at connect, and no step moves
+it after that. `ctx.yoko` is then a `HeldYoko`: queries and close work, and any write raises
+`BiasHeldError`, so a step (or `ramp_to(ctx.yoko, ...)` typed by hand) cannot move the bias by
+mistake. To move it, make the session with `yoko_fixed=False` and connect again. The lock is in this
+program only: it does not stop the front panel or another program.
+
+The plan line at the start says `HELD`, and every step that would move the bias prints a line
+`[...] yoko_fixed: bias held at 2.000 mV; ...` with what it does instead:
+
+| step | with the bias held |
+|---|---|
+| `charge_sweep`, `charge_transmission_sweep` | the spectrum repeated in time, as many times as the voltage grid has points; the saved row axis is the repeat, not a voltage |
+| `auto_coherence` (stage 1), `modified_ramsey_control` | one spectrum at the held bias instead of the sweet-spot search; f_ge is its line, or the midpoint of its doublet. `modified_ramsey_control` still runs its Ramsey null only if that spectrum shows a sweet spot |
+| `two_tone_charge_dispersion_quasicw` | the search spectrum repeated at the held bias, up to `max_voltage_tries` per cycle, until it shows the doublet |
+| `undriven_single_shot` | `charge_sweep` and `charge_park_every` are off: each pass is one ordinary acquisition |
+| `undriven_readout_optimize` | runs as with `charge_scan=False`: no charge scans, no parking |
+
+All other steps never move the bias. Every saved file records the flag and the last level in its
+provenance ([architecture](architecture.md#provenance)). The TWPA scripts drive another source and
+are not affected.
 
 ## TWPA instruments
 
@@ -277,8 +296,8 @@ Every experiment writes four files with one timestamp:
 ## Known issues
 
 - Steps that move the charge bias without restoring it: `auto_coherence` sweet-spot walk,
-  `charge_sweep`, `two_tone_charge_dispersion_quasicw` (ramps even with `yoko_fixed`),
-  `modified_ramsey_control` (via the sweet-spot search). Later steps run at the new bias while
+  `charge_sweep`, `two_tone_charge_dispersion_quasicw`, `modified_ramsey_control` (via the
+  sweet-spot search); none of them with [`yoko_fixed`](#holding-the-bias-yoko_fixed). Later steps run at the new bias while
   their cfg shows `current_voltage` = session bias (the provenance `bias.charge_yoko` shows the
   level actually landed on).
 - The legacy connect turned the yoko output on and ramped before validating the readout window;

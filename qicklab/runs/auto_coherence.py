@@ -22,7 +22,7 @@ from qicklab.experiments.single_shot import SingleShotProgramFFMUX
 from qicklab.experiments.t1 import T1FF
 from qicklab.experiments.t2_echo import T2EMUX, quantised_t2e_step
 from qicklab.experiments.t2_ramsey import T2R, ramsey_virtual_detuning
-from qicklab.hardware.yoko import ramp_to
+from qicklab.hardware.yoko import bias_held, ramp_to
 
 # defaults; override any key via auto_params (meanings: docs/experiments/auto_coherence.md)
 AUTO_COHERENCE_PARAMS = {
@@ -430,6 +430,9 @@ def _stage_sweet_spot_search(
     On failure (no spectrum, or the re-acquired one, cleared the gate) the yoko is ramped
     back to the start voltage.
 
+    Without a yoko, and with a held one (yoko_fixed), only the start spectrum is taken: f_ge is
+    its line, or the midpoint of its doublet, at the bias as it is.
+
     Returns
     -------
     qubit_frequency : float  (MHz); qubit_freq_center on failure
@@ -440,6 +443,7 @@ def _stage_sweet_spot_search(
     log.append("=" * 60)
     log.append("STAGE 1 – Two-tone spec / sweet-spot search")
     log.append("=" * 60)
+    held = bias_held(yoko, "sweet-spot search", "one spectrum here, no voltage search")
 
     current_voltage = None
     if yoko is not None:
@@ -492,13 +496,14 @@ def _stage_sweet_spot_search(
         log.append(f"  Already near sweet spot.  f_ge = {qfreq:.6f} MHz")
         return _result(qfreq, current_voltage, peak_info, snr, True)
 
-    if yoko is None:
+    if yoko is None or held:
         # No voltage control available; use centre of the two peaks
+        why = "Bias held (yoko_fixed)" if held else "No yoko provided"
         if not snr_ok:
-            _no_line("and no yoko to move")
+            _no_line("and the bias is held (yoko_fixed)" if held else "and no yoko to move")
             return _result(qubit_freq_center, current_voltage, peak_info, snr, False)
         qfreq = _qubit_freq_from_peaks(peak_info)
-        log.append(f"  No yoko provided.  Using peak midpoint: {qfreq:.6f} MHz")
+        log.append(f"  {why}.  Using peak midpoint: {qfreq:.6f} MHz")
         return _result(qfreq, current_voltage, peak_info, snr, True)
 
     # Voltage search

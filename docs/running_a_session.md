@@ -26,7 +26,7 @@ SESSION = Session(
     qubit_readout=5,          # whose resonator is read out; also selects the data folder
     qubit_pulse=5,            # whose drive parameters are used
     bias_v=0.0,               # charge-line yoko voltage [V], ramped to at connect
-    yoko_fixed=False,         # True: charge "sweeps" hold the bias (repeat over time instead)
+    yoko_fixed=False,         # True: hold the bias at bias_v in every step (locked)
     interactive_plots=False,  # False: plots are saved, never block (see below)
     # shared recipe groups: every step that needs one reads the same object
     spec=G.spec(),
@@ -124,7 +124,7 @@ steps, see [Dry run](#dry-run).
 | `qubit_readout` | index | qubit whose readout (freq, gain, window) is used; data goes under its folder `Q<qubit_readout>` |
 | `qubit_pulse` | index | qubit whose drive (freq, pi gain, pi/2 gain, sigma, flat-top) is used |
 | `bias_v` | V | charge-line yoko setpoint, ramped to once at connect |
-| `yoko_fixed` | bool | `charge_sweep` and `charge_transmission_sweep` hold the bias instead of stepping it: a cheap way to repeat a spectrum over time. Not a lock: other steps still move the bias ([hardware](hardware.md#charge-bias-yoko)) |
+| `yoko_fixed` | bool | hold the bias at `bias_v` in every step. The charge yoko is locked after connect; charge sweeps repeat in time, bias searches, charge scans and parking are off, and each such step prints what it does instead ([table](hardware.md#holding-the-bias-yoko_fixed)) |
 | `interactive_plots` | bool | `False` (default): Agg backend, `plt.show()` is a no-op and every figure is only saved as png (planned; see [Plots](#plots)) |
 | `transmission`, `spec`, `charge`, `tones`, `coherence`, `echo`, `single_shot` | | shared recipe groups (next section); left out = the library group `G.<group>()`, a given dict is copied |
 

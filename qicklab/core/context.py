@@ -11,7 +11,7 @@ from qicklab.core import io
 from qicklab.core.config import check_gain
 from qicklab.hardware.board import BaseConfig, FF_Qubits
 from qicklab.hardware.rfsoc import DEFAULT_TIMEOUT_S, makeProxy
-from qicklab.hardware.yoko import open_charge_yoko, ramp_to
+from qicklab.hardware.yoko import HeldYoko, open_charge_yoko, ramp_to
 
 
 @dataclass
@@ -81,6 +81,8 @@ def build_context(
     (docs/hardware.md#rfsoc); ``rfsoc_timeout_s=None`` waits forever on a dead board.
     Registers the session record (``device``, data root, qubits, endpoints) that every later
     save attaches as provenance (docs/architecture.md#provenance).
+    ``yoko_fixed``: after the ramp to ``start_voltage`` the context's yoko is locked (HeldYoko):
+    no step moves the bias (docs/hardware.md#holding-the-bias-yoko_fixed).
     """
     readout_entry = Qubit_Parameters[str(Qubit_Readout)]["Readout"]
     qubit_entry = Qubit_Parameters[str(Qubit_Pulse)]["Qubit"]
@@ -112,6 +114,9 @@ def build_context(
     rm = pyvisa.ResourceManager()
     yoko = open_charge_yoko(rm, yoko_addr, start_voltage)
     ramp_to(yoko, start_voltage)
+    if yoko_fixed:
+        yoko = HeldYoko(yoko, start_voltage)
+        print(f"[charge yoko] yoko_fixed: held at {start_voltage} V, no step moves it")
 
     cavity_gain = Qubit_Parameters[str(Qubit_Readout)]["Readout"]["Gain"]
     resonator_frequency_center = Qubit_Parameters[str(Qubit_Readout)]["Readout"]["Frequency"]

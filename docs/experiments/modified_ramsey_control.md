@@ -110,7 +110,9 @@ one, `tau = tau_harmonic_k/(2 · df)` with the MR `df`; only the fallback withou
 
 ## Pulse sequence
 
-1. **Sweet-spot search** (`find_sweet_spot`, moves the yoko).
+1. **Sweet-spot search** (`find_sweet_spot`, moves the yoko; with
+   [`yoko_fixed`](../hardware.md#holding-the-bias-yoko_fixed) only the first spectrum, at the held
+   bias).
    - Each spectroscopy point is a `QubitSpecSliceFF` acquisition over ±`SpecSpan`
      around the qubit centre.
    - **Strategy A** (when `cd_period_mv` is known): if the first spectrum shows two
@@ -152,7 +154,7 @@ Channels `qubit_ch`, `res_ch`, `ro_chs[0]`; no trigger pin; regime-A readout win
 
 ## How to run
 
-Runs in **regime A**. It moves the yoko and leaves it at the last sweet spot.
+Runs in **regime A**. It moves the yoko (unless `yoko_fixed`) and leaves it at the last sweet spot.
 
 ```python
 run_modified_ramsey_control(ctx, ModifiedRamsey_Control_params, ModifiedRamsey_params)
@@ -402,7 +404,9 @@ Diagnostics (plots and the `diagnostic_only` npz keys; no null distribution):
 - Strategy A drops the pre-jump voltage from best-tracking. If the jump makes things
   worse, the search cannot return to the starting voltage.
 - The step mutates the caller's parameter dict (`setdefault` of the hysteresis keys).
-  The yoko is not restored, and `yoko_fixed` is ignored.
+  The yoko is not restored. With `yoko_fixed` it is not moved: each cycle takes one spectrum at the
+  held bias, and the Ramsey null runs only if that shows a sweet spot
+  ([hardware](../hardware.md#holding-the-bias-yoko_fixed)).
 - If `window_n` exceeds the number of shots, the moving-average trace is longer than
   the time axis and the plot raises.
 - f_ge from the search is the peak midpoint, but the program treats `f_ge` as the

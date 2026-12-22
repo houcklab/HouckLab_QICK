@@ -172,6 +172,10 @@ PLAN = [R.undriven_single_shot(charge_sweep=True, voltage_start=0.0,
     step's `relax_delay` and the device readout gain.
   - It needs the yoko and excludes `charge_sweep=True`. The returned list holds only the
     parked acquisitions, not the sweeps.
+- **Held bias.** With the session flag
+  [`yoko_fixed`](../hardware.md#holding-the-bias-yoko_fixed), `charge_sweep` and
+  `charge_park_every` are switched off (the step says so) and every pass is an ordinary acquisition
+  at the held bias.
 
 ```python
 PLAN = [R.undriven_single_shot(charge_park_every=10, charge_park_shots=100_000,

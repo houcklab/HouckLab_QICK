@@ -10,7 +10,8 @@ def find_sweet_spot(
 
     `save_folder` must end with "/"; strategies and sweet_params keys: docs/experiments/auto_coherence.md
     Returns (qubit_freq, sweet_spot_voltage, peak_info, log); peak_info["sweet_spot_ok"] is
-    False when no spectrum cleared the peak-SNR gate (yoko back at the start voltage).
+    False when no spectrum cleared the peak-SNR gate (yoko back at the start voltage). With a held
+    yoko (yoko_fixed) it takes one spectrum at the held bias and moves nothing.
     """
     params = {**AUTO_COHERENCE_PARAMS, **(sweet_params or {})}
     log = []
