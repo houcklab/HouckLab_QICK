@@ -1517,3 +1517,19 @@ def test_threshold_stability():
     assert len(ts_def["tau0_per_threshold"]) == len(ts_def["tau1_per_threshold"]) == 5
     assert np.all(np.isfinite(ts_def["tau0_per_threshold"] + ts_def["tau1_per_threshold"]))
     assert np.isfinite(ts_def["tau_cv"])
+
+
+def test_gap_indices_may_be_the_saved_array():
+    """The h5 stores gap_indices as an array; passing it on as read used to raise ('truth value of
+    an array is ambiguous') for two or more gaps."""
+    bits = np.tile([0, 0, 0, 1, 1], 40)
+    t = 20.0 * np.arange(bits.size)
+    gaps = [50, 120]
+    for fn in (event_switch_rate, dwell_time_statistics):
+        a, b = (fn(bits, t, gap_indices=g) for g in (gaps, np.array(gaps)))
+        assert a.keys() == b.keys()
+        for k in a:
+            np.testing.assert_equal(a[k], b[k])
+    assert event_switch_rate(bits, t, gap_indices=np.zeros(0, dtype=int)) == event_switch_rate(
+        bits, t
+    )

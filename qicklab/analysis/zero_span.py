@@ -206,7 +206,7 @@ def _switch_events(bits, t, gap_indices=None):
     """
     diffs = np.abs(np.diff(bits))  # length N-1, value 0 or 1
     in_record = np.ones(diffs.size, dtype=bool)
-    if gap_indices:
+    if gap_indices is not None:
         for gi in gap_indices:
             if 1 <= gi < bits.size:
                 diffs[gi - 1] = 0

@@ -11,7 +11,8 @@ def _gap_segment_edges(gap_indices, n):
     are sorted and unique, so zipping consecutive pairs yields non-overlapping
     ``[a, b)`` segments that never span an acquisition gap.
     """
-    valid = sorted({int(g) for g in (gap_indices or []) if 0 < int(g) < n})
+    gaps = [] if gap_indices is None else gap_indices  # a list or an array (the saved form)
+    valid = sorted({int(g) for g in gaps if 0 < int(g) < n})
     return [0, *valid, n]
 
 

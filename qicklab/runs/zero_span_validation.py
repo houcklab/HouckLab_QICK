@@ -75,7 +75,7 @@ def _stage_sidecar(experiment, stage, scalars, arrays=None, extra_meta=None, out
         "read_pulse_gain": cfg.get("pulse_gain"),
         "bin_us": (extra_meta or {}).get("bin_us"),
         "threshold": (extra_meta or {}).get("threshold"),
-        "gap_indices_present": bool((arrays or {}).get("gap_indices")),
+        "gap_indices_present": np.size((arrays or {}).get("gap_indices", ())) > 0,
         "analysis_version": ANALYSIS_VERSION,
     }
     meta.update(extra_meta or {})
