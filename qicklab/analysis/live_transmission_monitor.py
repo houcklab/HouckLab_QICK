@@ -23,6 +23,7 @@ import json
 import os
 import queue
 import re
+import tempfile
 import time
 
 import h5py
@@ -630,7 +631,11 @@ def replay_messages(path, point_s=0.0):
 
 
 def replay(paths, options=None, point_s=0.02, headless=False):
-    """Play saved transmission files through the window, one after the other."""
+    """Play saved transmission files through the window, one after the other. Snapshots go to
+    snapshot_dir, by default a temp folder: never next to the replayed raw data."""
+    options = dict(options or {})
+    if not options.get("snapshot_dir"):
+        options["snapshot_dir"] = os.path.join(tempfile.gettempdir(), "live_transmission_replay")
     core = TransmissionCore(options)
     plt, window = _make_window(core, headless)
     for path in paths:
@@ -656,7 +661,11 @@ def main(argv=None):
     p.add_argument("--options", default="{}", help="JSON options (see DEFAULTS)")
     p.add_argument("--replay", nargs="+", metavar="DATA_H5", help="saved files (globs allowed)")
     p.add_argument("--point-s", type=float, default=0.02, help="replay: seconds per point")
-    p.add_argument("--out", default=None, help="snapshot folder")
+    p.add_argument(
+        "--out",
+        default=None,
+        help="snapshot folder (default: next to a live sweep's data, a temp folder for a replay)",
+    )
     p.add_argument("--headless", action="store_true", help="no window (Agg); snapshots only")
     args = p.parse_args(argv)
     options = json.loads(args.options)

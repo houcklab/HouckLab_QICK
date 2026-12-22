@@ -3,6 +3,7 @@ replay of a saved file and the recipe / run wiring. docs/experiments/transmissio
 """
 
 import os
+import tempfile
 
 import h5py
 import numpy as np
@@ -199,6 +200,24 @@ def test_cavity_spec_streams_its_points(tmp_path, live):
     replayed = ltm.replay_messages(exp.fname)
     assert [m["kind"] for m in replayed][:7] == kinds
     assert np.allclose([m["I"] for m in replayed if m["kind"] == "point"], got_i)
+
+
+def test_replay_writes_nothing_next_to_the_raw_data(tmp_path, monkeypatch):
+    raw, temp = tmp_path / "raw", tmp_path / "temp"
+    raw.mkdir(), temp.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(temp))
+    exp = CavitySpecFF(
+        path="TransmissionFF",
+        outerFolder=str(raw) + os.sep,
+        cfg=_cfg(),
+        soc=FakeSoc(),
+        soccfg=FakeSocCfg("A"),
+    )
+    exp.save_data(exp.acquire())
+    before = sorted(raw.rglob("*"))
+    ltm.replay([exp.fname], point_s=0, headless=True)
+    assert sorted(raw.rglob("*")) == before
+    assert len(list(temp.rglob("live_transmission_*_replay.png"))) == 1
 
 
 class _BadLink:

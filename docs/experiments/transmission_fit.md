@@ -122,6 +122,9 @@ Replay saved files through the same window (no hardware):
 python -m qicklab.analysis.live_transmission_monitor --replay "<folder>/TransmissionFF_*_data.h5" --point-s 0.05
 ```
 
+The snapshots of a replay (`s`, or `--headless`) go to `%TEMP%\live_transmission_replay`, or to the
+folder given with `--out`, not next to the raw data.
+
 ## Parameters
 
 | Name (legacy key) | Legacy default | Units | Meaning |
