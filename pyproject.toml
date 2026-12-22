@@ -35,16 +35,6 @@ select = ["E", "F", "W", "I", "UP", "B"]
 # B905: zip(strict=) would change behaviour on length mismatch. B008: call-in-default is used deliberately.
 ignore = ["E501", "E741", "B905", "B008"]
 
-# Transitional (phases 3a-i..3a-iii: bodies move verbatim). Every entry is a legacy body-level
-# finding that phase 3b removes with the code it sits in.
-[tool.ruff.lint.per-file-ignores]
-"qicklab/experiments/transmission.py" = ["F841"]
-"qicklab/experiments/zero_span_parity.py" = ["F841"]
-"qicklab/hardware/attenuator.py" = ["F821", "F841"]     # legacy NameError `result` (known bug, own fix commit)
-"qicklab/runs/single_shot.py" = ["F841"]
-"qicklab/twpa/flux_sweep.py" = ["F541"]
-"qicklab/twpa/set_pump.py" = ["F541"]
-
 [tool.ruff.lint.isort]
 known-first-party = ["qicklab", "devices"]
 

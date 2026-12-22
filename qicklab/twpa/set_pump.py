@@ -63,7 +63,7 @@ def main():
     if disable:
         print("TWPA PUMP — DISABLE")
         print(f"  SynthHD port    : {PUMP_SYNTH_PORT}    channels = {channels}")
-        print(f"  action          : RF output OFF on all listed pump channels")
+        print("  action          : RF output OFF on all listed pump channels")
     else:
         print("TWPA PUMP — SET OPERATING POINT")
         print(f"  SynthHD port    : {PUMP_SYNTH_PORT}")

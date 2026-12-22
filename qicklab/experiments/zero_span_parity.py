@@ -321,7 +321,6 @@ class ZeroSpanParity(ExperimentClass):
             save_experiments=None,
         )
         wall_clock_end = datetime.datetime.now().isoformat()
-        ro_ch = cfg["ro_chs"][0]
         # ro_ch=0 (not ro_chs[0]) to match the single-shot separator's units
         # (docs/architecture.md#readout-buffers).
         ro_cycles = float(self.soccfg.us2cycles(cfg["read_length"], ro_ch=0))

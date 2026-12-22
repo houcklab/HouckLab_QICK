@@ -376,7 +376,7 @@ def main():
             else f"over {band_GHz[0]:.3f}–{band_GHz[1]:.3f} GHz"
         )
         print(f"[twpa_flux_sweep] |S21| spread across sweep: {spread:.2f} dB")
-        print(f"[twpa_flux_sweep] Best bias for transmission:")
+        print("[twpa_flux_sweep] Best bias for transmission:")
         print(f"  I = {bias_uA[k_best]:+.3f} uA   |S21| = {mean_band_dB[k_best]:+.2f} dB {where}")
         if spread < 0.5:
             print("  ⚠ Spread < 0.5 dB → DC bias path may be open or TWPA not flux-responsive.")

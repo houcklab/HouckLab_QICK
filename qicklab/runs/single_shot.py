@@ -620,9 +620,6 @@ def run_readout_optimize(ctx, SS_R_params):
 
 
 def run_qubit_optimize(ctx, SS_Q_params, SS_params):
-    qubit_gains = [
-        ctx.Qubit_Parameters[str(Q_R)]["Qubit"]["Gain"] for Q_R in SS_params["Qubit_Pulse"]
-    ]
     qubit_frequency_centers = [
         ctx.Qubit_Parameters[str(Q_R)]["Qubit"]["Frequency"] for Q_R in SS_params["Qubit_Pulse"]
     ]
