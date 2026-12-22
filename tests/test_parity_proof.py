@@ -165,7 +165,7 @@ def test_period_fit_needs_a_sweep_that_covers_the_period():
     curves = {"g": parity_split_model(v, 0.012, 0.001, 3.0, 0.4)}
     fit = fit_parity_period(v, curves, period_hint=0.012)
     assert fit["period_v"] == pytest.approx(0.012, rel=0.02)
-    assert not fit["periodic"] and any("a repeat was not seen" in w for w in fit["warnings"])
+    assert not fit["periodic"] and any("does not cover one period" in w for w in fit["warnings"])
 
 
 def test_period_fit_needs_enough_points():

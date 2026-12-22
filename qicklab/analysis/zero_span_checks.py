@@ -233,9 +233,9 @@ def projected_histogram_snr(scores, bins="auto"):
     """Two-Gaussian fit of V(t) with conservative, BIC-based bimodality.
 
     A two-Gaussian fit almost always 'finds' two peaks, so is_bimodal requires
-    delta_bic>0 AND separation_snr>1.5 AND both weights in (0.1, 0.9). With delta_bic<0
-    one Gaussian describes the scores and the fitted centers, weights and separation_snr
-    are arbitrary.
+    delta_bic>0 AND separation_snr>1.5 AND both weights in (0.1, 0.9). With delta_bic<=0
+    one Gaussian describes the scores: separation_snr is 0 and overlap 1, and the fitted centers
+    and weights are arbitrary.
     """
     scores = np.asarray(scores, dtype=float).ravel()
     out = {
@@ -267,6 +267,8 @@ def projected_histogram_snr(scores, bins="auto"):
         if s2 > 0
         else 1.0
     )
+    if not bic_1 - bic_2 > 0:
+        sep, bc = 0.0, 1.0
     hist, edges = np.histogram(scores, bins=bins)
     is_bimodal = (bic_1 - bic_2 > 0) and (sep > 1.5) and (0.1 < w[0] < 0.9) and (0.1 < w[1] < 0.9)
     out.update(

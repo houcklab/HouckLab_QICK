@@ -181,7 +181,11 @@ def test_zero_span_histogram_with_uneven_occupation():
     h = projected_histogram_snr(_shots(3.0, 0.15)[0])
     assert h["is_bimodal"] and h["separation_snr"] == pytest.approx(3.0, abs=0.15)
     assert h["weights"][1] == pytest.approx(0.15, abs=0.01)
-    assert not projected_histogram_snr(_shots(0.0, 0.0)[0])["is_bimodal"]
+
+    # a null control reads no separation, whatever split of the one Gaussian the fit returns
+    for seed in range(5):
+        null = projected_histogram_snr(np.random.default_rng(seed).normal(size=50_000))
+        assert null["separation_snr"] == 0.0 and null["overlap"] == 1.0 and not null["is_bimodal"]
 
 
 def test_upper_blob_probability():

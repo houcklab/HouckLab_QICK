@@ -423,7 +423,7 @@ def fit_parity_period(v, curves, period_hint=None, n_periods=400, n_phases=32):
     if not covered:
         out["warnings"].append(
             f"the fitted 2e period, {period * 1e3:.3g} mV, is longer than the sweep "
-            f"({span * 1e3:.3g} mV): a repeat was not seen"
+            f"({span * 1e3:.3g} mV): the sweep does not cover one period"
         )
     # nodes of |cos|: v0 + period/4 + n period/2
     first = v0 + period / 4
