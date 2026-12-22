@@ -18,7 +18,12 @@ _MAX_BINS = 1 << 16
 # Bound on the ratio of the two widths. Both blobs carry the same readout noise. With freer widths a
 # third cloud (|e>) turns the fit into one narrow and one wide blob: a balanced parity pair 2.2
 # sigma apart with a 9 % |e> cloud read w 0.21 to 0.25 at a bound of 2, and 0.45 to 0.47 at 1.2. A
-# true ratio of 1.4 costs 9 % in the separation (3.0 reads 3.3 sigma).
+# true ratio of 1.4 costs 9 % in the separation (3.0 reads 3.3 sigma) and under 10 % in the rates; at
+# 1.6 and 2.5 sigma the HMM rate reads ~1.5 times too high. In 481 recorded two-blob biases (BFC
+# cooldown) the ratio with a bound of 2 is 1.10 in the median, 1.35 at the 90th percentile.
+# Limit: one cloud with symmetric non-Gaussian tails (2 % of the shots 3 times wider) reads as two
+# blobs, the second about 1 % or less in weight. Of 488 recorded biases 2 are better described by
+# tails, both with blobs under 1 sigma apart.
 _MAX_WIDTH_RATIO = 1.2
 # Isolated far shots (readout glitches) are left out of the fit, or one of them would become a blob:
 # at most this fraction of the samples (at least one shot), further than this many robust sigma.
