@@ -10,7 +10,7 @@ scheme the finite pulses move the null a few % below it, so the predicted zero i
 for. Any explicit fraction applies to the programmed tau (it respects k).
 compare_parity_controls judges a predicted inversion like flip_final_pi2 (unless the
 active-reset pi at the detuned drive is predicted to fail) and a predicted tau null like
-echo_null.
+echo_null. The expected numbers are those of the played Gaussian (std sigma/sqrt(2)).
 """
 
 import numpy as np
@@ -51,9 +51,9 @@ def _variants(base, **kw):
 @pytest.mark.parametrize(
     "df, sigma, k, symmetric, expected_ratio",
     [
-        (1.0, 0.04, 1, True, -0.972),  # main 0.995, detuned 0.967 inverted
-        (1.0, 0.04, 1, False, -0.972),  # standard: 0.988 -> 0.961 inverted
-        (0.5, 0.1, 3, False, -0.966),
+        (1.0, 0.04, 1, True, -0.985),  # main 0.997, detuned 0.981 inverted
+        (1.0, 0.04, 1, False, -0.980),  # standard: 0.993 -> 0.973 inverted
+        (0.5, 0.1, 3, False, -0.974),
         (DF, 0.1, 5, False, -1.000),
     ],
 )
@@ -78,7 +78,7 @@ def test_drive_detuned_default_is_an_inverted_mapping(df, sigma, k, symmetric, e
 
 def test_drive_detuned_bandwidth_starved_is_informational():
     # sigma 0.1 us, df 2.7 MHz, k = 5, symmetric: the detuned branches cannot be rotated,
-    # the predicted contrast collapses (+0.05x), so it is no clean inversion.
+    # the predicted contrast collapses (-0.04x), so it is no clean inversion.
     det = _variants(_base(0.1, 5, True))["drive_detuned"]
     assert det["inverted_mapping_expected"] is False
     assert abs(det["cfg"]["mr_predicted_contrast_ratio"]) < 0.1
@@ -99,7 +99,7 @@ def test_drive_detuned_custom_detuning_follows_the_common_phase():
 
 
 def test_tau_offset_default_is_the_even_harmonic_null():
-    # Standard scheme, k = 3: tau = 4/(2 df), predicted residual 0.04x the parity contrast.
+    # Standard scheme, k = 3: tau = 4/(2 df), predicted residual 0.03x the parity contrast.
     by = _variants(_base(0.04, 3, False))
     tau = by["tau_offset"]
     assert abs(tau["cfg"]["ramsey_tau_us"] - 4 / (2 * DF)) < 1e-12
@@ -107,7 +107,7 @@ def test_tau_offset_default_is_the_even_harmonic_null():
     assert tau["null_control_valid"] is True and tau["null_invalid_reason"] == ""
     assert tau["cfg"]["mr_null_control_valid"] is True
     ratio = tau["cfg"]["mr_predicted_residual_ratio"]
-    assert ratio < ECHO_NULL_MAX_PREDICTED_RESIDUAL_RATIO and abs(ratio - 0.040) < 2e-3
+    assert ratio < ECHO_NULL_MAX_PREDICTED_RESIDUAL_RATIO and abs(ratio - 0.030) < 2e-3
     assert "even harmonic" in tau["expected"] and "(k = 3)" in tau["expected"]
     # base cfg without ramsey_tau_us: k = 1, tau = 2/(2 df)
     base = _base(0.04, 1, False)
@@ -120,16 +120,16 @@ def test_tau_offset_default_is_the_even_harmonic_null():
 @pytest.mark.parametrize(
     "df, sigma, k, tau_solved_us, even_ratio",
     [
-        (DF, 0.04, 3, 0.7109, 0.259),
-        (DF, 0.05, 5, 1.0756, 0.311),
-        (DF, 0.1, 5, 1.0623, 0.439),
-        (1.0, 0.04, 1, 0.9676, 0.102),
-        (0.5, 0.1, 1, 1.9195, 0.127),
+        (DF, 0.04, 3, 0.7167, 0.207),
+        (DF, 0.05, 5, 1.0820, 0.252),
+        (DF, 0.1, 5, 1.0658, 0.405),
+        (1.0, 0.04, 1, 0.9746, 0.080),
+        (0.5, 0.1, 1, 1.9368, 0.100),
     ],
 )
 def test_tau_offset_symmetric_solves_the_predicted_null(df, sigma, k, tau_solved_us, even_ratio):
     # Symmetric: the finite pulses lengthen the effective phase time, so the even harmonic
-    # (k+1)/(2 df) keeps 0.1-0.45x the parity contrast (informational above 0.2x, e.g. at the
+    # (k+1)/(2 df) keeps 0.08-0.40x the parity contrast (informational above 0.2x, e.g. at the
     # CSTQ03 df = 2.7 MHz). The solved zero a few % below it is a predicted null everywhere.
     base = _base(sigma, k, True, df=df)
     base["max_drive_bandwidth_ratio"] = 1e9
@@ -160,18 +160,18 @@ def test_tau_offset_symmetric_solves_the_predicted_null(df, sigma, k, tau_solved
 def test_predict_pi_transfer():
     assert abs(predict_pi_transfer(0.04, 0.0) - 1.0) < 1e-9
     # 1 and 2 MHz off a sigma = 0.04 us pi: the standard drive_detuned branches at df = 1
-    assert abs(predict_pi_transfer(0.04, -1.0) - 0.945) < 2e-3
-    assert abs(predict_pi_transfer(0.04, -2.0) - 0.795) < 2e-3
+    assert abs(predict_pi_transfer(0.04, -1.0) - 0.967) < 2e-3
+    assert abs(predict_pi_transfer(0.04, -2.0) - 0.872) < 2e-3
     assert abs(predict_pi_transfer(0.04, 2.0) - predict_pi_transfer(0.04, -2.0)) < 1e-12
 
 
 @pytest.mark.parametrize(
     "df, sigma, k, symmetric, transfer, decisive",
     [
-        (1.0, 0.04, 1, False, 0.795, False),  # branches 1 and 2 MHz off the reset pi
-        (1.0, 0.04, 1, True, 0.880, False),  # 0.5 and 1.5 MHz off
-        (0.5, 0.1, 3, False, 0.696, False),
-        (0.5, 0.04, 1, True, 0.969, True),  # short pulses: the reset pi still works
+        (1.0, 0.04, 1, False, 0.872, False),  # branches 1 and 2 MHz off the reset pi
+        (1.0, 0.04, 1, True, 0.926, False),  # 0.5 and 1.5 MHz off
+        (0.5, 0.1, 3, False, 0.808, False),
+        (0.5, 0.04, 1, True, 0.981, True),  # short pulses: the reset pi still works
     ],
 )
 def test_drive_detuned_with_active_reset_needs_a_working_reset_pi(
@@ -209,7 +209,7 @@ def test_tau_offset_fraction_respects_k():
     tau = _variants(base, tau_offset_frac=0.25)["tau_offset"]
     assert abs(tau["cfg"]["ramsey_tau_us"] - 1.25 * 3 / (2 * DF)) < 1e-12
     assert abs(tau["cfg"]["mr_control_tau_offset_frac"] - 0.25) < 1e-12
-    # At k = 1 a 25% offset (phase 1.25 pi) keeps most of the contrast (0.72x): not a null.
+    # At k = 1 a 25% offset (phase 1.25 pi) keeps most of the contrast (0.73x): not a null.
     tau = _variants(_base(0.04, 1, False), tau_offset_frac=0.25)["tau_offset"]
     assert abs(tau["cfg"]["ramsey_tau_us"] - 1.25 / (2 * DF)) < 1e-12
     assert tau["null_control_valid"] is False

@@ -174,16 +174,20 @@ worst exactly when the doublet was best resolved.
 
 ### Drive bandwidth: `0.0997/σ`
 
-- A 4σ gaussian pi/2 pulse has a peak Rabi frequency of Ω0/2π ≈ **0.0997/σ MHz**
-  (σ in µs). This is the constant the code uses; it is the area of an
-  *untruncated* Gaussian (1/(4·√(2π)) ≈ 0.0997). QICK's envelope is cut at ±2σ and
-  not offset-subtracted, which leaves 95.4 % of that area, so the exact value is
-  ≈ 0.1045/σ MHz. The code therefore overstates the bandwidth ratio by ~5 %
-  (conservative); the CSTQ03 numbers below use the code constant.
-- Bandwidth ratio = (largest branch detuning) / (pi/2 Rabi rate). The largest branch
-  detuning is df in the standard scheme and df/2 in the symmetric scheme.
+- The gate and the saved `drive_bandwidth_ratio` use the **nominal** scale
+  Ω0/2π = **0.0997/σ MHz** (σ in µs), the peak Rabi frequency of a pi/2 Gaussian whose
+  std is σ (1/(4·√(2π)) ≈ 0.0997).
+- The played pulse is stronger. qick's `add_gauss(sigma=σ)` plays a std of σ/√2
+  ([pulse envelopes](../concepts/timing_and_units.md#pulse-envelopes)), so the peak Rabi
+  frequency of the calibrated pi/2 is ≈ **0.142/σ MHz** and the true detuning / Rabi
+  ratio is 0.70× the nominal one: a nominal ratio of 1.0 is 0.70, 1.4 is 0.99. The gate is
+  conservative by that factor. Its scale and limits are unchanged, so the same settings run
+  and the ratio stays comparable between records; `predict_parity_mapping` (below) uses the
+  played pulse and is the better guide to the contrast.
+- Bandwidth ratio = (largest branch detuning) / (nominal pi/2 Rabi rate). The largest
+  branch detuning is df in the standard scheme and df/2 in the symmetric scheme.
 - Ratio > `max_drive_bandwidth_ratio` (default 1.0): the program raises, because the
-  off-resonant branch is barely rotated and the mapping cannot be realised.
+  off-resonant branch is under-rotated and the mapping degrades.
 - Ratio between 0.2 and the limit: the program warns.
 - The saved `drive_bandwidth_ratio` tells you how degraded a record is.
 - Raise the limit only deliberately, and treat such a record as degraded.
@@ -201,8 +205,8 @@ can keep most of the contrast, or more than the measurement has.
 P(e|upper), P(e|lower) and contrast |P(e|upper) − P(e|lower)| of the programmed sequence
 for an ideal two-level qubit:
 
-- nominal 4σ truncated Gaussians, each with its on-resonance area calibrated to π/2 (the
-  echo pi: π, phase 0, the same envelope);
+- the played Gaussians, 4σ long with std σ/√2 (`GAUSS_STD_PER_SIGMA`), each with its
+  on-resonance area calibrated to π/2 (the echo pi: π, phase 0, the same envelope);
 - the branch detuning f_branch − f_drive acting during the pulses and the gaps;
 - pulses centre-to-centre at tau, with the pi at tau/2;
 - the closing phase from the same rule as the program (90° / 180°, + 180° with flip).
@@ -214,17 +218,25 @@ It has no T2, no readout or thermal error, and no cycle quantisation, so it over
 table above, including its k mod 4 rule for the symmetric scheme (at k = 3 the predicted
 upper branch maps to |g>); the contrast does not depend on it.
 
+History: until 2026-12-21 the model used a std of σ, wider than the played pulse. Every
+prediction saved before then (`mr_predicted_*`, `mr_null_control_valid`, the solved
+`tau_offset`, `readout_prep_e_predicted`) is that of the wider pulse: it understates the main
+contrast and the pi transfer and overstates the echo residual. At σ = 0.1 µs, k = 5 below it
+gave 0.732 / 0.641, and at σ = 0.05 µs, k = 5 a ratio of 0.23, which excluded a usable null.
+The programmed pulses, the measured data and the fitted rates do not depend on it, except
+for the `tau_offset` control's tau.
+
 At df = 2.7 MHz (CSTQ03 Q2), symmetric scheme:
 
 | σ (µs) | k | main contrast | echo contrast | (echo / main)² |
 |---|---|---|---|---|
-| 0.1 | 5 | 0.732 | 0.641 | 0.77 |
-| 0.0739 | 5 | 0.859 | 0.450 | 0.27 |
-| 0.05 | 5 | 0.938 | 0.217 | 0.054 |
-| 0.04 | 3 | 0.960 | 0.063 | 0.004 |
+| 0.1 | 5 | 0.844 | 0.481 | 0.32 |
+| 0.0739 | 5 | 0.917 | 0.285 | 0.096 |
+| 0.05 | 5 | 0.963 | 0.128 | 0.018 |
+| 0.04 | 3 | 0.976 | 0.042 | 0.002 |
 
-In the standard scheme at σ = 0.1 µs, k = 5 the echo keeps 0.884 against a main contrast
-of 0.127: it is more parity-sensitive than the measurement.
+In the standard scheme at σ = 0.1 µs, k = 5 the echo keeps 0.663 against a main contrast
+of 0.399: it is more parity-sensitive than the measurement.
 
 `build_control_variants` stores the prediction for every control (in its cfg, so in its
 h5 `config` and json): `mr_predicted_p_e_upper`, `mr_predicted_p_e_lower`,
@@ -236,8 +248,8 @@ h5 `config` and json): `mr_predicted_p_e_upper`, `mr_predicted_p_e_lower`,
 is deliberately strict. The lag-covariance statistic scales as contrast², so a ratio of
 0.2 lets a genuine parity telegraph leave ≈ 0.04 in the echo, a sixth of the 0.25
 decision threshold; the margin covers what the model leaves out (an echo dephases less
-than the Ramsey, so the real ratio can be larger than predicted). The cost: σ = 0.05 µs,
-k = 5 (ratio 0.23) is also excluded. Beyond the controls, the prediction of the parity
+than the Ramsey, so the real ratio can be larger than predicted). At df = 2.7 MHz, k = 5,
+σ = 0.05 µs passes (ratio 0.13) and σ = 0.0739 µs does not (0.31). Beyond the controls, the prediction of the parity
 sequence only seeds the HMM's mapping fit (`predicted_mapping_seed`, see
 [Analysis](#analysis)); the fitted mapping, not the prediction, enters the emission gate.
 
@@ -301,8 +313,8 @@ Hardware-free feasibility check before a cooldown: `plan_parity_mapping(df_mhz,
 sigma_us, use_pi_pulse=..., symmetric_ramsey=..., tau_us=...)` returns `feasible`,
 `errors`, `tau_us`, `gap_us`, `df_max_mhz`, `rabi_pi2_mhz`, `bandwidth_ratio`,
 `final_pi2_phase_deg`, `predicted_mapping` (see
-[the echo null](#echo-is-a-null-only-for-short-pulses); None without a gap), …. It uses
-**nominal** 4σ envelopes; the program reports the quantised values.
+[the echo null](#echo-is-a-null-only-for-short-pulses); None without a gap), …. Its timing
+is that of an unquantised 4σ envelope; the program reports the quantised values.
 
 What one run does:
 
@@ -641,25 +653,25 @@ which `build_control_variants` stores in their cfg:
 - `tau_offset` gets `mr_predicted_residual_ratio` and `mr_null_control_valid`, with the
   same 0.2× limit as the echo. In the standard scheme (drive on the upper branch) the
   default tau is the even harmonic (k+1)/(2·df): there both branches end in the same
-  state to second order, independent of the pulse model (residual 0.01–0.04× at
+  state to second order, independent of the pulse model (residual 0.01–0.03× at
   df = 2.7 MHz, σ = 0.04 µs and df = 0.5 MHz, σ = 0.1 µs). In the symmetric scheme the
-  finite pulses lengthen the effective phase time, so the even harmonic keeps 0.1–0.45×
-  (0.26× at df = 2.7 MHz, σ = 0.04 µs, k = 3; 0.44× at σ = 0.1 µs, k = 5: no null on
+  finite pulses lengthen the effective phase time, so the even harmonic keeps 0.08–0.40×
+  (0.21× at df = 2.7 MHz, σ = 0.04 µs, k = 3; 0.40× at σ = 0.1 µs, k = 5: no null on
   CSTQ03). There the default is the zero of the predicted P(e|upper) − P(e|lower) closest
-  to the even harmonic, solved with the propagator: 1–4.4 % below it (0.7109 µs instead of
-  0.7407 µs at df = 2.7 MHz, σ = 0.04 µs, k = 3; 1.0623 µs instead of 1.1111 µs at
+  to the even harmonic, solved with the propagator: 2.5–4.1 % below it (0.7167 µs instead of
+  0.7407 µs at df = 2.7 MHz, σ = 0.04 µs, k = 3; 1.0658 µs instead of 1.1111 µs at
   σ = 0.1 µs, k = 5), predicted residual < 0.001×. Both are linear zeros in the symmetric
   scheme, so the solved tau is no less robust: a 1 % df error leaves 0.03–0.10× (the
-  standard even harmonic: 0.03–0.07×). An explicit `control_tau_offset_frac` applies to
+  standard even harmonic: 0.02–0.06×). An explicit `control_tau_offset_frac` applies to
   the programmed tau (not solved for), so it respects k; a 25 % offset at k = 1 keeps
   about 0.7–0.9× of the contrast and is no null.
 - `drive_detuned` gets `mr_predicted_contrast_ratio` (signed: control / parity run) and
   `mr_inverted_mapping_expected`, True when the ratio is ≤
   −`DRIVE_DETUNED_MIN_INVERTED_CONTRAST_RATIO` = −0.8 (the ACF amplitude then keeps
-  ≥ 0.64×, clear of the 0.25 survival threshold). At +df it is ≈ −0.97 for
+  ≥ 0.64×, clear of the 0.25 survival threshold). At +df it is −0.97 to −0.98 for
   df = 1 MHz, σ = 0.04 µs and df = 0.5 MHz, σ = 0.1 µs. Only bandwidth-starved settings
   break it: at σ = 0.1 µs, df = 2.7 MHz, k = 5, symmetric, the detuned branches cannot be
-  rotated and the ratio is +0.05, so it is informational. A custom `control_detuning_mhz`
+  rotated and the ratio is −0.04, so it is informational. A custom `control_detuning_mhz`
   adds a common phase 2π·det·tau: odd multiples of π invert, even ones keep the
   mapping, others lose contrast.
   With `use_active_reset` the corrective reset pi also plays at the detuned drive, df and
@@ -668,8 +680,8 @@ which `build_control_variants` stores in their cfg:
   parity. `build_control_variants` then stores `mr_predicted_reset_pi_transfer`
   (`predict_pi_transfer`: the predicted |e⟩ → |g⟩ probability of the worse branch) and
   keeps the control decisive only when it is ≥ `DRIVE_DETUNED_MIN_RESET_PI_TRANSFER` =
-  0.95. At +df that needs short pulses: 0.795 (standard) and 0.880 (symmetric) at
-  df = 1 MHz, σ = 0.04 µs, 0.696 at df = 0.5 MHz, σ = 0.1 µs (informational), 0.969 at
+  0.95. At +df that needs short pulses: 0.872 (standard) and 0.926 (symmetric) at
+  df = 1 MHz, σ = 0.04 µs, 0.808 at df = 0.5 MHz, σ = 0.1 µs (informational), 0.981 at
   df = 0.5 MHz, σ = 0.04 µs, symmetric (decisive). The informational verdict carries the
   reason (`inverted_mapping_reason`) in its note.
 
@@ -839,18 +851,20 @@ diagnostic (analog SNR 0.91) found incomplete inter-shot reset:
   - k = 1: tau = 0.185 µs, infeasible (the two pi/2 envelopes span 4σ = 0.4 µs; the
     program raises).
   - k = 3: tau = 0.5556 µs, gap 0.156 µs, realised phase 3.0008π, mapping contrast
-    1.000. But echo_null needs tau > 8σ = 0.80 µs, so it is skipped, and that forces
+    1.000 for ideal pulses (0.844 predicted with the played ones). But echo_null needs tau > 8σ = 0.80 µs, so it is skipped, and that forces
     `all_expected = False`.
   - k = 5: tau = 0.9259 µs, echo gap 0.063 µs, phase 4.997π. The echo is feasible,
-    but at σ = 0.1 µs it is not a null: it keeps 0.641 contrast against the main 0.732
+    but at σ = 0.1 µs it is not a null: it keeps 0.481 contrast against the main 0.844
     (symmetric), so `build_control_variants` marks it "not a null at these settings".
-    The echo becomes a usable null only at shorter σ (σ = 0.04 µs, k = 3: 0.063
-    against 0.960; see [the echo null](#echo-is-a-null-only-for-short-pulses)).
+    The echo becomes a usable null only at shorter σ (σ = 0.04 µs, k = 3: 0.042
+    against 0.976; see [the echo null](#echo-is-a-null-only-for-short-pulses)).
 - **Bandwidth (UNRESOLVED):**
-  - The pi/2 Rabi rate is 0.0997/0.1 = 0.997 MHz. The symmetric detuning df/2 =
-    1.35 MHz gives a ratio of 1.354 (standard: 2.708). The mapping contrast is
-    degraded **independent of tau**; no choice of k fixes it.
-  - A ratio ≤ 1 needs σ ≤ 0.0739 µs (symmetric) or 0.0369 µs (standard).
+  - The nominal pi/2 Rabi rate is 0.0997/0.1 = 0.997 MHz. The symmetric detuning df/2 =
+    1.35 MHz gives a ratio of 1.354 (standard: 2.708). With the played pulse (1.42 MHz) the
+    true ratios are 0.95 and 1.91. The mapping contrast is
+    degraded **independent of tau**; no choice of k fixes it. The predicted loss is small in
+    the symmetric scheme (contrast 0.844) and large in the standard one (0.399).
+  - A nominal ratio ≤ 1 needs σ ≤ 0.0739 µs (symmetric) or 0.0369 µs (standard).
   - The pi/2 pulse sits at 3.7 % of DAC full scale. Halving σ (gain ∝ 1/σ, about
     2400, 7.3 % FS) has headroom.
   - `max_drive_bandwidth_ratio = 1.4` lets the run proceed under protest. Return it
@@ -858,7 +872,9 @@ diagnostic (analog SNR 0.91) found incomplete inter-shot reset:
 - Lab record, not in code: a randomised tau sweep (0.42–4.75 µs, 62 points, 10,000
   shots each, interleaved drive_off baselines) found no parity contrast at any tau
   and any df up to 6 MHz. The parity r(1) excess was +0.0069 ± 0.0052 (t = 1.33). This
-  is consistent with the bandwidth limit.
+  was read as consistent with the bandwidth limit. With the played pulse that limit alone
+  is a weak explanation: at df = 2.7 MHz, σ = 0.1 µs the ideal two-level contrast is 0.844
+  (symmetric) or 0.399 (standard).
 - Lab record, not in code: the first, monotonic tau sweep produced a spurious
   "df = 0.80 MHz" because tau was collinear with time and the readout drifted.
   Always randomise sweep order.

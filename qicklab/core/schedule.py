@@ -1,7 +1,14 @@
-"""tProc timing: the clock cycle, the realised axis of a register-swept wait, and the
-per-rep period of a compiled program (the ModifiedRamsey schedule ledger)."""
+"""tProc timing: the clock cycle, the realised axis of a register-swept wait, the per-rep
+period of a compiled program (the ModifiedRamsey schedule ledger), and the true width of a
+Gaussian pulse."""
 
 import numpy as np
+
+# qick's tProc v1 add_gauss(sigma=s) plays a Gaussian of standard deviation s / sqrt(2)
+# (asm_v1 GAUSS_BUG, kept there so that calibrated gains stay valid). cfg["sigma"] is that s:
+# the pulse is 4 s long and its std is GAUSS_STD_PER_SIGMA * s. Any model of the pulse needs
+# the std (docs/concepts/timing_and_units.md#pulse-envelopes).
+GAUSS_STD_PER_SIGMA = 1.0 / np.sqrt(2.0)
 
 
 def tproc_cycle_us(soccfg):

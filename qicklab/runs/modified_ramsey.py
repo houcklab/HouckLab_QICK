@@ -312,7 +312,7 @@ def predicted_singleshot_prep(ctx, f_ge, df):
 
     get_apriori_separator_from_singleshot plays its pi (ctx.qubit_sigma, area pi) at
     ctx.qubit_frequency_center; each branch is excited with predict_pi_transfer at its
-    detuning (ideal two-level, nominal 4*sigma Gaussian), averaged over equally occupied
+    detuning (ideal two-level, the played Gaussian), averaged over equally occupied
     branches. A flat-top qubit pulse (ctx.qubit_flattop set) is not modelled: None. It is
     an upper bound on the measured purity (no decay during readout, no thermal g)."""
     flattop = getattr(ctx, "qubit_flattop", None)

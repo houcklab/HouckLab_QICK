@@ -64140,9 +64140,9 @@
             "mr_control_type": "flip_final_pi2",
             "mr_parent_cycle_idx": 0,
             "mr_parent_record": "<DATA>/Q5//ModifiedRamsey/ModifiedRamsey_<DATE>/ModifiedRamsey_<TS>_data.h5",
-            "mr_predicted_contrast": 0.9784826940919802,
-            "mr_predicted_p_e_lower": 0.9880249099528907,
-            "mr_predicted_p_e_upper": 0.009542215860910532,
+            "mr_predicted_contrast": 0.98700550012909,
+            "mr_predicted_p_e_lower": 0.9930353108124126,
+            "mr_predicted_p_e_upper": 0.00602981068332258,
             "mr_relax_delay": 500.0,
             "mr_tau_harmonic_k": 1,
             "nqz": 2,
@@ -64684,25 +64684,25 @@
                 "config/mr_predicted_contrast": {
                   "dtype": "float64",
                   "head": [
-                    0.9784826940919802
+                    0.98700550012909
                   ],
-                  "sha1": "b174de2d09934daa",
+                  "sha1": "8107a93213b86c63",
                   "shape": []
                 },
                 "config/mr_predicted_p_e_lower": {
                   "dtype": "float64",
                   "head": [
-                    0.9880249099528907
+                    0.9930353108124126
                   ],
-                  "sha1": "1579eaa12cc98c28",
+                  "sha1": "e644fe328a01a194",
                   "shape": []
                 },
                 "config/mr_predicted_p_e_upper": {
                   "dtype": "float64",
                   "head": [
-                    0.009542215860910532
+                    0.00602981068332258
                   ],
-                  "sha1": "83468f6b86dad211",
+                  "sha1": "55d39ba952efe979",
                   "shape": []
                 },
                 "config/mr_relax_delay": {
@@ -65387,7 +65387,7 @@
             },
             {
               "cfg_delta": {},
-              "cfg_digest": "8171cdc79af28778",
+              "cfg_digest": "26698c8a42f09c9a",
               "kwargs": {},
               "name": "save_config"
             }
@@ -69298,9 +69298,9 @@
             "mr_control_type": "flip_final_pi2",
             "mr_parent_cycle_idx": 10,
             "mr_parent_record": "<DATA>/Q5//ModifiedRamsey/ModifiedRamsey_<DATE>/ModifiedRamsey_<TS>_data.h5",
-            "mr_predicted_contrast": 0.9784826940919802,
-            "mr_predicted_p_e_lower": 0.9880249099528907,
-            "mr_predicted_p_e_upper": 0.009542215860910532,
+            "mr_predicted_contrast": 0.98700550012909,
+            "mr_predicted_p_e_lower": 0.9930353108124126,
+            "mr_predicted_p_e_upper": 0.00602981068332258,
             "mr_relax_delay": 500.0,
             "mr_tau_harmonic_k": 1,
             "nqz": 2,
@@ -69842,25 +69842,25 @@
                 "config/mr_predicted_contrast": {
                   "dtype": "float64",
                   "head": [
-                    0.9784826940919802
+                    0.98700550012909
                   ],
-                  "sha1": "b174de2d09934daa",
+                  "sha1": "8107a93213b86c63",
                   "shape": []
                 },
                 "config/mr_predicted_p_e_lower": {
                   "dtype": "float64",
                   "head": [
-                    0.9880249099528907
+                    0.9930353108124126
                   ],
-                  "sha1": "1579eaa12cc98c28",
+                  "sha1": "e644fe328a01a194",
                   "shape": []
                 },
                 "config/mr_predicted_p_e_upper": {
                   "dtype": "float64",
                   "head": [
-                    0.009542215860910532
+                    0.00602981068332258
                   ],
-                  "sha1": "83468f6b86dad211",
+                  "sha1": "55d39ba952efe979",
                   "shape": []
                 },
                 "config/mr_relax_delay": {
@@ -70545,7 +70545,7 @@
             },
             {
               "cfg_delta": {},
-              "cfg_digest": "3b8096ef444dde04",
+              "cfg_digest": "0e07d9edd611a141",
               "kwargs": {},
               "name": "save_config"
             }
@@ -74019,9 +74019,9 @@
             "mr_control_type": "flip_final_pi2",
             "mr_parent_cycle_idx": 0,
             "mr_parent_record": "<DATA>/Q5//ModifiedRamsey/ModifiedRamsey_<DATE>/ModifiedRamsey_<TS>_data.h5",
-            "mr_predicted_contrast": 0.9784826940919802,
-            "mr_predicted_p_e_lower": 0.9880249099528907,
-            "mr_predicted_p_e_upper": 0.009542215860910532,
+            "mr_predicted_contrast": 0.98700550012909,
+            "mr_predicted_p_e_lower": 0.9930353108124126,
+            "mr_predicted_p_e_upper": 0.00602981068332258,
             "mr_relax_delay": 500.0,
             "mr_tau_harmonic_k": 1,
             "nqz": 2,
@@ -74562,25 +74562,25 @@
                 "config/mr_predicted_contrast": {
                   "dtype": "float64",
                   "head": [
-                    0.9784826940919802
+                    0.98700550012909
                   ],
-                  "sha1": "b174de2d09934daa",
+                  "sha1": "8107a93213b86c63",
                   "shape": []
                 },
                 "config/mr_predicted_p_e_lower": {
                   "dtype": "float64",
                   "head": [
-                    0.9880249099528907
+                    0.9930353108124126
                   ],
-                  "sha1": "1579eaa12cc98c28",
+                  "sha1": "e644fe328a01a194",
                   "shape": []
                 },
                 "config/mr_predicted_p_e_upper": {
                   "dtype": "float64",
                   "head": [
-                    0.009542215860910532
+                    0.00602981068332258
                   ],
-                  "sha1": "83468f6b86dad211",
+                  "sha1": "55d39ba952efe979",
                   "shape": []
                 },
                 "config/mr_relax_delay": {
@@ -75249,7 +75249,7 @@
             },
             {
               "cfg_delta": {},
-              "cfg_digest": "0d2b0d3886ac9d0c",
+              "cfg_digest": "1669e367600d69ae",
               "kwargs": {},
               "name": "save_config"
             }
@@ -80126,9 +80126,9 @@
             "mr_control_type": "flip_final_pi2",
             "mr_parent_cycle_idx": 10,
             "mr_parent_record": "<DATA>/Q5//ModifiedRamsey/ModifiedRamsey_<DATE>/ModifiedRamsey_<TS>_data.h5",
-            "mr_predicted_contrast": 0.9784826940919802,
-            "mr_predicted_p_e_lower": 0.9880249099528907,
-            "mr_predicted_p_e_upper": 0.009542215860910532,
+            "mr_predicted_contrast": 0.98700550012909,
+            "mr_predicted_p_e_lower": 0.9930353108124126,
+            "mr_predicted_p_e_upper": 0.00602981068332258,
             "mr_relax_delay": 500.0,
             "mr_tau_harmonic_k": 1,
             "nqz": 2,
@@ -80669,25 +80669,25 @@
                 "config/mr_predicted_contrast": {
                   "dtype": "float64",
                   "head": [
-                    0.9784826940919802
+                    0.98700550012909
                   ],
-                  "sha1": "b174de2d09934daa",
+                  "sha1": "8107a93213b86c63",
                   "shape": []
                 },
                 "config/mr_predicted_p_e_lower": {
                   "dtype": "float64",
                   "head": [
-                    0.9880249099528907
+                    0.9930353108124126
                   ],
-                  "sha1": "1579eaa12cc98c28",
+                  "sha1": "e644fe328a01a194",
                   "shape": []
                 },
                 "config/mr_predicted_p_e_upper": {
                   "dtype": "float64",
                   "head": [
-                    0.009542215860910532
+                    0.00602981068332258
                   ],
-                  "sha1": "83468f6b86dad211",
+                  "sha1": "55d39ba952efe979",
                   "shape": []
                 },
                 "config/mr_relax_delay": {
@@ -81356,7 +81356,7 @@
             },
             {
               "cfg_delta": {},
-              "cfg_digest": "7473763100ed7938",
+              "cfg_digest": "462883f5e7b30655",
               "kwargs": {},
               "name": "save_config"
             }
@@ -213344,9 +213344,9 @@
             "mr_control_type": "flip_final_pi2",
             "mr_parent_cycle_idx": 0,
             "mr_parent_record": "<DATA>/Q5//ModifiedRamsey/ModifiedRamsey_<DATE>/ModifiedRamsey_<TS>_data.h5",
-            "mr_predicted_contrast": 0.9784826940919802,
-            "mr_predicted_p_e_lower": 0.9880249099528907,
-            "mr_predicted_p_e_upper": 0.009542215860910532,
+            "mr_predicted_contrast": 0.98700550012909,
+            "mr_predicted_p_e_lower": 0.9930353108124126,
+            "mr_predicted_p_e_upper": 0.00602981068332258,
             "mr_relax_delay": 500.0,
             "mr_tau_harmonic_k": 1,
             "nqz": 2,
@@ -213888,25 +213888,25 @@
                 "config/mr_predicted_contrast": {
                   "dtype": "float64",
                   "head": [
-                    0.9784826940919802
+                    0.98700550012909
                   ],
-                  "sha1": "b174de2d09934daa",
+                  "sha1": "8107a93213b86c63",
                   "shape": []
                 },
                 "config/mr_predicted_p_e_lower": {
                   "dtype": "float64",
                   "head": [
-                    0.9880249099528907
+                    0.9930353108124126
                   ],
-                  "sha1": "1579eaa12cc98c28",
+                  "sha1": "e644fe328a01a194",
                   "shape": []
                 },
                 "config/mr_predicted_p_e_upper": {
                   "dtype": "float64",
                   "head": [
-                    0.009542215860910532
+                    0.00602981068332258
                   ],
-                  "sha1": "83468f6b86dad211",
+                  "sha1": "55d39ba952efe979",
                   "shape": []
                 },
                 "config/mr_relax_delay": {
@@ -214591,7 +214591,7 @@
             },
             {
               "cfg_delta": {},
-              "cfg_digest": "601e02a1706f3ead",
+              "cfg_digest": "94b86d627ffcdbfe",
               "kwargs": {},
               "name": "save_config"
             }
@@ -218502,9 +218502,9 @@
             "mr_control_type": "flip_final_pi2",
             "mr_parent_cycle_idx": 10,
             "mr_parent_record": "<DATA>/Q5//ModifiedRamsey/ModifiedRamsey_<DATE>/ModifiedRamsey_<TS>_data.h5",
-            "mr_predicted_contrast": 0.9784826940919802,
-            "mr_predicted_p_e_lower": 0.9880249099528907,
-            "mr_predicted_p_e_upper": 0.009542215860910532,
+            "mr_predicted_contrast": 0.98700550012909,
+            "mr_predicted_p_e_lower": 0.9930353108124126,
+            "mr_predicted_p_e_upper": 0.00602981068332258,
             "mr_relax_delay": 500.0,
             "mr_tau_harmonic_k": 1,
             "nqz": 2,
@@ -219046,25 +219046,25 @@
                 "config/mr_predicted_contrast": {
                   "dtype": "float64",
                   "head": [
-                    0.9784826940919802
+                    0.98700550012909
                   ],
-                  "sha1": "b174de2d09934daa",
+                  "sha1": "8107a93213b86c63",
                   "shape": []
                 },
                 "config/mr_predicted_p_e_lower": {
                   "dtype": "float64",
                   "head": [
-                    0.9880249099528907
+                    0.9930353108124126
                   ],
-                  "sha1": "1579eaa12cc98c28",
+                  "sha1": "e644fe328a01a194",
                   "shape": []
                 },
                 "config/mr_predicted_p_e_upper": {
                   "dtype": "float64",
                   "head": [
-                    0.009542215860910532
+                    0.00602981068332258
                   ],
-                  "sha1": "83468f6b86dad211",
+                  "sha1": "55d39ba952efe979",
                   "shape": []
                 },
                 "config/mr_relax_delay": {
@@ -219749,7 +219749,7 @@
             },
             {
               "cfg_delta": {},
-              "cfg_digest": "77d93f46831d425d",
+              "cfg_digest": "47922bbea498e139",
               "kwargs": {},
               "name": "save_config"
             }
@@ -223223,9 +223223,9 @@
             "mr_control_type": "flip_final_pi2",
             "mr_parent_cycle_idx": 0,
             "mr_parent_record": "<DATA>/Q5//ModifiedRamsey/ModifiedRamsey_<DATE>/ModifiedRamsey_<TS>_data.h5",
-            "mr_predicted_contrast": 0.9784826940919802,
-            "mr_predicted_p_e_lower": 0.9880249099528907,
-            "mr_predicted_p_e_upper": 0.009542215860910532,
+            "mr_predicted_contrast": 0.98700550012909,
+            "mr_predicted_p_e_lower": 0.9930353108124126,
+            "mr_predicted_p_e_upper": 0.00602981068332258,
             "mr_relax_delay": 500.0,
             "mr_tau_harmonic_k": 1,
             "nqz": 2,
@@ -223766,25 +223766,25 @@
                 "config/mr_predicted_contrast": {
                   "dtype": "float64",
                   "head": [
-                    0.9784826940919802
+                    0.98700550012909
                   ],
-                  "sha1": "b174de2d09934daa",
+                  "sha1": "8107a93213b86c63",
                   "shape": []
                 },
                 "config/mr_predicted_p_e_lower": {
                   "dtype": "float64",
                   "head": [
-                    0.9880249099528907
+                    0.9930353108124126
                   ],
-                  "sha1": "1579eaa12cc98c28",
+                  "sha1": "e644fe328a01a194",
                   "shape": []
                 },
                 "config/mr_predicted_p_e_upper": {
                   "dtype": "float64",
                   "head": [
-                    0.009542215860910532
+                    0.00602981068332258
                   ],
-                  "sha1": "83468f6b86dad211",
+                  "sha1": "55d39ba952efe979",
                   "shape": []
                 },
                 "config/mr_relax_delay": {
@@ -224453,7 +224453,7 @@
             },
             {
               "cfg_delta": {},
-              "cfg_digest": "343430fe1d97cfad",
+              "cfg_digest": "ce788781c9b3e5ea",
               "kwargs": {},
               "name": "save_config"
             }
@@ -229330,9 +229330,9 @@
             "mr_control_type": "flip_final_pi2",
             "mr_parent_cycle_idx": 10,
             "mr_parent_record": "<DATA>/Q5//ModifiedRamsey/ModifiedRamsey_<DATE>/ModifiedRamsey_<TS>_data.h5",
-            "mr_predicted_contrast": 0.9784826940919802,
-            "mr_predicted_p_e_lower": 0.9880249099528907,
-            "mr_predicted_p_e_upper": 0.009542215860910532,
+            "mr_predicted_contrast": 0.98700550012909,
+            "mr_predicted_p_e_lower": 0.9930353108124126,
+            "mr_predicted_p_e_upper": 0.00602981068332258,
             "mr_relax_delay": 500.0,
             "mr_tau_harmonic_k": 1,
             "nqz": 2,
@@ -229873,25 +229873,25 @@
                 "config/mr_predicted_contrast": {
                   "dtype": "float64",
                   "head": [
-                    0.9784826940919802
+                    0.98700550012909
                   ],
-                  "sha1": "b174de2d09934daa",
+                  "sha1": "8107a93213b86c63",
                   "shape": []
                 },
                 "config/mr_predicted_p_e_lower": {
                   "dtype": "float64",
                   "head": [
-                    0.9880249099528907
+                    0.9930353108124126
                   ],
-                  "sha1": "1579eaa12cc98c28",
+                  "sha1": "e644fe328a01a194",
                   "shape": []
                 },
                 "config/mr_predicted_p_e_upper": {
                   "dtype": "float64",
                   "head": [
-                    0.009542215860910532
+                    0.00602981068332258
                   ],
-                  "sha1": "83468f6b86dad211",
+                  "sha1": "55d39ba952efe979",
                   "shape": []
                 },
                 "config/mr_relax_delay": {
@@ -230560,7 +230560,7 @@
             },
             {
               "cfg_delta": {},
-              "cfg_digest": "8eda94feffb7b870",
+              "cfg_digest": "c0af59bc1f971390",
               "kwargs": {},
               "name": "save_config"
             }

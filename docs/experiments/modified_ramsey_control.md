@@ -296,9 +296,12 @@ The Ramsey cfg always has `pi_gain = qubit_gain` (with `pi2_gain`), `ramsey_tau_
    `SS_PREP_CORRECTABLE` = 0.5; an unknown or uncorrectable MRC purity counts as 1, the
    larger ratio. The prediction leaves out decay during readout and thermal g, so it is
    an upper bound on p: the correction removes the detuning part of the bias only.
-   For scale, at df = 1 MHz with the pi on the branch midpoint the model gives 0.98 at
-   sigma = 0.05 µs, 0.91 at 0.1 µs, 0.70 at 0.2 µs and 0.07 at 0.5 µs; below 0.5 read
-   the ratio as a lower bound.
+   For scale, at df = 1 MHz with the pi on the branch midpoint the model gives 0.99 at
+   sigma = 0.05 µs, 0.95 at 0.1 µs, 0.81 at 0.2 µs and 0.25 at 0.5 µs; below 0.5 read
+   the ratio as a lower bound. Sidecars written before 2026-12-21 hold the prediction of a
+   pulse √2 wider than the played one (0.98, 0.91, 0.70, 0.07), so a ratio corrected with
+   them is too high: at df = 1 MHz, sigma = 0.1 µs by (0.95/0.91)² = 1.07×
+   ([history](modified_ramsey.md#echo-is-a-null-only-for-short-pulses)).
    The ratio MRC/MR and its one-sided 95 % bootstrap bound use `_lag_cov_ratio`, as for
    the validation controls. It is NaN with a reason when the MR record's own sum is not
    significantly > 0, the two K differ (fallback path), or either record lacks the

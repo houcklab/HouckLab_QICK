@@ -206,23 +206,26 @@ tau = k / (2 df) with odd k (CSTQ03 Q2 parameters, 2026-08-04, sigma = 0.1 us):
 | k | tau | result |
 |---|---|---|
 | 1 | 0.185 us | infeasible: the two pi/2 envelopes already span 4 sigma = 0.4 us; the program raises |
-| 3 | 0.5556 us | gap 0.156 us, realised phase 3.0008 pi, mapping contrast 1.000; but echo_null needs tau > 8 sigma = 0.80 us, so it is skipped and `all_expected` is forced False |
-| 5 | 0.9259 us | echo gap 0.063 us, realised phase 4.997 pi; echo_null is feasible but, at sigma = 0.1 us, not a null: it keeps 0.641 contrast against the main 0.732 (symmetric), so `build_control_variants` marks it "not a null at these settings" |
+| 3 | 0.5556 us | gap 0.156 us, realised phase 3.0008 pi, mapping contrast 1.000 for ideal pulses (0.844 predicted with the played ones); but echo_null needs tau > 8 sigma = 0.80 us, so it is skipped and `all_expected` is forced False |
+| 5 | 0.9259 us | echo gap 0.063 us, realised phase 4.997 pi; echo_null is feasible but, at sigma = 0.1 us, not a null: it keeps 0.481 contrast against the main 0.844 (symmetric), so `build_control_variants` marks it "not a null at these settings" |
 
 Normally prefer the smallest feasible odd k (T2* is worst at maximum charge sensitivity). k = 5
 was recommended on the premise that it keeps echo_null as a decisive control, but at sigma =
 0.1 us the finite-pulse echo is not a null at either k (skipped at k = 3, not a null at k = 5;
 see [the echo null](../experiments/modified_ramsey.md#echo-is-a-null-only-for-short-pulses)).
-The echo becomes a usable null only at shorter sigma (sigma = 0.04 us, k = 3: echo 0.063
-against main 0.960). The legacy runner (`runners/CSTQ03_BFC.py`, deleted 2026-10-18) had `df` = 1, `tau_harmonic_k` = 1,
+The echo becomes a usable null only at shorter sigma (sigma = 0.04 us, k = 3: echo 0.042
+against main 0.976). The legacy runner (`runners/CSTQ03_BFC.py`, deleted 2026-10-18) had `df` = 1, `tau_harmonic_k` = 1,
 which contradicts this analysis; the session keeps them (`df=1` in `STEP["modified_ramsey"]` of
 `runners/archive/CSTQ03_2026_10_01_session.py`, `tau_harmonic_k` = 1 as the `R.modified_ramsey` default).
 
 ### Unresolved drive-bandwidth limit (df = 2.7 MHz, sigma = 0.1 us)
 
-A 4-sigma Gaussian pi/2 has peak Rabi rate 0.0997 / sigma = 0.997 MHz. The symmetric drive
-detunes each branch by df/2 = 1.35 MHz: ratio 1.354 (standard drive: 2.708). Above 1.0 the
-off-resonant branch is under-rotated and mapping contrast degrades for any tau. Ratio <= 1 needs
+On the gate's nominal scale a 4-sigma Gaussian pi/2 has peak Rabi rate 0.0997 / sigma =
+0.997 MHz. The symmetric drive detunes each branch by df/2 = 1.35 MHz: ratio 1.354 (standard
+drive: 2.708). The played pulse is narrower and stronger (0.142 / sigma = 1.42 MHz,
+[drive bandwidth](../experiments/modified_ramsey.md#drive-bandwidth-00997σ)): true ratios 0.95 and
+1.91, predicted contrast 0.844 (symmetric) and 0.399 (standard). The off-resonant branch is
+under-rotated and mapping contrast degrades for any tau. A nominal ratio <= 1 needs
 sigma <= 0.0739 us (symmetric) or <= 0.0369 us (standard). The pi/2 sits at only 3.7% of DAC full
 scale; halving sigma needs gain about 2400 (7.3% FS), so there is headroom. The session runs with
 `max_drive_bandwidth_ratio` = 1.4 "under protest" so the degraded contrast is measured rather

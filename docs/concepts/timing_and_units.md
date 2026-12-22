@@ -106,6 +106,13 @@ zones.
 
 - Gaussian pulses are `4*sigma` long, both measured in generator cycles:
   `sigma = us2cycles(sigma, gen_ch=qubit_ch)`, `length = us2cycles(4*sigma, gen_ch=qubit_ch)`.
+- `sigma` is **not** the pulse's standard deviation. qick's tProc v1 `add_gauss(sigma=s)` divides
+  by sqrt(2) (`GAUSS_BUG` in `qick.asm_v1`, kept upstream so that calibrated gains stay valid): the
+  played amplitude is exp(-(t - 2s)^2 / s^2), std **sigma/sqrt(2)**, cut at +-2.8 std. Everything
+  measured with these pulses is self-consistent, because the gains are calibrated with the same
+  envelope. Anything computed from the shape (bandwidth, Rabi rate, off-resonant transfer) must
+  use the std, `qicklab.core.schedule.GAUSS_STD_PER_SIGMA * sigma`: the pi/2 peak Rabi frequency is
+  0.142/sigma and the spectral FWHM at low power 0.375/sigma (MHz, sigma in us).
 - Flat-top pulses (`flattop_length` not None) use the same Gaussian as rise/fall and a flat
   segment of `flattop_length`. The flat segment does not follow a register-swept gain (only the
   ramp `gain` register is updated), so a register-swept Rabi is invalid with flat-top;

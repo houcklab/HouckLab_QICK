@@ -12,7 +12,7 @@ from qicklab.analysis.telegraph_trace import (
 from qicklab.core.active_reset import ActiveResetMixin
 from qicklab.core.experiment import ExperimentClass
 from qicklab.core.readout import cover_readout_window
-from qicklab.core.schedule import RepPeriodMixin
+from qicklab.core.schedule import GAUSS_STD_PER_SIGMA, RepPeriodMixin
 
 # h5 code of cfg["mr_control_type"]; expected signatures in docs/experiments/modified_ramsey.md.
 MR_CONTROL_TYPE_CODES = {
@@ -65,6 +65,16 @@ def _step_unitaries(om_x, om_y, delta_rad_us, dt_us):
     return u
 
 
+def _played_gaussian(sigma_us, n_steps):
+    """(envelope, step [us], pulse length [us]) of the pulse the programs play for
+    cfg["sigma"] = sigma_us: 4*sigma long, std sigma/sqrt(2) (GAUSS_STD_PER_SIGMA)."""
+    pulse_us = 4.0 * float(sigma_us)
+    dt = pulse_us / n_steps
+    t = (np.arange(n_steps) + 0.5) * dt
+    std = GAUSS_STD_PER_SIGMA * float(sigma_us)
+    return np.exp(-((t - 0.5 * pulse_us) ** 2) / (2.0 * std**2)), dt, pulse_us
+
+
 def predict_parity_mapping(
     df_mhz,
     sigma_us,
@@ -77,19 +87,16 @@ def predict_parity_mapping(
     n_steps=200,
 ):
     """Predicted P(e|upper), P(e|lower) and contrast of the programmed sequence for an ideal
-    two-level qubit (no T2, no readout error): nominal 4*sigma truncated Gaussians whose
-    on-resonance area is calibrated to pi/2 (the echo pi: pi, phase 0), the branch detuning
-    acting during the pulses and the gaps, pulses centre-to-centre at tau (the pi at tau/2).
-    Piecewise-constant 2x2 propagator, n_steps per pulse
+    two-level qubit (no T2, no readout error): the played Gaussians (4*sigma long, std
+    sigma/sqrt(2)) whose on-resonance area is calibrated to pi/2 (the echo pi: pi, phase 0),
+    the branch detuning acting during the pulses and the gaps, pulses centre-to-centre at tau
+    (the pi at tau/2). Piecewise-constant 2x2 propagator, n_steps per pulse
     (docs/experiments/modified_ramsey.md#echo-is-a-null-only-for-short-pulses)."""
-    pulse_us = 4.0 * float(sigma_us)
+    env, dt, pulse_us = _played_gaussian(sigma_us, n_steps)
     n_gaps = 2 if use_pi_pulse else 1
     gap_us = float(tau_us) / n_gaps - pulse_us
     if gap_us <= 0:
         raise ValueError(f"tau={tau_us} us leaves no gap between {n_gaps + 1} 4*sigma pulses")
-    dt = pulse_us / n_steps
-    t = (np.arange(n_steps) + 0.5) * dt
-    env = np.exp(-((t - 2.0 * sigma_us) ** 2) / (2.0 * sigma_us**2))
     env_area = env.sum() * dt
     pulses = [(pi2_area_rad, 0.0)]
     if use_pi_pulse:
@@ -117,13 +124,11 @@ def predict_parity_mapping(
 
 
 def predict_pi_transfer(sigma_us, detuning_mhz, area_rad=np.pi, n_steps=200):
-    """Predicted |e> -> |g> probability of one nominal 4*sigma truncated Gaussian whose
-    on-resonance area is area_rad (the active-reset pi), for an ideal two-level qubit at
-    detuning_mhz = f_qubit - f_drive (same propagator as predict_parity_mapping)."""
-    pulse_us = 4.0 * float(sigma_us)
-    dt = pulse_us / n_steps
-    t = (np.arange(n_steps) + 0.5) * dt
-    env = np.exp(-((t - 2.0 * sigma_us) ** 2) / (2.0 * sigma_us**2))
+    """Predicted |e> -> |g> probability of one played Gaussian (4*sigma long, std
+    sigma/sqrt(2)) whose on-resonance area is area_rad (the active-reset pi), for an ideal
+    two-level qubit at detuning_mhz = f_qubit - f_drive (same propagator as
+    predict_parity_mapping)."""
+    env, dt, _ = _played_gaussian(sigma_us, n_steps)
     om = area_rad / (env.sum() * dt) * env
     u_total = np.eye(2, dtype=complex)
     for u_step in _step_unitaries(om, np.zeros_like(om), 2.0 * np.pi * float(detuning_mhz), dt):
@@ -166,8 +171,10 @@ def plan_parity_mapping(
     drive_freq_offset_mhz=None,
 ):
     """Hardware-free timing/bandwidth feasibility of the parity -> state mapping with
-    nominal 4*sigma envelopes; returns feasible, errors, warnings and the derived
-    numbers (docs/experiments/modified_ramsey.md)."""
+    4*sigma envelopes; returns feasible, errors, warnings and the derived numbers
+    (docs/experiments/modified_ramsey.md). rabi_pi2_mhz and bandwidth_ratio are on the
+    nominal scale of the program's gate, not the played pulse's
+    (docs/experiments/modified_ramsey.md#drive-bandwidth-00997σ)."""
     errors, warnings = [], []
     if df_mhz <= 0:
         raise ValueError("df_mhz must be positive")

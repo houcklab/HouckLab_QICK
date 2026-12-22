@@ -3,33 +3,43 @@ Predicted parity -> state mapping of the Modified-Ramsey sequence (F31).
 
 The Hahn-echo control is a parity null only for pulses short against 1/df: at the
 bandwidth-limited operating point the detuned echo pi is itself parity-dependent.
-predict_parity_mapping propagates the programmed pulses (finite truncated Gaussians, the
+predict_parity_mapping propagates the played pulses (finite truncated Gaussians, the
 branch detuning acting during them) and build_control_variants / compare_parity_controls
-exclude an echo_null that is predicted to keep parity contrast. Hardware-free.
+exclude an echo_null that is predicted to keep parity contrast. The Gaussian is the one qick
+compiles for cfg["sigma"]: 4*sigma long with std sigma/sqrt(2). Hardware-free.
 """
 
 import math
 
 import numpy as np
+import pytest
 from scipy.integrate import solve_ivp
 from scipy.special import erf
 
 from qicklab.analysis.modified_ramsey import compare_parity_controls
+from qicklab.core.fakes import FakeSocCfg
+from qicklab.core.schedule import GAUSS_STD_PER_SIGMA
 from qicklab.experiments.modified_ramsey import (
     ECHO_NULL_MAX_PREDICTED_RESIDUAL_RATIO,
+    ModifiedRamseyProgram,
+    _played_gaussian,
     build_control_variants,
     plan_parity_mapping,
     predict_parity_mapping,
 )
+from qicklab.hardware.board import BaseConfig
+from tests.test_program_timing import MR_PARAMS, _cfg
 
 
 def _reference_p_e(detuning_mhz, sigma_us, tau_us, use_pi_pulse, final_phase_deg):
     """Independent solve_ivp integration of i dpsi/dt = H psi with the continuous
-    truncated Gaussian, H = (Omega(t)(cos phi X + sin phi Y) + 2 pi Delta Z) / 2."""
+    truncated Gaussian (std sigma/sqrt(2), cut at +-2 sigma), H = (Omega(t)(cos phi X +
+    sin phi Y) + 2 pi Delta Z) / 2."""
     pulse = 4.0 * sigma_us
+    std = sigma_us / math.sqrt(2.0)
     n_gaps = 2 if use_pi_pulse else 1
     gap = tau_us / n_gaps - pulse
-    area = sigma_us * math.sqrt(2.0 * math.pi) * erf(math.sqrt(2.0))
+    area = std * math.sqrt(2.0 * math.pi) * erf(2.0 * sigma_us / (std * math.sqrt(2.0)))
     pulses = [(math.pi / 2, 0.0)]
     if use_pi_pulse:
         pulses.append((math.pi, 0.0))
@@ -42,7 +52,7 @@ def _reference_p_e(detuning_mhz, sigma_us, tau_us, use_pi_pulse, final_phase_deg
         hx = hy = 0.0
         for t0, (theta, phi) in zip(starts, pulses):
             if t0 <= t <= t0 + pulse:
-                om = theta / area * math.exp(-((t - t0 - 2 * sigma_us) ** 2) / (2 * sigma_us**2))
+                om = theta / area * math.exp(-((t - t0 - 2 * sigma_us) ** 2) / (2 * std**2))
                 hx, hy = (
                     0.5 * om * math.cos(math.radians(phi)),
                     0.5 * om * math.sin(math.radians(phi)),
@@ -70,6 +80,30 @@ def _scheme(df, sigma, k, symmetric, echo, flip=False):
     offset = -df / 2.0 if symmetric else 0.0
     phase = ((90 if symmetric else 180) + (180 if flip else 0)) % 360
     return tau, offset, phase
+
+
+@pytest.mark.parametrize("board", ["A", "B"])
+@pytest.mark.parametrize("sigma", [0.02, 0.04, 0.1, 0.25])
+def test_model_gaussian_is_the_compiled_envelope(board, sigma):
+    """The predictions propagate the envelope the program loads into the generator, which is
+    narrower than a Gaussian of std cfg["sigma"] (qick's add_gauss divides sigma by sqrt(2))."""
+    soccfg = FakeSocCfg(board)
+    cfg = _cfg(BaseConfig, **MR_PARAMS) | {"sigma": sigma, "df": 0.4, "use_active_reset": False}
+    cfg |= {"reps": 4, "shots": 4, "max_drive_bandwidth_ratio": 99}
+    prog = ModifiedRamseyProgram(soccfg, cfg)
+    ch = cfg["qubit_ch"]
+    played = prog.envelopes[ch]["envs"]["qubit"]["data"][:, 0].astype(float)
+    played /= played.max()
+    fs = soccfg["gens"][ch]["fs"]  # MHz
+    model, _, pulse_us = _played_gaussian(sigma, played.size)
+    assert abs(played.size / fs - pulse_us) < 0.02 * pulse_us
+    # sigma is rounded to generator cycles, then sigma/sqrt(2) again: the std is off by less than
+    # 1/2 + 1/(2 sqrt 2) = 0.85 cycle, which changes the envelope by at most (2/e) * 0.85 / std
+    std_cycles = soccfg["gens"][ch]["f_fabric"] * GAUSS_STD_PER_SIGMA * sigma
+    tol = 2.0 / math.e * 0.85 / std_cycles + 0.003
+    assert np.max(np.abs(played - model)) < tol, (np.max(np.abs(played - model)), tol)
+    nominal = np.exp(-0.5 * np.linspace(-2.0, 2.0, played.size) ** 2)
+    assert np.max(np.abs(played - nominal)) > 0.2
 
 
 def test_propagator_matches_solve_ivp_reference():
@@ -105,33 +139,35 @@ def test_short_pulse_limit_is_the_ideal_mapping():
 
 
 def test_finite_pulse_echo_keeps_parity_contrast():
-    # CSTQ03 Q2 (df = 2.7 MHz, k = 5), sigma 0.1 us: the documented recommended setting.
+    # CSTQ03 Q2 (df = 2.7 MHz, k = 5), sigma 0.1 us: the documented recommended setting. The
+    # values are those of the played pulse; a std of sigma would give 0.732 / 0.641 (symmetric)
+    # and 0.127 / 0.884 (standard).
     tau, offset, phase = _scheme(2.7, 0.1, 5, True, False)
     main = predict_parity_mapping(2.7, 0.1, tau, offset, final_pi2_phase_deg=phase)
     echo = predict_parity_mapping(
         2.7, 0.1, tau, offset, use_pi_pulse=True, final_pi2_phase_deg=phase
     )
-    assert abs(main["contrast"] - 0.732) < 2e-3 and abs(echo["contrast"] - 0.641) < 2e-3
+    assert abs(main["contrast"] - 0.844) < 2e-3 and abs(echo["contrast"] - 0.481) < 2e-3
     # Standard scheme: the echo is more parity-sensitive than the measurement.
     tau, offset, phase = _scheme(2.7, 0.1, 5, False, False)
     main = predict_parity_mapping(2.7, 0.1, tau, offset, final_pi2_phase_deg=phase)
     echo = predict_parity_mapping(
         2.7, 0.1, tau, offset, use_pi_pulse=True, final_pi2_phase_deg=phase
     )
-    assert abs(main["contrast"] - 0.127) < 2e-3 and abs(echo["contrast"] - 0.884) < 2e-3
+    assert abs(main["contrast"] - 0.399) < 2e-3 and abs(echo["contrast"] - 0.663) < 2e-3
     # (residual / main)^2, the lag-covariance scale, at the refuter's reference points.
-    for sigma, k, expected in ((0.0739, 5, 0.27), (0.05, 5, 0.054), (0.04, 3, 0.004)):
+    for sigma, k, expected in ((0.0739, 5, 0.096), (0.05, 5, 0.018), (0.04, 3, 0.002)):
         tau, offset, phase = _scheme(2.7, sigma, k, True, False)
         m = predict_parity_mapping(2.7, sigma, tau, offset, final_pi2_phase_deg=phase)
         e = predict_parity_mapping(
             2.7, sigma, tau, offset, use_pi_pulse=True, final_pi2_phase_deg=phase
         )
-        assert abs((e["contrast"] / m["contrast"]) ** 2 - expected) < 0.01, (sigma, k)
+        assert abs((e["contrast"] / m["contrast"]) ** 2 - expected) < 1e-3, (sigma, k)
 
 
 def test_plan_reports_predicted_mapping():
     p = plan_parity_mapping(0.5, 0.1)
-    assert 0.97 < p["predicted_mapping"]["contrast"] < 0.99, p["predicted_mapping"]  # ratio 0.5
+    assert abs(p["predicted_mapping"]["contrast"] - 0.989) < 2e-3, p["predicted_mapping"]
     # No gap: no prediction (and infeasible).
     assert plan_parity_mapping(2.0, 0.1)["predicted_mapping"] is None
 
@@ -157,8 +193,8 @@ def test_control_variants_mark_echo_not_a_null():
     assert "not a null at these settings" in echo["null_invalid_reason"]
     assert echo["cfg"]["mr_null_control_valid"] is False
     assert echo["cfg"]["mr_predicted_residual_ratio"] > ECHO_NULL_MAX_PREDICTED_RESIDUAL_RATIO
-    assert abs(echo["cfg"]["mr_predicted_contrast"] - 0.641) < 2e-3
-    assert abs(by["parity"]["cfg"]["mr_predicted_contrast"] - 0.732) < 2e-3
+    assert abs(echo["cfg"]["mr_predicted_contrast"] - 0.481) < 2e-3
+    assert abs(by["parity"]["cfg"]["mr_predicted_contrast"] - 0.844) < 2e-3
     assert by["drive_off"]["cfg"]["mr_predicted_contrast"] == 0.0
     assert by["parity"]["null_control_valid"] is None
     assert "mr_null_control_valid" not in by["flip_final_pi2"]["cfg"]
@@ -166,6 +202,10 @@ def test_control_variants_mark_echo_not_a_null():
     v = build_control_variants(_base(0.04, 3), include=("echo_null",))[0]
     assert v["null_control_valid"] is True and v["null_invalid_reason"] == "", v
     assert v["cfg"]["mr_predicted_residual_ratio"] < 0.1
+    # sigma 0.05, k = 5: 0.133x, a usable null (a std of sigma would give 0.23x, excluded)
+    v = build_control_variants(_base(0.05, 5), include=("echo_null",))[0]
+    assert v["null_control_valid"] is True, v
+    assert abs(v["cfg"]["mr_predicted_residual_ratio"] - 0.133) < 2e-3
 
 
 def _rec(control_type=None, lag=1.0, seed=0, hmm=None, occ1=0.5):
