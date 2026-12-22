@@ -1,6 +1,7 @@
 """Zero-span parity run: optional doublet/separator recalibration, validation stages 1-3
 (feeding the probe and drive frequencies forward), acquisition, analysis, stages 8/7/9."""
 
+import datetime
 import os
 
 import numpy as np
@@ -194,6 +195,7 @@ def modulation_gate(m, params):
 
 
 def run_zero_span_parity(ctx, p):
+    _run_start = datetime.datetime.now().isoformat()
     zsp_outerFolder = ctx.outerFolder + "ZeroSpanParity/"
     os.makedirs(zsp_outerFolder, exist_ok=True)
 
@@ -648,5 +650,9 @@ def run_zero_span_parity(ctx, p):
         print(f"[stage 7] swept {p['Environment_params']['param_name']}: {_e['table']}")
 
     if p["Build_EvidenceReport"]:
-        _rep = build_evidence_report(_val_out_dir, os.path.join(_val_out_dir, "EVIDENCE.md"))
+        # one report per record, from this run's sidecars only (the folder is the day's)
+        _stem = os.path.splitext(os.path.basename(zsp_exp.fname))[0]
+        _rep = build_evidence_report(
+            _val_out_dir, os.path.join(_val_out_dir, f"{_stem}_EVIDENCE.md"), since=_run_start
+        )
         print(f"[stage 9] evidence report written: {_rep}")

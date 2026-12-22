@@ -89,7 +89,7 @@ Recipe: `R.zero_span_parity(...)` (`qicklab.runs.recipes`, `help(R.zero_span_par
 | `environment` | keys below | dict | stage-7 settings (environment.\*) |  |
 | `environment.param_name` | `'power_dB'` | text | stage-7 swept environment parameter |  |
 | `environment.values` | `[-10, -8, -6, -4]` | dB | stage-7 values of that parameter | units of the default power_dB |
-| `build_evidence_report` | `False` | flag | write EVIDENCE.md from the stage results |  |
+| `build_evidence_report` | `False` | flag | write \<record>_EVIDENCE.md from this run's stage results |  |
 
 </details>
 
@@ -393,7 +393,7 @@ Validation-stage parameters, as `<keyword>.<key>` of the recipe's dict keywords
     `_iq_scatter.png` (uncoloured) is drawn.
 - **Validation:** per-stage JSON sidecars plus raw arrays (stitched IQ, references,
   `freqs`, `Z_on`/`Z_off` and their standard errors), each tagged with an
-  `analysis_version`, and `EVIDENCE.md` from stage 9. The stage-1/2 error fields are
+  `analysis_version`, and `<record>_EVIDENCE.md` from stage 9. The stage-1/2 error fields are
   listed under [Stage-1/2 contrast SNR](#stage-12-contrast-snr).
 
 ## Analysis
@@ -638,7 +638,7 @@ automatic pass/fail**.
 | 6 | Dwell times | Exponential dwell distributions, stable vs threshold | **not implemented** (`threshold_stability` exists, unused) |
 | 7 | Environment | Rate vs power, detuning, drive-off; temperature logged by hand | `run_environment_sweep` |
 | 8 | Instrument controls | A drive off, B drive far detuned → level stays at the drive-off reference (`null_ok`); C probe off-resonance → contrast vanishes; D drive each branch in turn → both raise the level (`both_branches_respond`), branch ratio, complementarity, midpoint null; nulls and responses tested with batch-means errors against a Student-t critical value ([below](#stage-8-instrument-controls)) | `run_control_suite` |
-| 9 | Evidence report | Collate stages 1–8 into EVIDENCE.md (scalar tables; stage 8 also a variant/metric table) | `build_evidence_report` |
+| 9 | Evidence report | Collate this run's stages 1–8 into `<record>_EVIDENCE.md` (scalar tables; stage 8 also a variant/metric table) | `build_evidence_report` |
 
 - **Run order:** stage 1 → stage 2 → stage 1 again (refine) → stage 3 (gate) →
   stage 4 → stages 5/6 → stage 8 → stage 7 → stage 9. Optimise the probe (stage 1)
@@ -688,7 +688,10 @@ Stages 1-3 measure under that CW readout, so they run first and feed the main re
   copy of the cfg. The main record is a fresh instance built from the final cfg, so its
   program depends only on the chosen values, not on what the stages left in the cfg.
   Stages 8 and 7 run on the main instance after the record. Every sidecar and
-  `EVIDENCE.md` go to the same run folder.
+  `<record>_EVIDENCE.md` go to the same folder, which all runs of a day share. The report
+  takes only the sidecars written since its run started. Before 2026-12-21 it took the
+  whole folder and was always called `EVIDENCE.md`, so a second run of the day overwrote
+  the first one's report and mixed both runs' stages.
 - **Stage 1 → `read_pulse_freq`.** When `best_freq` is finite and its own
   `contrast_snr` (the SNR at `best_freq`, not `contrast_snr_max`) exceeds
   `contrast_snr_threshold`, the cfg's `read_pulse_freq` becomes `best_freq`; otherwise it
@@ -856,7 +859,7 @@ Stages 1-3 measure under that CW readout, so they run first and feed the main re
 (score > 0 = bright, e). Every variant rebuilds the program (`set_qubit_gain`) after
 its cfg change, and the base point is rebuilt at the end, also when an acquisition
 raises. A drive-off record is the reference. The per-variant results are in the
-sidecar's `variants`; EVIDENCE.md renders them as a `variant | metric | value` table.
+sidecar's `variants`; the evidence report renders them as a `variant | metric | value` table.
 
 - **Record length.** One acquisition holds `reps_per_chunk` samples, the run's value
   (stage 1 restores it), e.g. 10000 × 20 µs = 200 ms.

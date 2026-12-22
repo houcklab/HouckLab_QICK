@@ -664,7 +664,7 @@ _ZSP = {
     "control":                    ("dict", "stage-8 settings (control.*)"),
     "validate_environment_sweep": ("flag", "stage 7: environment sweep"),
     "environment":                ("dict", "stage-7 settings (environment.*)"),
-    "build_evidence_report":      ("flag", "write EVIDENCE.md from the stage results"),
+    "build_evidence_report":      ("flag", "write <record>_EVIDENCE.md from this run's stage results"),
 }
 _ZSP_SUB = {
     # keyword: {legacy key: (units, meaning, notes)}

@@ -310,6 +310,34 @@ def test_build_evidence_report(tmp_path):
     assert "correlation" in text
 
 
+def test_evidence_report_keeps_the_runs_of_a_day_apart(tmp_path):
+    """Every run of a day shares one folder: a report must not show an earlier run's stages."""
+    d = str(tmp_path)
+    for hour, best in ((10, 99.0), (15, 101.0)):
+        with open(os.path.join(d, f"1_static_contrast_{hour}.json"), "w") as fh:
+            json.dump(
+                {
+                    "stage": "1_static_contrast",
+                    "timestamp": f"2026-01-01T{hour}:00:00.000001",
+                    "analysis_version": ANALYSIS_VERSION,
+                    "scalars": {"best_freq": best},
+                },
+                fh,
+            )
+    second = build_evidence_report(
+        d, os.path.join(d, "run2_EVIDENCE.md"), since="2026-01-01T14:59:58"
+    )
+    with open(second) as fh:
+        text = fh.read()
+    assert text.count("## 1_static_contrast") == 1
+    assert "101.0" in text and "99.0" not in text
+    # without `since` the whole folder is collated, each section with its time
+    with open(build_evidence_report(d, os.path.join(d, "all.md"))) as fh:
+        text = fh.read()
+    assert text.count("## 1_static_contrast") == 2
+    assert "2026-01-01T10:00:00" in text and "2026-01-01T15:00:00" in text
+
+
 # ---------------------------------------------------------------------------------------
 # Stage 8 statistics (F19): synthetic parity telegraphs, batch-means standard errors
 # ---------------------------------------------------------------------------------------

@@ -974,7 +974,7 @@ Recipe: `R.zero_span_parity(...)` (`qicklab.runs.recipes`, `help(R.zero_span_par
 | `environment` | keys below | dict | stage-7 settings (environment.\*) |  |
 | `environment.param_name` | `'power_dB'` | text | stage-7 swept environment parameter |  |
 | `environment.values` | `[-10, -8, -6, -4]` | dB | stage-7 values of that parameter | units of the default power_dB |
-| `build_evidence_report` | `False` | flag | write EVIDENCE.md from the stage results |  |
+| `build_evidence_report` | `False` | flag | write \<record>_EVIDENCE.md from this run's stage results |  |
 
 ## Developer appendix: the experiment cfg
 

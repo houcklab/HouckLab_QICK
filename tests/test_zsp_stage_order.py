@@ -215,7 +215,11 @@ def _install(
     monkeypatch.setattr(zs, "run_modulation_check", s3)
     monkeypatch.setattr(zs, "run_control_suite", s8)
     monkeypatch.setattr(zs, "run_environment_sweep", s7)
-    monkeypatch.setattr(zs, "build_evidence_report", lambda d, o: log.append(("stage9", None, {})))
+    monkeypatch.setattr(
+        zs,
+        "build_evidence_report",
+        lambda d, o, since=None: log.append(("stage9", None, {"out": o, "since": since})),
+    )
     monkeypatch.setattr(zs, "get_apriori_separator_from_singleshot", sep)
     return log
 
@@ -272,6 +276,9 @@ def test_stages_1_to_3_run_first_and_feed_the_main_record(monkeypatch, tmp_path)
     assert cfg["modulation_block_t"] > zs.MODULATION_MIN_BLOCK_T
     assert cfg["modulation_gate_passed"] is True
     assert cfg["modulation_correlation"] == pytest.approx(0.2)
+    # stage 9: one report per record, named after it
+    assert ev["stage9"][2]["out"].endswith(f"run{main}_EVIDENCE.md")
+    assert ev["stage9"][2]["since"] is not None
     # control D drives the cached lines shifted by the stage-2 refinement (+0.05 MHz)
     assert ev["stage8"][3]["lower"] == pytest.approx(F_Q - 0.25, abs=5e-3)
     assert ev["stage8"][3]["higher"] == pytest.approx(F_Q + 0.35, abs=5e-3)

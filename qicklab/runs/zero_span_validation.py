@@ -751,12 +751,13 @@ _STAGE_ORDER = [
 ]
 
 
-def build_evidence_report(run_dir, out_path):
+def build_evidence_report(run_dir, out_path, since=None):
     """Stage 9: collate per-stage sidecars into one markdown report. NO pass/fail.
 
     Scans run_dir for *.json sidecars, groups by stage prefix, embeds figures and
     scalar tables in canonical order (plus the per-variant table of stage 8). Flags stale
-    analysis_version.
+    analysis_version. run_dir is the day's folder, shared by every run of that day: `since`
+    (an ISO local time) keeps only the sidecars written from then on; None takes them all.
     """
     sidecars = []
     for fn in sorted(os.listdir(run_dir)):
@@ -767,6 +768,8 @@ def build_evidence_report(run_dir, out_path):
             except (ValueError, OSError):
                 continue
             if "stage" in meta:
+                if since is not None and meta.get("timestamp", "") < since:
+                    continue
                 meta["_file"] = fn
                 sidecars.append(meta)
 
@@ -785,6 +788,8 @@ def build_evidence_report(run_dir, out_path):
     ]
     for m in sidecars:
         lines.append(f"## {m['stage']}")
+        lines.append("")
+        lines.append(f"_{m.get('timestamp', 'time unknown')}, `{m['_file']}`_")
         lines.append("")
         if m.get("analysis_version") != ANALYSIS_VERSION:
             lines.append(
