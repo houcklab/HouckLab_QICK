@@ -292,6 +292,27 @@ def test_gain_compare_aborted_run_switches_pump_off(env, monkeypatch, exc, outco
     assert int(npz(env)["completed_repeats"]) == 1
 
 
+def test_gain_compare_stops_when_the_off_state_is_not_reached(env, monkeypatch):
+    """A failed RF-off write used to print a warning and take the "OFF" trace with the pump on:
+    one failure in four repeats turned a 9 dB gain into 6.75 dB."""
+    mod, calls = load_gc(env, monkeypatch)
+    real = mod.disable_pump_channels
+    n = []
+
+    def flaky(channels):
+        n.append(1)
+        return False if len(n) == 2 else real(channels)  # the second repeat's OFF write fails
+
+    monkeypatch.setattr(mod, "disable_pump_channels", flaky)
+    with pytest.raises(RuntimeError, match="could not be switched off"):
+        mod.main()
+    assert calls == [False, True]  # no trace was taken in the failed OFF state
+    assert int(npz(env)["completed_repeats"]) == 1
+    synth = FakeSynth.instances[-1]
+    assert synth.closed and not any(ch.rf_enable for ch in synth.channels)
+    assert read_log(env.state_dir)[0]["outcome"] == "error"
+
+
 @pytest.mark.parametrize("how", ["--off", "constant"])
 def test_gain_compare_off_override(env, monkeypatch, how):
     mod, _ = load_gc(env, monkeypatch)

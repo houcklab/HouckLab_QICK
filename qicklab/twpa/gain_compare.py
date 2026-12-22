@@ -267,7 +267,11 @@ def main():
 
         for r in range(N_REPEATS):
             # OFF: disable pump RF (freq/power left parked at the ON point).
-            disable_pump_channels(pump_channels)
+            if not disable_pump_channels(pump_channels):
+                raise RuntimeError(
+                    "pump RF could not be switched off: the OFF trace would be taken with the "
+                    "pump on and understate the gain"
+                )
             time.sleep(SETTLE_AFTER_PUMP_S)
             s21_off[r] = measure()
 
