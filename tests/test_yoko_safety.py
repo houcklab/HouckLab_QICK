@@ -105,6 +105,23 @@ def test_ramp_current_starts_from_zero_after_enable(monkeypatch):
     assert max(abs(b - a) for a, b in zip(levels, levels[1:])) <= 300e-9 * 0.05 * (1 + 1e-9)
 
 
+def test_ramp_current_raises_when_the_level_does_not_land(monkeypatch):
+    """A clipped setpoint reads back wrong: the ramp must not report the target as reached."""
+    monkeypatch.setattr(Y.time, "sleep", lambda s: None)
+    dev = ScriptedYoko(output=True, func="CURR", rang=1e-3, level=0.0, clip=10e-6)
+    Y.ramp_current(dev, 9e-6, 1.0, dt=0.05)
+    with pytest.raises(RuntimeError, match=r"reads \+10.000 uA after ramping to \+18.000 uA"):
+        Y.ramp_current(dev, 18e-6, 1.0, dt=0.05)
+    assert dev.level == 10e-6  # left where it landed
+    assert Y.last_levels()["twpa_bias"]["readback"] == 10e-6
+    # rounding by the 1 mA (10 nA) and 10 mA (100 nA) ranges passes
+    dev = ScriptedYoko(output=True, func="CURR", rang=10e-3, level=0.0)
+    dev.query = lambda cmd, _q=dev.query: (
+        f"{round(dev.level / 100e-9) * 100e-9:E}" if cmd == ":SOUR:LEV?" else _q(cmd)
+    )
+    Y.ramp_current(dev, 7.04e-6, 1.0, dt=0.05)
+
+
 # --- charge line: open_charge_yoko ------------------------------------------------------------
 
 

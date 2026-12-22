@@ -208,7 +208,10 @@ resistor value was unreliable.
   present `:SOUR:LEV?` every `dt` s (default `yoko.STEP_PERIOD_S` = 0.05 s; the twpa scripts pass
   `set_bias.STEP_PERIOD_S`, also 0.05 s); it assumes current-source mode. Its target and final
   `:SOUR:LEV?` read-back go into the provenance of later saves in the same process as
-  `bias.twpa_bias` ([architecture](architecture.md#provenance)).
+  `bias.twpa_bias` ([architecture](architecture.md#provenance)). It raises when that read-back is
+  more than 100 nA (`CURRENT_READBACK_TOL_A`) from the target, e.g. a setpoint clipped by the active
+  range; the bias stays where it landed. `set_bias` then logs the outcome `error` with the level it
+  read, and `flux_sweep` ramps back to 0.
 - The script refuses targets above 25 uA.
 
 ### Pump: Windfreak SynthHD on `COM5`

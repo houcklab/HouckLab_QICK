@@ -177,6 +177,8 @@ def open_charge_yoko(rm, address, start_voltage):
 
 
 # TWPA bias (current mode): docs/hardware.md#bias-gs200-at-gpib1112instr-current-mode
+# ramp_current read-back tolerance: the 10 mA range resolves 100 nA; a clipped setpoint is off by more
+CURRENT_READBACK_TOL_A = 100e-9
 STEP_PERIOD_S = 0.05  # ramp_current GPIB update interval; smaller = smoother, more bus traffic
 
 
@@ -236,7 +238,10 @@ def enable_current_output_safely(yoko, range_A):
 def ramp_current(yoko, target_A, max_rate_A_per_s, dt=STEP_PERIOD_S):
     """Linearly ramp the YOKO current setpoint to target_A at <= max_rate_A_per_s.
 
-    Assumes current-source mode (:SOUR:FUNC CURR), so :SOUR:LEV is in amperes."""
+    Assumes current-source mode (:SOUR:FUNC CURR), so :SOUR:LEV is in amperes. Raises RuntimeError
+    if the read-back level then differs from target_A by more than CURRENT_READBACK_TOL_A (the
+    setpoint was clipped by the active range, or rounded by a coarse one); the level is left where
+    it landed."""
     start_I = float(yoko.query(":SOUR:LEV?"))
     delta_I = target_A - start_I
 
@@ -272,4 +277,10 @@ def ramp_current(yoko, target_A, max_rate_A_per_s, dt=STEP_PERIOD_S):
 
     final_I = float(yoko.query(":SOUR:LEV?"))
     _note_level("twpa_bias", yoko, "A", target_A, final_I)
+    if abs(final_I - target_A) > CURRENT_READBACK_TOL_A:
+        raise RuntimeError(
+            f"TWPA bias reads {final_I * 1e6:+.3f} uA after ramping to {target_A * 1e6:+.3f} uA "
+            "(setpoint clipped by the active range, or rounded by a coarse one: the 100 mA range "
+            "resolves only 1 uA)"
+        )
     print(f"[twpa_set_bias] Done. Final I={final_I * 1e6:+.3f} uA.")
