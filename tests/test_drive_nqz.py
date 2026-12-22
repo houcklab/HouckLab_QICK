@@ -99,6 +99,21 @@ def test_regime_b_refuses_pulse_qubits_in_different_zones(fake_board):
         rebuild_singleshot_config(ctx, ss)
 
 
+@pytest.mark.parametrize("group", [[1], [1, 2]])
+def test_regime_b_refuses_a_group_that_does_not_start_with_the_driven_qubit(fake_board, group):
+    """The programs play the session's f_ge / qubit_gain. A single-shot group that named another
+    qubit used to save that qubit's f_ges / qubit_gains beside data taken on the session's."""
+    ctx = connect(Session(DEVICE, qubit_readout=2, qubit_pulse=2))
+    ss = Session(DEVICE, 2, 2).groups()["single_shot"]
+    before = ctx.config
+    with pytest.raises(ValueError, match="the session drives qubit 2"):
+        rebuild_singleshot_config(ctx, ss | {"Qubit_Pulse": group})
+    assert ctx.config is before  # refused before anything changed
+    rebuild_singleshot_config(ctx, ss | {"Qubit_Pulse": [2, 1]})
+    assert ctx.config["f_ges"][0] == ctx.config["f_ge"]
+    assert ctx.config["qubit_gains"][0] == ctx.config["qubit_gain"]
+
+
 def test_pulse_drive_nqz_is_none_for_legacy_parameters():
     params = DEVICE.legacy_parameters()
     assert pulse_drive_nqz(params, [1, 2]) is None

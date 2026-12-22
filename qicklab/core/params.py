@@ -392,7 +392,8 @@ _GROUPS = {
         ("adc_offset", "us", "regime-B tone-start-to-ADC-trigger delay (cfg adc_trig_offset)",
          "runs", "None: the readout qubit's ss_window; legacy ADC_Offset"),
         ("qubit_pulse", "index", "qubits whose pi gains / freqs enter the regime-B config",
-         "runs", "None: [Session.qubit_pulse]; legacy Qubit_Pulse"),
+         "runs", "None: [Session.qubit_pulse]; the first must be the session's qubit_pulse, "
+         "the one that is driven; legacy Qubit_Pulse"),
         ("number_of_pulses", "1", "pi pulses in the |e> preparation (0: thermal mode)", "runs",
          ""),
         ("relax_delay", "us", "wait after each shot before the next", "runs", ""),

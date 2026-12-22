@@ -108,7 +108,15 @@ def rebuild_singleshot_config(ctx, SS_params):
     """Replace ctx.config with the regime-B (single-shot) config, built from BaseConfig.
 
     Drops regime-A carry-overs; see docs/concepts/config_regimes.md#what-changes-at-the-switch-a---b.
+    Raises ValueError when SS_params["Qubit_Pulse"] does not start with the session's pulse
+    qubit: the programs play the scalars f_ge / qubit_gain (the session's), so the lists saved
+    as f_ges / qubit_gains would name a qubit that was not driven.
     """
+    if str(SS_params["Qubit_Pulse"][0]) != str(ctx.Qubit_Pulse):
+        raise ValueError(
+            f"single-shot group qubit_pulse = {SS_params['Qubit_Pulse']} but the session drives "
+            f"qubit {ctx.Qubit_Pulse}: set the session's qubit_pulse instead"
+        )
     qubit_gains = [
         ctx.Qubit_Parameters[str(Q_R)]["Qubit"]["Gain"] for Q_R in SS_params["Qubit_Pulse"]
     ]

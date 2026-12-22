@@ -242,7 +242,7 @@ Shared groups: `Session(<group>=G.<function>(...))` (`qicklab.runs.groups`); a g
 | `shots` | `1000` | shots | single shots per prepared state (cfg shots; programs set reps) | legacy Shots |
 | `readout_time` | `None` | us | regime-B ADC integration window (cfg readout_length) | None: the readout qubit's ss_window; legacy Readout_Time |
 | `adc_offset` | `None` | us | regime-B tone-start-to-ADC-trigger delay (cfg adc_trig_offset) | None: the readout qubit's ss_window; legacy ADC_Offset |
-| `qubit_pulse` | `None` | index | qubits whose pi gains / freqs enter the regime-B config | None: \[Session.qubit_pulse\]; legacy Qubit_Pulse |
+| `qubit_pulse` | `None` | index | qubits whose pi gains / freqs enter the regime-B config | None: \[Session.qubit_pulse\]; the first must be the session's qubit_pulse, the one that is driven; legacy Qubit_Pulse |
 | `number_of_pulses` | `1` | 1 | pi pulses in the \|e> preparation (0: thermal mode) |  |
 | `relax_delay` | `6000` | us | wait after each shot before the next |  |
 | `pi2_ss` | `False` | flag | prepare with the pi/2 gain instead of the pi gain | legacy pi2_SS |
