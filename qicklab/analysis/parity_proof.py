@@ -334,7 +334,7 @@ def fit_parity_period(v, curves, period_hint=None, n_periods=400, n_phases=32):
                 f"bias step {step * 1e3:.3g} mV > 1/8 of the 2e period ({hint * 1e3:.3g} mV): "
                 "the splitting nodes are undersampled"
             )
-        if span < hint:
+        if span + step < hint:  # a half-open grid of one period ends one step before it
             out["warnings"].append(
                 f"the sweep spans {span * 1e3:.3g} mV, less than one 2e period "
                 f"({hint * 1e3:.3g} mV)"
@@ -416,7 +416,7 @@ def fit_parity_period(v, curves, period_hint=None, n_periods=400, n_phases=32):
         for k in names
         if np.isfinite(out["amp_err"][k]) and out["amp_err"][k] > 0
     ]
-    covered = period <= 1.05 * span
+    covered = period <= 1.05 * (span + step)  # np.arange grids stop one step short
     out["periodic"] = bool(
         min(delta_bic, delta_bic_aperiodic) > 10 and amp_sig and max(amp_sig) > 3 and covered
     )

@@ -160,6 +160,24 @@ def test_period_fit_rejects_a_step_and_a_line(case):
     assert not fit["periodic"]
 
 
+@pytest.mark.parametrize(
+    ("end", "step", "period"), [(0.013, 0.001, 0.01274), (0.008, 0.001, 0.0078)]
+)
+def test_period_fit_accepts_a_half_open_grid_of_one_period(end, step, period):
+    """np.arange(0, P, step) stops one step before P, but holds a whole 2e period (two repeats of
+    the splitting): the grid the docs recommend."""
+    rng = np.random.default_rng(5)
+    v = np.arange(0.0, end, step)
+    curves = {
+        k: parity_split_model(v, period, 0.001, a, 0.4) + rng.normal(0, 0.05, v.size)
+        for k, a in (("g", 2.5), ("e", 4.0))
+    }
+    fit = fit_parity_period(v, curves, period_hint=period)
+    assert fit["period_v"] == pytest.approx(period, rel=0.03)
+    assert fit["periodic"] and fit["period_consistent"]
+    assert not any("period" in w and "undersampled" not in w for w in fit["warnings"])
+
+
 def test_period_fit_needs_a_sweep_that_covers_the_period():
     v = np.arange(0.0, 0.0082, 0.0004)  # 0.68 periods
     curves = {"g": parity_split_model(v, 0.012, 0.001, 3.0, 0.4)}
