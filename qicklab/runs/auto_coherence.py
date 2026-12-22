@@ -632,7 +632,8 @@ def _stage_sweet_spot_search(
     return _result(qfreq, current_voltage, peak_info, snr, True)
 
 
-_SWEET_SPOT_KEYS = ("sweet_spot_found", "sweet_spot_sep_mhz")
+# Stage 1 / 1.5 outcomes kept through the calibration rebuild after Stage 3
+_CARRIED_KEYS = ("sweet_spot_found", "sweet_spot_sep_mhz", "qubit_freq_calibrated")
 
 
 def _sweet_spot_record(peak_info, accept_sep):
@@ -688,8 +689,8 @@ def _acquire_spec_auto_gain(soc, soccfg, cfg, auto_folder, qubit_freq_center, pa
     Used by Stage 1.5 and by the start spectrum of Stage 1.
 
     Returns (x_pts, avgi, avgq, avgamp0, peak_info, snr, gain, measured_gain): the last
-    spectrum, the loop's final gain (Stage 1.5 reports it; one growth step above
-    measured_gain when the retries run out) and the gain that spectrum was taken at.
+    spectrum, the loop's final gain (one growth step above measured_gain when the retries
+    run out) and the gain that spectrum was taken at.
     """
     auto_gain = params.get("freqcal_auto_gain", True)
     gain = int(params["spec_gain"])
@@ -742,30 +743,34 @@ def _stage_calibrate_qubit_freq(
     If freqcal_auto_gain is enabled and the peak is not clearly above the noise
     floor (SNR < freqcal_min_snr), the spec is re-run at progressively higher
     drive gain until a peak is visible, the gain cap is hit, or the retry budget
-    is exhausted.
+    is exhausted. If no spectrum clears freqcal_min_snr (the Stage 1 gate; 0 disables it)
+    f_ge is left at qubit_freq_center: the "peak" is then the maximum of the noise.
 
     Returns
     -------
-    qubit_frequency : float (MHz)
-    peak_info       : dict
+    qubit_frequency : float (MHz); qubit_freq_center when no line was found
+    peak_info       : dict from find_two_tone_peaks, plus "snr" and "line_found"
     """
     log.append("")
     log.append("=" * 60)
     log.append("STAGE 1.5 – Two-tone qubit-frequency calibration")
     log.append("=" * 60)
 
-    auto_gain = params.get("freqcal_auto_gain", True)
     min_snr = float(params.get("freqcal_min_snr", 4.0))
-    x_pts, avgi, avgq, avgamp0, peak_info, snr, gain, _ = _acquire_spec_auto_gain(
+    x_pts, avgi, avgq, avgamp0, peak_info, snr, _, gain = _acquire_spec_auto_gain(
         soc, soccfg, cfg, auto_folder, qubit_freq_center, params, log
     )
+    peak_info = {**peak_info, "snr": float(snr), "line_found": bool(snr >= min_snr)}
 
-    if auto_gain and snr < min_snr:
-        log.append(
-            f"  WARNING: no clear two-tone peak (best SNR {snr:.2f} < "
-            f"{min_snr}) up to spec_gain={gain}. f_ge may be unreliable -- "
-            f"check spec_span / drive power."
+    if not peak_info["line_found"]:
+        msg = (
+            f"  WARNING: no clear two-tone peak (SNR {snr:.2f} < {min_snr} at "
+            f"spec_gain={gain}): f_ge NOT calibrated, left at {qubit_freq_center:.6f} MHz -- "
+            "check spec_span / drive power."
         )
+        log.append(msg)
+        print(f"[AutoCoherence]{msg}")
+        return float(qubit_freq_center), peak_info
 
     if len(peak_info["peak_freqs"]) == 2:
         qfreq = float(np.mean(peak_info["peak_freqs"]))
@@ -1879,7 +1884,7 @@ def _run_auto_coherence(
 
         # Stage 1.5: Two-tone qubit-frequency calibration
         if params.get("calibrate_qubit_freq", True):
-            qubit_freq, _ = _stage_calibrate_qubit_freq(
+            qubit_freq, freqcal_info = _stage_calibrate_qubit_freq(
                 soc=soc,
                 soccfg=soccfg,
                 cfg=base_cfg,
@@ -1889,6 +1894,7 @@ def _run_auto_coherence(
                 params=params,
                 log=log,
             )
+            calibration["qubit_freq_calibrated"] = freqcal_info["line_found"]
         else:
             log.append("")
             log.append(
@@ -1984,8 +1990,8 @@ def _run_auto_coherence(
             "ss_threshold": ss_threshold,
             "ss_angle": ss_angle,
             "sweet_spot_voltage": sweet_spot_voltage,
-            # only when Stage 1 ran
-            **{k: calibration[k] for k in _SWEET_SPOT_KEYS if k in calibration},
+            # only when Stage 1 / Stage 1.5 ran
+            **{k: calibration[k] for k in _CARRIED_KEYS if k in calibration},
         }
 
         log.append("")

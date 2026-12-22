@@ -179,7 +179,7 @@ f_ge calibration (Stage 1.5; the `freqcal_*` keys also apply to Stage 1)
 |---|---|---|---|
 | `calibrate_qubit_freq` | True | bool | Run Stage 1.5 (no yoko move) |
 | `freqcal_auto_gain` | True | bool | Raise the spec gain while the peak is weak (Stage 1.5, and the Stage 1 start spectrum) |
-| `freqcal_min_snr` | 4.0 | - | Peak SNR (median baseline, 1.4826 x MAD noise) below which the gain is raised; in Stage 1 also the gate below which a spectrum counts as no line (0 disables the gate) |
+| `freqcal_min_snr` | 4.0 | - | Peak SNR (median baseline, 1.4826 x MAD noise) below which the gain is raised, and the gate below which a spectrum of Stage 1 or 1.5 counts as no line (0 disables the gate) |
 | `freqcal_gain_growth` | 1.8 | - | Gain multiplier per retry |
 | `freqcal_max_gain` | 30000 | DAC | Gain cap (under the 32767 ceiling) |
 | `freqcal_max_gain_retries` | 5 | - | Maximum retries |
@@ -318,8 +318,13 @@ The yoko is left at the chosen voltage. The same search is available on its own 
 
 **Stage 1.5 - f_ge calibration.** One spectrum at the current voltage (no yoko move).
 Peak SNR = (peak - median) / (1.4826 x MAD). If SNR < 4.0 and `freqcal_auto_gain`,
-the spec gain is multiplied by 1.8 (capped at 30000) up to 5 times; a warning is logged if
-the peak stays weak. f_ge = midpoint of two peaks or the single peak.
+the spec gain is multiplied by 1.8 (capped at 30000) up to 5 times. f_ge = midpoint of two
+peaks or the single peak. If the last spectrum is still below the gate, f_ge is **left where it
+was**, a warning is logged and printed, and the summary's `qubit_freq_calibrated` is False (True
+after a success; absent when the stage is skipped). Until 2026-12-21 the stage then adopted the
+global maximum of the noise as f_ge, and every later stage drove there. The finder looks for
+maxima of |I + iQ|^2, so a line that is a dip does not clear the gate either: the stage now
+refuses it instead of picking a noise peak.
 
 **Stage 2 - Rabi pi gain.** `AmplitudeRabiFF`, gain 0 ... 12000 in 201 steps (step 60),
 15 x 15 averages, relax 3500 us, no cosine fit. The pi gain is taken from the trace:

@@ -365,3 +365,69 @@ def test_mrc_marks_cycle_not_verified_without_a_line(monkeypatch, tmp_path, caps
     assert (
         "sweet spot not verified (search failed the peak-SNR gate, start-voltage SNR 1.20)" in out
     )
+
+
+def _calibrate_freq(monkeypatch, height, **overrides):
+    src = _Source(_Yoko(0.005), sep=lambda v: 0.0, amp=lambda g: height)
+    monkeypatch.setattr(ac, "_acquire_spec", src.acquire_spec)
+    log = []
+    params = {**ac.AUTO_COHERENCE_PARAMS, **overrides}
+    # the start value is 0.3 MHz off the line at CENTER
+    out = ac._stage_calibrate_qubit_freq(None, None, {}, "unused/", CENTER - 0.3, 1, params, log)
+    return (*out, src, log)
+
+
+@pytest.mark.parametrize("height", [0.0, -20.0])  # no line; a line that is a dip
+@pytest.mark.parametrize("auto_gain", [True, False])
+def test_freq_calibration_without_a_line_keeps_f_ge(monkeypatch, capsys, height, auto_gain):
+    """Stage 1.5 used to return the maximum of the noise as the calibrated f_ge."""
+
+    qfreq, info, src, log = _calibrate_freq(monkeypatch, height, freqcal_auto_gain=auto_gain)
+    assert len(src.calls) == (6 if auto_gain else 1)
+    assert info["line_found"] is False and info["snr"] < 4.0
+    assert qfreq == CENTER - 0.3
+    assert any("f_ge NOT calibrated" in line for line in log)
+    assert "f_ge NOT calibrated" in capsys.readouterr().out
+
+
+def test_freq_calibration_adopts_a_line(monkeypatch):
+    qfreq, info, src, _ = _calibrate_freq(monkeypatch, 20.0)
+    assert len(src.calls) == 1 and info["line_found"] is True
+    # the fake draws a single line at the center of the span it is given
+    assert qfreq == pytest.approx(CENTER - 0.3, abs=0.02)
+
+
+@pytest.mark.parametrize("line_found", [True, False])
+def test_auto_coherence_records_qubit_freq_calibrated(tmp_path, monkeypatch, line_found):
+    """The flag survives the calibration rebuild after Stage 3 (results and summary json)."""
+
+    def stage(ret=None):
+        return lambda **kwargs: ret
+
+    info = {"peak_freqs": [CENTER], "peak_sep": None, "snr": 1.0, "line_found": line_found}
+    monkeypatch.setattr(ac, "_stage_calibrate_qubit_freq", stage((CENTER, info)))
+    monkeypatch.setattr(ac, "_stage_amplitude_rabi", stage((1200, 0.05)))
+    monkeypatch.setattr(ac, "_stage_singleshot_optimize", stage((1210, 605, 0.91, 12.5, 0.3)))
+    for name in ("_stage_run_t1", "_stage_run_t2", "_stage_run_t2e"):
+        monkeypatch.setattr(ac, name, stage())
+    qubit_params = {
+        "1": {
+            "Readout": {"Frequency": 7000.0, "Gain": 800},
+            "Qubit": {"Frequency": CENTER, "Gain": 1000, "sigma": 0.05, "flattop_length": None},
+        }
+    }
+    results = ac._run_auto_coherence(
+        soc=None,
+        soccfg=None,
+        config={},
+        outerFolder=str(tmp_path) + "/",
+        qubit_readout=1,
+        qubit_params=qubit_params,
+        yoko=None,
+        auto_params={"skip_sweet_spot_search": True, "auto_readout_opt": False},
+    )
+    assert results["qubit_freq_calibrated"] is line_found
+    folder = os.path.dirname(results["summary_file"])
+    (js,) = [f for f in os.listdir(folder) if f.endswith(".json")]
+    with open(os.path.join(folder, js)) as fh:
+        assert json.load(fh)["calibration"]["qubit_freq_calibrated"] is line_found
