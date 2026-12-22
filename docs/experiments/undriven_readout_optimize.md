@@ -174,8 +174,9 @@ Per acquisition, `score_uss_point` (`qicklab.analysis.uss_readout`):
   blobs below ~20 %
   ([undriven_single_shot](undriven_single_shot.md#analysis)).
 - **Standard error** (`sep_err`): the record is cut into 4 contiguous blocks and each is
-  fitted on its own; the error is their standard deviation / 2. It includes the drift
-  within the record.
+  fitted on its own; the error is their standard deviation over the square root of their number.
+  It includes the drift within the record. Blocks that read one blob are left out; NaN when fewer
+  than two are left.
 - **Balance** `4 w0 w1` and **score** = separation × balance: the charge scans park at the
   best score among the biases with a parity-like slow fraction (as `charge_park_every` does), so
   a bias where only the thermal |e⟩ cloud is left does not win.

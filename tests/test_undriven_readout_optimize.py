@@ -91,6 +91,13 @@ def test_slow_fraction_tells_parity_from_qubit():
     )
 
 
+def test_sep_err_needs_blocks_that_resolve_two_blobs():
+    """200 shots resolve a 3 sigma pair, blocks of 50 do not: the error is unknown, not 0."""
+    out = score_uss_point(*_record(200, 3.0, 3000.0, 3000.0, seed=3))
+    assert out["sep_sigma"] == pytest.approx(3.0, abs=0.3)
+    assert np.isnan(out["sep_err"])
+
+
 def test_score_never_raises():
     out = score_uss_point(np.zeros(10), np.zeros(10), np.arange(10.0))
     assert np.isnan(out["sep_sigma"]) and np.isnan(out["slow_fraction"])

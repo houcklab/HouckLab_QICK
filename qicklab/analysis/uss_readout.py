@@ -98,8 +98,9 @@ def park_rank(score, slow_frac):
 
 def block_separation_error(z, keep, n_blocks=N_BLOCKS):
     """Standard error of the two-blob separation from `n_blocks` contiguous blocks of the kept
-    shots (each fitted on its own); NaN when fewer than two blocks give a fit. It includes the
-    drift of the separation within the record, which a per-fit error would not."""
+    shots (each fitted on its own); NaN when fewer than two blocks resolve two blobs (a block reads
+    0 when one Gaussian describes it, which is no estimate of the separation). It includes the drift
+    of the separation within the record, which a per-fit error would not."""
     zk = np.asarray(z, dtype=float)[np.asarray(keep, dtype=bool)]
     seps = []
     for block in np.array_split(zk, n_blocks):
@@ -108,8 +109,8 @@ def block_separation_error(z, keep, n_blocks=N_BLOCKS):
             continue
         mu, sd, _ = fit
         sig = float(np.mean(sd))
-        if sig > 0:
-            seps.append(abs(mu[1] - mu[0]) / sig)
+        if sig > 0 and mu[1] > mu[0]:
+            seps.append((mu[1] - mu[0]) / sig)
     if len(seps) < 2:
         return np.nan
     return float(np.std(seps, ddof=1) / np.sqrt(len(seps)))
