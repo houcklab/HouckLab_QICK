@@ -325,3 +325,25 @@ def test_undriven_hmm_withholds_rate_and_error_on_uncorrelated_shots():
     for k in ("hmm_gamma01_hz", "hmm_gamma10_hz", "hmm_gamma01_err_hz", "hmm_gamma10_err_hz"):
         assert np.isnan(ts[k]), (k, ts[k])
     assert any(w.startswith("HMM rate withheld") for w in ts["warnings"])
+
+
+def test_a_thermal_e_cloud_is_not_presented_as_parity_switching():
+    """5 % thermal |e> (T1 180 us) 5 sigma from a 2.5 sigma parity pair: the two-blob fit separates |e>
+    from the pair, so the rates are the qubit's. The record must say so; a parity pair alone does not."""
+
+    def telegraph(n, up, down, rng):
+        s, cur, pos = np.empty(n, np.int8), int(rng.random() < up / (up + down)), 0
+        while pos < n:
+            dwell = max(1, int(round(rng.exponential(1e6 / (down if cur else up) / 25.0))))
+            s[pos : pos + dwell] = cur
+            pos, cur = pos + dwell, 1 - cur
+        return s
+
+    rng, n = np.random.default_rng(0), 60_000
+    pair = 2.5 * telegraph(n, 350.0, 350.0, rng) + rng.normal(size=n)
+    e = telegraph(n, 0.05 / 0.95 * 1e6 / 180, 1e6 / 180, rng)
+    for x, thermal in ((pair, False), (pair + 5.0 * e, True)):
+        cloud = analyze_undriven_cloud(x, rng.normal(size=n))
+        assert cloud["n_blobs"] == 2
+        ts = analyze_undriven_timeseries(cloud, 25.0, hmm_max_samples=20_000)
+        assert any("thermal |e> cloud" in w for w in ts["warnings"]) == thermal

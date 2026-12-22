@@ -7,6 +7,7 @@ import numpy as np
 from qicklab.analysis.hmm import fit_two_state_hmm
 from qicklab.analysis.mixture import fit_two_gaussians, upper_blob_probability
 from qicklab.analysis.rates import autocorrelation_rate_us, rate_vs_bin_size_us
+from qicklab.analysis.uss_readout import PARITY_LAG_US, PARITY_LIKE_MIN, slow_fraction
 
 
 def analyze_undriven_cloud(i_shots, q_shots, min_separation_sigma=2.0):
@@ -431,6 +432,14 @@ def analyze_undriven_timeseries(
                     "if the sweep never flattens, the record has no resolvable "
                     "telegraph"
                 )
+    slow = slow_fraction(states, np.ones(n, dtype=bool), dt_us)
+    if slow < PARITY_LIKE_MIN:
+        warnings.append(
+            f"only {max(slow, 0.0):.0%} of the correlation between assigned states survives "
+            f"{PARITY_LAG_US:.0f} us: the second blob is a thermal |e> cloud (T1), or the switching "
+            "is faster than ~1 kHz. Do not read these rates as parity switching without the pi "
+            "reference"
+        )
     # last, so its warnings follow the threshold ones
     out.update(_hmm_rates(proj, dt_us, cloud, hmm_max_samples, warnings))
     return out
