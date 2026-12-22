@@ -1,3 +1,5 @@
+import argparse
+
 import Pyro4
 from qick import QickConfig
 
@@ -48,6 +50,16 @@ def make_proxy(host="192.168.0.103", port=8888, name="myqick", timeout=DEFAULT_T
 
 makeProxy = make_proxy
 
-if __name__ == "__main__":
-    soc, soccfg = makeProxy()
+
+def main(argv=None):
+    """`python -m qicklab.hardware.rfsoc --connect`: connect and print the board configuration.
+    Without --connect: usage only, nothing is contacted."""
+    parser = argparse.ArgumentParser(description="Print the configuration of the live RFSoC board.")
+    parser.add_argument("--connect", action="store_true", required=True, help="contact the board")
+    parser.parse_args(argv)
+    _, soccfg = makeProxy()
     print(soccfg)
+
+
+if __name__ == "__main__":
+    main()

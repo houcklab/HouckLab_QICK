@@ -3,6 +3,7 @@ the repository). Nothing is loaded at import: the DLL is loaded by ``set_attenua
 docs/hardware.md#attenuator-vaunix-lda
 """
 
+import argparse
 import ctypes
 import math
 import os
@@ -95,7 +96,15 @@ def set_attenuation(db, serial=DEFAULT_SERIAL, dll_dir=None, verbose=False):
     return atten_db
 
 
+def main(argv=None):
+    """`python -m qicklab.hardware.attenuator <dB>`: set it by hand. Without a value: usage only."""
+    parser = argparse.ArgumentParser(description="Set the Vaunix LDA attenuator (hardware).")
+    parser.add_argument("db", type=float, help="attenuation to set [dB]")
+    parser.add_argument("--serial", type=int, default=DEFAULT_SERIAL)
+    parser.add_argument("--dll-dir", default=os.getcwd(), help=f"folder of {DLL_NAME} (default: .)")
+    args = parser.parse_args(argv)
+    set_attenuation(args.db, args.serial, dll_dir=args.dll_dir, verbose=True)
+
+
 if __name__ == "__main__":
-    # Manual hardware check: 30 dB on serial 27786, DLL in the current directory (as the legacy
-    # driver assumed).
-    set_attenuation(30, DEFAULT_SERIAL, dll_dir=os.getcwd(), verbose=True)
+    main()

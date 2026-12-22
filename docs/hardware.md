@@ -36,6 +36,8 @@ does. `build_context` takes the same endpoint as `rfsoc_host`, `rfsoc_port`, `rf
   Pyro worker can stay blocked in `poll_data`; the next acquire's `start_readout` stops the tProc
   and drains the leftover readout. Nothing retries automatically.
 
+- `python -m qicklab.hardware.rfsoc --connect` connects and prints the board configuration; without
+  `--connect` it prints its usage and contacts nothing.
 - Firmware: tProc v1. Client `qick` pinned at 0.2.334 (`pyproject.toml`); the regression golden
   records the version and fails on a mismatch. The board itself runs qick 0.2.367 (per the
   shot-buffer helper's notes).
@@ -247,7 +249,8 @@ and later do not search `PATH` for DLLs, so the DLL directory must be registered
 registration open until the DLL has loaded (with `dll_dir=None` the normal DLL search applies).
 The DLL loads on the call, not at import, so the module imports on any OS. The DLL is not in the
 repository. Attenuation is set in units of 0.05 dB (`round(db / 0.05)`). No current step uses the
-attenuator.
+attenuator. By hand: `python -m qicklab.hardware.attenuator 30` (dB; `--serial`, `--dll-dir`);
+without a value it prints its usage and touches nothing.
 
 - Every attached device is searched (the legacy driver looked at the first 5 only).
 - No device with `serial`: `LookupError` listing the serials found.

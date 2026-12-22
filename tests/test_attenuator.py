@@ -5,7 +5,7 @@ import os
 
 import pytest
 
-from qicklab.hardware import attenuator
+from qicklab.hardware import attenuator, rfsoc
 
 BAD_PARAMETER = -0x7FFF0000  # 0x80010000 as the signed int the DLL returns
 
@@ -170,3 +170,23 @@ def test_without_dll_dir_uses_the_normal_search(monkeypatch):
 
     monkeypatch.setattr(ctypes, "cdll", FakeLoader())
     assert attenuator._load_dll() == "VNX_atten64.dll"
+
+
+def test_running_the_module_needs_an_explicit_value(monkeypatch, capsys):
+    calls = []
+    monkeypatch.setattr(attenuator, "set_attenuation", lambda *a, **k: calls.append((a, k)))
+    with pytest.raises(SystemExit):  # it used to set 30 dB
+        attenuator.main([])
+    assert calls == [] and "usage" in capsys.readouterr().err
+    attenuator.main(["12.5", "--dll-dir", "x"])
+    assert calls == [((12.5, 27786), {"dll_dir": "x", "verbose": True})]
+
+
+def test_running_rfsoc_contacts_the_board_only_with_connect(monkeypatch, capsys):
+    calls = []
+    monkeypatch.setattr(rfsoc, "makeProxy", lambda: calls.append(1) or (None, "the board cfg"))
+    with pytest.raises(SystemExit):
+        rfsoc.main([])
+    assert calls == []
+    rfsoc.main(["--connect"])
+    assert calls == [1] and "the board cfg" in capsys.readouterr().out
