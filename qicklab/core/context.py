@@ -76,7 +76,8 @@ def build_context(
     """Connect RFSoC + yoko, build the regime-A config and return a populated Context.
 
     Regime A and its window: docs/concepts/config_regimes.md, docs/concepts/readout_window.md.
-    Raises ValueError before touching hardware if a selected gain is outside 0..32767.
+    Raises ValueError before touching hardware if a selected gain is outside 0..32767 or the
+    readout window is not valid. The yoko is closed again if its ramp fails.
     ``rfsoc_host``/``rfsoc_port``/``rfsoc_name``/``rfsoc_timeout_s`` go to ``make_proxy``
     (docs/hardware.md#rfsoc); ``rfsoc_timeout_s=None`` waits forever on a dead board.
     Registers the session record (``device``, data root, qubits, endpoints) that every later
@@ -90,6 +91,20 @@ def build_context(
     check_gain(f"Qubit_Parameters['{Qubit_Pulse}']['Qubit']['Gain']", qubit_entry["Gain"])
     check_gain(f"Qubit_Parameters['{Qubit_Pulse}']['Qubit']['pi2_Gain']", qubit_entry["pi2_Gain"])
     check_gain("Spec_relevant_params['qubit_gain']", Spec_relevant_params["qubit_gain"])
+    readout_length_us = float(readout_length_us)
+    if readout_length_us <= 0:
+        raise ValueError(
+            f"readout_length_us must be positive, got {readout_length_us}. "
+            f"Set it from the runner (Readout_Time)."
+        )
+    if adc_trig_offset_us is None:
+        adc_trig_offset_us = BaseConfig["adc_trig_offset"]
+    adc_trig_offset_us = float(adc_trig_offset_us)
+    if adc_trig_offset_us < 0:
+        raise ValueError(
+            f"adc_trig_offset_us must be >= 0, got {adc_trig_offset_us}. "
+            f"Set it from the runner (ADC_Offset)."
+        )
 
     soc, soccfg = makeProxy(
         host=rfsoc_host, port=rfsoc_port, name=rfsoc_name, timeout=rfsoc_timeout_s
@@ -113,7 +128,11 @@ def build_context(
 
     rm = pyvisa.ResourceManager()
     yoko = open_charge_yoko(rm, yoko_addr, start_voltage)
-    ramp_to(yoko, start_voltage)
+    try:
+        ramp_to(yoko, start_voltage)
+    except BaseException:  # nobody else holds the handle yet
+        yoko.close()
+        raise
     if yoko_fixed:
         yoko = HeldYoko(yoko, start_voltage)
         print(f"[charge yoko] yoko_fixed: held at {start_voltage} V, no step moves it")
@@ -126,20 +145,6 @@ def build_context(
     qubit_sigma = Qubit_Parameters[str(Qubit_Pulse)]["Qubit"]["sigma"]
     qubit_flattop = Qubit_Parameters[str(Qubit_Pulse)]["Qubit"]["flattop_length"]
 
-    readout_length_us = float(readout_length_us)
-    if readout_length_us <= 0:
-        raise ValueError(
-            f"readout_length_us must be positive, got {readout_length_us}. "
-            f"Set it from the runner (Readout_Time)."
-        )
-    if adc_trig_offset_us is None:
-        adc_trig_offset_us = BaseConfig["adc_trig_offset"]
-    adc_trig_offset_us = float(adc_trig_offset_us)
-    if adc_trig_offset_us < 0:
-        raise ValueError(
-            f"adc_trig_offset_us must be >= 0, got {adc_trig_offset_us}. "
-            f"Set it from the runner (ADC_Offset)."
-        )
     print(
         f"[readout window] integration {readout_length_us} us, "
         f"adc_trig_offset {adc_trig_offset_us} us, "

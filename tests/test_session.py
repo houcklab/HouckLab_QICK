@@ -124,6 +124,26 @@ def test_single_shot_group_takes_the_readout_qubits_window_and_the_pulse_qubit()
 # connect and the regime switch, pinned against the legacy call shapes
 
 
+@pytest.mark.parametrize("bad", [{"readout_length_us": 0}, {"adc_trig_offset_us": -0.1}])
+def test_a_bad_readout_window_raises_before_any_instrument_is_opened(fake_board, bad):
+    args, kwargs = F.build_context_call(F.namespace())
+    start = len(fakes.STATE.yoko)
+    with pytest.raises(ValueError, match=next(iter(bad))):
+        build_context(*args, **(kwargs | bad))
+    assert fakes.STATE.yoko[start:] == []
+
+
+def test_the_yoko_is_closed_when_its_first_ramp_fails(fake_board, monkeypatch):
+    def clipped(yoko, target):
+        raise ChargeLineError("clipped")
+
+    monkeypatch.setattr(context_module, "ramp_to", clipped)
+    start = len(fakes.STATE.yoko)
+    with pytest.raises(ChargeLineError, match="clipped"):
+        connect(Session(DEVICE, 5, 5))
+    assert fakes.STATE.yoko[start].startswith("OPEN") and fakes.STATE.yoko[-1] == "CLOSE"
+
+
 def test_connect_is_the_runners_build_context_call(fake_board):
     ns = F.namespace()
     args, kwargs = F.build_context_call(ns)

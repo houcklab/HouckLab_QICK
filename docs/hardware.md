@@ -149,6 +149,8 @@ Yokogawa GS200 at `GPIB1::9::INSTR` in voltage mode, connected to the charge lin
   value. `undriven_single_shot` (charge sweep) and `charge_transmission_sweep` return to the start
   bias in `finally` (also on Ctrl-C). Other steps that move the bias do not; see Known issues.
 - `yoko_fixed=True` in the session locks the bias: [below](#holding-the-bias-yoko_fixed).
+- `build_context` checks the gains and the readout window before it touches any instrument, and closes
+  the yoko again when its first ramp fails (the output stays on at the level it reached).
 - Read the actual level with `:SOUR:LEV?` (`yoko.read_voltage`) when in doubt.
 
 ### Holding the bias (yoko_fixed)
@@ -303,8 +305,6 @@ Every experiment writes four files with one timestamp:
   sweet-spot search); none of them with [`yoko_fixed`](#holding-the-bias-yoko_fixed). Later steps run at the new bias while
   their cfg shows `current_voltage` = session bias (the provenance `bias.charge_yoko` shows the
   level actually landed on).
-- The legacy connect turned the yoko output on and ramped before validating the readout window;
-  a validation error left the yoko open and on.
 - `pick_current_range` / the TWPA bias script: the 25 uA safety cap equals the hard limit, so the
   `ALLOW_CALIBRATION` branch is unreachable, and the "about 11 uA" guidance is not enforced.
 - The set-pump script is committed with `DISABLE_PUMP = True`: run without `--on`, it only turns
