@@ -307,6 +307,7 @@ def run_zero_span_parity(ctx, p):
         p["ZSP_Separator_Cached"]["normal"] = sep["normal"]
         p["ZSP_Separator_Cached"]["midpoint"] = sep["midpoint"]
         p["ZSP_Separator_Cached"]["probe_freq"] = float(ctx.resonator_frequency_center)
+        p["ZSP_Separator_Cached"].update({k: float(v) for k, v in zsp_readout.items()})
     elif p["ZSP_AnalysisParams"]["classifier_method"] in SEPARATOR_METHODS:
         # rule 7 (docs/experiments/zero_span_parity.md): cached fields must be shape (2,)
         for _k in ("g_center", "e_center", "normal", "midpoint"):
@@ -339,6 +340,16 @@ def run_zero_span_parity(ctx, p):
                 f"{ctx.resonator_frequency_center:.4f} MHz, where the g -> e axis is rotated. "
                 f"Set ZSP_RecalibrateSeparator=True, or set the readout frequency to that probe."
             )
+        # res_phase turns the axis by that angle, pulse_gain scales the clouds and the midpoint
+        for _k, _now in zsp_readout.items():
+            _cal = p["ZSP_Separator_Cached"].get(_k)
+            if _cal is not None and float(_cal) != float(_now):
+                raise RuntimeError(
+                    f"[ZeroSpanParity §5.3 rule 7] the cached separator was calibrated with "
+                    f"{_k}={float(_cal):.0f}, but this run reads out with {float(_now):.0f}, "
+                    f"where its axis and midpoint do not hold. Set "
+                    f"ZSP_RecalibrateSeparator=True, or use that {_k}."
+                )
 
     zsp_mode_params = (
         p["ZSP_StrobeParams"] if p["ZSP_RunMode"] == "strobe" else p["ZSP_DecimatedParams"]

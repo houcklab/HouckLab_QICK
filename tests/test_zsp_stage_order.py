@@ -436,6 +436,37 @@ def test_cached_separator_is_refused_at_another_probe(monkeypatch, tmp_path):
     zs.run_zero_span_parity(_Ctx(tmp_path), old)
 
 
+@pytest.mark.parametrize("key, other", [("res_phase", 1 << 30), ("pulse_gain", 700)])
+def test_cached_separator_is_refused_with_another_readout_drive(monkeypatch, tmp_path, key, other):
+    """The axis holds at the phase and gain it was measured with: a later cached run with another
+    drive= must refuse before any acquisition instead of projecting on it (a quarter turn of
+    res_phase projects the g/e contrast to zero)."""
+    log = _install(monkeypatch, tmp_path, best_freq=F_RES)
+    first = _sep_params(recalibrate=True)
+    zs.run_zero_span_parity(_Ctx(tmp_path), first)
+    cache = first["ZSP_Separator_Cached"]
+
+    def cached_run(cache, **drive):
+        log = _install(monkeypatch, tmp_path, best_freq=F_RES)
+        drive = {**_params()["ZSP_DriveParams"], **drive}
+        p = _params(ZSP_RecalibrateSeparator=False, ZSP_DriveParams=drive)
+        p["ZSP_Separator_Cached"] = dict(cache)
+        try:
+            zs.run_zero_span_parity(_Ctx(tmp_path), p)
+        except RuntimeError as err:
+            return log, str(err)
+        return log, None
+
+    log, err = cached_run(cache, **{key: other})
+    assert err is not None and f"calibrated with {key}=" in err
+    assert log == []
+    log, err = cached_run(cache)  # the same drive uses it
+    assert err is None and _main(log)
+    cache.pop(key, None)  # a cache from before the key existed is used as before
+    log, err = cached_run(cache, **{key: other})
+    assert err is None and _main(log)[2][key] == other
+
+
 def test_separator_is_calibrated_with_the_records_readout(monkeypatch, tmp_path):
     """drive={"pulse_gain", "res_phase"} apply to the record: both separator calibrations (the
     run's own, and the one at the stage-1 probe) must play them too, else the record is rotated

@@ -6,7 +6,7 @@
 
 Recipe: `R.zero_span_parity(...)` (`qicklab.runs.recipes`, `help(R.zero_span_parity)`): regime [B](../concepts/config_regimes.md#regime-b-what-is-in-the-config), calls `run_zero_span_parity`, session groups `single_shot` ([shared groups](../running_a_session.md#shared-groups)). Every parameter: [parameters.md](../parameters.md#rzero_span_parity).
 
-<details><summary>The 80 keywords of R.zero_span_parity</summary>
+<details><summary>The 82 keywords of R.zero_span_parity</summary>
 
 | Keyword | Default | Units | Meaning | Notes |
 |---|---|---|---|---|
@@ -24,6 +24,8 @@ Recipe: `R.zero_span_parity(...)` (`qicklab.runs.recipes`, `help(R.zero_span_par
 | `separator_cached.normal` | `None` | a.u. | separator normal e - g | None: measured when recalibrating |
 | `separator_cached.midpoint` | `None` | a.u. | separator midpoint (g + e) / 2 | None: measured when recalibrating |
 | `separator_cached.probe_freq` | `None` | MHz | readout frequency the separator was calibrated at; a cached run at another one raises | None: unknown, not checked |
+| `separator_cached.pulse_gain` | `None` | DAC units | readout gain it was calibrated with; a cached run with another one raises | None: unknown, not checked |
+| `separator_cached.res_phase` | `None` | phase register units | readout phase it was calibrated with; a cached run with another one raises | None: unknown, not checked |
 | `parity_spec` | keys below | dict | narrow parity spectroscopy (parity_spec.\*) |  |
 | `parity_spec.SpecSpan` | `1.0` | MHz | half-width of the narrow spectroscopy |  |
 | `parity_spec.SpecNumPoints` | `201` | points | its frequency points |  |
@@ -204,7 +206,8 @@ and the bound.
    arrays of shape (2,). Lists are coerced. The cache also holds `probe_freq`, the
    readout frequency the separator was calibrated at. If it differs from this run's
    readout frequency by more than 10 kHz, the run raises before any acquisition: the
-   g → e axis is rotated there. A cache without it (written before 2026-12-21, or by hand)
+   g → e axis is rotated there. The same holds for `pulse_gain` and `res_phase`, which must
+   equal this run's. A cache without them (written before 2026-12-21, or by hand)
    is not checked; if stage 1 had moved the probe in the run that wrote it, recalibrate.
 8. `parity_drive_freq` must lie in the qubit generator's DDS band `[−f_dds/2,
    +f_dds/2]`, which is QICK's `freq2reg` valid range, **not** `[0, f_dds]`. The rule

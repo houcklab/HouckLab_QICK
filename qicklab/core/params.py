@@ -683,6 +683,10 @@ _ZSP_SUB = {
                      "None: measured when recalibrating"),
         "probe_freq": ("MHz", "readout frequency the separator was calibrated at; a cached run "
                        "at another one raises", "None: unknown, not checked"),
+        "pulse_gain": ("DAC units", "readout gain it was calibrated with; a cached run with "
+                       "another one raises", "None: unknown, not checked"),
+        "res_phase": ("phase register units", "readout phase it was calibrated with; a cached "
+                      "run with another one raises", "None: unknown, not checked"),
     },
     "parity_spec": {
         "SpecSpan":        ("MHz", "half-width of the narrow spectroscopy", ""),

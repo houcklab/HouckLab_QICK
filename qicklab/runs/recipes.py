@@ -1293,6 +1293,8 @@ ZSP_SUBDICTS = {  # legacy sub-dict -> defaults (legacy keys), the run's optiona
         "normal": None,
         "midpoint": None,
         "probe_freq": None,
+        "pulse_gain": None,
+        "res_phase": None,
     },
     "ZSP_ParitySpec_params": {
         "SpecSpan": 1.0,
