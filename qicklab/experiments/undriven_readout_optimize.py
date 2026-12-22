@@ -495,6 +495,15 @@ class UndrivenReadoutOptimize(ExperimentClass):
                 + ("" if same else " (do not use this readout for rate measurements)")
             )
             rejected = not same
+            if same and d["confirm_gain_factor"] <= 1.0:
+                # the recommendation is the maximum of a noisy map, so it reads high there
+                print(
+                    f"  NOT CONFIRMED: back to back the recommendation separates the blobs no "
+                    f"better than the reference (x{d['confirm_gain_factor']:.2f}): keep the "
+                    f"reference readout, no device-file line. The measured sweep optimum "
+                    f"({d['best_freq']:.4f} MHz, gain {int(d['best_gain'])}) stays in the saved data"
+                )
+                return
         if rejected:
             print(
                 f"  REJECTED for rate measurements: no device-file line. The measured sweep "

@@ -334,6 +334,19 @@ def test_report_withholds_the_setting_when_the_confirmation_fails(capsys):
     assert d["best_freq"] == F_OPT and d["best_gain"] == G_OPT  # kept for analysis
 
 
+def test_report_withholds_the_setting_when_the_confirmation_shows_no_gain(capsys):
+    """The recommendation is the maximum of a noisy map. When the back-to-back confirmation
+    separates no better than the reference, no copy-ready device-file line is printed."""
+    d = _report_payload(w_new=0.48)
+    d |= {"confirm_new_sep_sigma": np.array([2.00, 2.02]), "confirm_ref_sep_sigma": 2.55}
+    d["confirm_gain_factor"] = float(np.mean([2.00, 2.02]) / 2.55)
+    _run_report(d)
+    out = capsys.readouterr().out
+    assert "passes the screen" in out and "NOT CONFIRMED" in out and "x0.79" in out
+    assert "device file:" not in out and "Readout(" not in out
+    assert d["best_freq"] == F_OPT and d["best_gain"] == G_OPT  # kept for analysis
+
+
 def test_report_prints_the_setting_when_the_confirmation_passes(capsys):
     _run_report(_report_payload(w_new=0.48))
     out = capsys.readouterr().out
