@@ -56,6 +56,20 @@ def test_hmm_fit_recovers_the_rate():
     assert fit["mu"] == pytest.approx(MODEL["mu"], abs=0.1)
 
 
+def test_hmm_fit_converges_at_a_long_rep_period():
+    """At 318 us per rep the blobs resolve the slow state poorly and plain EM gains little per
+    iteration while far from the maximum: the fit used to stop there and read the rate low."""
+    dt = 318e-6
+    z, _ = lr.simulate_record(int(10 / dt), MODEL, dt, rng=4)
+    fit = lr.HMMFit(z, dt, mu=(-1.5, 1.5), sig=(1.0, 1.0))
+    ref = lr.HMMFit(z, dt, mu=(-1.5, 1.5), sig=(1.0, 1.0), tol=0.0, max_iter=400)
+    for f in (fit, ref):
+        while not f.done:
+            f.step()
+    assert ref.ll - fit.ll < 0.1
+    assert fit.result()["rate_hz"] == pytest.approx(ref.result()["rate_hz"], rel=0.03)
+
+
 def test_ml_rate_finds_the_peak_of_a_parabola():
     rates = lr.RATE_GRID_HZ
     x = np.log(rates)

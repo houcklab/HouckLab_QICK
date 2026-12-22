@@ -471,8 +471,12 @@ first 10 s, so a rate change from one bias to the next is never read as a burst.
 2026-11 Q1 campaign: hidden (slow state, blob), Gaussian emission on the projection, and
 rate Γ = (γ01 + γ10)/2.
 
-- **Calibration.** Baum-Welch on the first 10 s of each acquisition, repeated every 30 s on
-  the last 10 s.
+- **Calibration.** Maximum-likelihood fit (accelerated EM) on the first 10 s of each
+  acquisition, repeated every 30 s on the last 10 s. Before 2026-12-21 the fit stopped too
+  early and the rate read low at long rep periods: by 8 % at 200 µs and by 15–30 % at 318 µs
+  in simulations of the 2026-11 Q1 model, not measurably at 71 µs. This concerns the live
+  window, its npz and its log, not the offline analysis. With rep periods near 1 ms, 10 s of
+  shots do not constrain the rate, however well the fit converges.
 - **Model mismatch.** When the per-rep log-likelihood of the last second moves by more than
   0.04 either way, or the rate sticks at the bottom of the grid, the estimator recalibrates
   on the data after the change: 3 s first, then a full 10 s. An offset-charge jump looks

@@ -111,9 +111,26 @@ def forward_backward(Z, mu, sig, P, p0):
     return g, xi, float(np.log(c).sum())
 
 
+def _logit(p):
+    p = np.clip(p, 1e-9, 1.0 - 1e-9)
+    return np.log(p / (1.0 - p))
+
+
+def _expit(x):
+    return 1.0 / (1.0 + np.exp(-x))
+
+
 class HMMFit:
-    """Baum-Welch of the parity x blob HMM, one iteration per step() (the monitor interleaves
-    the iterations with drawing). Z: the calibration projection, cut into `seg`-rep segments.
+    """Maximum-likelihood fit of the parity x blob HMM, one EM iteration per step() (the monitor
+    interleaves the iterations with drawing). Z: the calibration projection, cut into
+    `seg`-rep segments.
+
+    Plain Baum-Welch crawls when the slow state is poorly resolved per rep (long rep periods,
+    fast switching, overlapping Q): it gains little per iteration while still far from the
+    maximum, and stopping there reads the rate low. SQUAREM (Varadhan & Roland 2008) therefore
+    extrapolates after every second iteration, in unconstrained coordinates; an extrapolation
+    that lowers the likelihood is dropped for the EM iterate it started from. Converged when a
+    whole cycle gains less than `tol` nats.
     """
 
     def __init__(
@@ -126,8 +143,8 @@ class HMMFit:
         sig=(1.0, 1.0),
         *,
         seg=500,
-        max_iter=60,
-        tol=1e-6,
+        max_iter=200,
+        tol=0.003,
     ):
         Z = np.asarray(Z, dtype=float).ravel()
         n = (Z.size // seg) * seg
@@ -141,11 +158,57 @@ class HMMFit:
         self.sig = np.array(sig, dtype=float)
         self.max_iter, self.tol = int(max_iter), float(tol)
         self.iters, self.ll, self.done = 0, -np.inf, False
+        self._x0 = None  # (parameters, log-likelihood) at the start of the current cycle
+        self._ll_cycle = -np.inf  # log-likelihood at the start of the previous cycle
+        self._fallback = None  # EM iterate and log-likelihood behind a pending extrapolation
+
+    def _params(self):
+        """Unconstrained coordinates: logits of F and Q, mu, log sig."""
+        off = [self.F[0, 1], self.F[1, 0], *self.Q[..., 1].ravel()]
+        return np.concatenate([_logit(np.array(off)), self.mu, np.log(self.sig)])
+
+    def _set_params(self, x):
+        p = _expit(x[:6])
+        self.F = np.array([[1.0 - p[0], p[0]], [p[1], 1.0 - p[1]]])
+        q = p[2:].reshape(2, 2)
+        self.Q = np.stack([1.0 - q, q], axis=-1)
+        self.mu, self.sig = x[6:8].copy(), np.exp(x[8:10])
 
     def step(self):
-        """One EM iteration with the M-step tied to the product form F x Q_s'."""
+        """One EM iteration, then the SQUAREM extrapolation when it completes a cycle."""
         if self.done:
             return
+        x = self._params()
+        ll = self._em()
+        self.iters += 1
+        self.done = self.iters >= self.max_iter
+        if self._fallback is not None:
+            x_em, ll_em = self._fallback
+            self._fallback = None
+            if not ll >= ll_em:  # the extrapolation overshot (or is not finite)
+                self._set_params(x_em)
+                return
+        self.ll = ll
+        if self._x0 is None:
+            self._x0 = (x, ll)
+            return
+        (x0, ll0), self._x0 = self._x0, None
+        if ll0 - self._ll_cycle < self.tol:
+            self.done = True
+        self._ll_cycle = ll0
+        if self.done:
+            return
+        x2 = self._params()
+        r, v = x - x0, x2 - 2.0 * x + x0
+        nv = float(np.linalg.norm(v))
+        a = float(np.linalg.norm(r)) / nv if nv > 0 else 1.0
+        if a > 1.0:  # a = 1 is the EM iterate x2 itself
+            self._fallback = (x2, ll)
+            self._set_params(x0 + 2.0 * a * r + a * a * v)
+
+    def _em(self):
+        """E and M step, the M-step tied to the product form F x Q_s'; returns the
+        log-likelihood of the parameters it started from."""
         P = joint_transition(self.F, self.Q)
         g, X, ll = forward_backward(self.Z, self.mu, self.sig, P, stationary(P))
         Fc = X.reshape(2, 2, 2, 2).sum(axis=(1, 3))
@@ -157,10 +220,7 @@ class HMMFit:
         den = gq.sum((0, 1))
         self.mu = (gq * self.Z[..., None]).sum((0, 1)) / den
         self.sig = np.sqrt((gq * (self.Z[..., None] - self.mu) ** 2).sum((0, 1)) / den)
-        self.iters += 1
-        converged = ll - self.ll < self.tol * abs(ll)
-        self.ll = ll
-        self.done = converged or self.iters >= self.max_iter
+        return ll
 
     def result(self):
         g01, g10 = rates_from_flip(self.F, self.dt_s)
@@ -462,7 +522,7 @@ class LiveRateEstimator:
         if prev is not None:
             init.update(F=prev["F"], Q=prev["Q"])
         self._fit = (
-            HMMFit(z, self.dt_s, seg=self.seg, max_iter=40 if prev is not None else 80, **init),
+            HMMFit(z, self.dt_s, seg=self.seg, **init),
             dict(
                 center=center,
                 axis=axis,
