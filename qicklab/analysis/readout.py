@@ -12,7 +12,7 @@ import scipy.special
 from sklearn.cluster import KMeans
 
 from qicklab.analysis.iq import rotate_data
-from qicklab.analysis.mixture import fit_two_gaussians, upper_blob_probability
+from qicklab.analysis.mixture import fit_two_gaussians, isolated_glitches, upper_blob_probability
 
 # labelled_overlap_error keeps the minority (prep-error) components only when they raise the
 # joint log-likelihood by at least this much (2 Delta lnL) over the same fit with w_g = w_e = 0.
@@ -658,11 +658,14 @@ def calibrate_readout_from_record(I, Q, random_state=0):
     # small e cloud is still merged into g (analysis/mixture.py), so start from the converged fit
     # along the long axis of the cloud and iterate until the gain per iteration is ~0.01 nat in total.
     # One blob has nothing to converge to: sklearn's defaults, or it would take minutes.
-    centered = pts - pts.mean(axis=0)
-    along = centered @ np.linalg.eigh(np.cov(pts, rowvar=False))[1][:, -1]
+    along, across = (
+        (pts - pts.mean(axis=0)) @ np.linalg.eigh(np.cov(pts, rowvar=False))[1][:, ::-1]
+    ).T
+    keep = ~(isolated_glitches(along) | isolated_glitches(across))
+    pts, along = pts[keep], along[keep]
     start = {"random_state": random_state, "n_init": 5}
     fit = fit_two_gaussians(along)
-    if fit is not None and fit["two_blobs"]:
+    if fit is not None and fit["two_blobs"] and fit["weights"].min() * along.size >= 10:
         p_upper = upper_blob_probability(along, fit["means"], fit["sigmas"], fit["weights"])
         resp = np.column_stack([1.0 - p_upper, p_upper])
         start = {

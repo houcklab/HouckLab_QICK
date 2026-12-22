@@ -96,6 +96,31 @@ def test_a_third_cloud_does_not_unbalance_the_parity_pair(third):
     assert np.diff(fit["means"])[0] / np.mean(fit["sigmas"]) == pytest.approx(2.0, abs=0.2)
 
 
+def test_one_glitch_shot_is_not_a_blob():
+    rng = np.random.default_rng(2)
+    x = np.where(rng.random(20_000) < 0.5, 2.3, 0.0) + rng.normal(size=20_000)
+    x[0] = 40.0
+    fit = fit_two_gaussians(x)
+    assert np.diff(fit["means"])[0] == pytest.approx(2.3, abs=0.1)
+    assert fit["weights"].min() == pytest.approx(0.5, abs=0.05)
+    single = rng.normal(size=20_000)
+    single[0] = 15.0
+    assert not fit_two_gaussians(single)["two_blobs"]
+    # 40 shots of a real blob are kept
+    far = np.where(np.arange(20_000) < 40, 12.0, 0.0) + rng.normal(size=20_000)
+    fit = fit_two_gaussians(far)
+    assert fit["two_blobs"] and fit["weights"].min() == pytest.approx(0.002, abs=2e-4)
+
+
+def test_record_calibration_survives_a_glitch_shot():
+    rng = np.random.default_rng(3)
+    x = np.where(rng.random(20_000) < 0.4, 3.0, 0.0) + rng.normal(size=20_000)
+    x[0] = 40.0
+    cal = calibrate_readout_from_record(2500 * x, 2500 * rng.normal(size=20_000))
+    assert cal["w_e"] == pytest.approx(0.4, abs=0.03)
+    assert cal["snr_analog"] == pytest.approx(3.0, abs=0.2)
+
+
 def test_unusable_input_gives_none():
     assert fit_two_gaussians(np.zeros(100)) is None
     assert fit_two_gaussians(np.arange(5.0)) is None

@@ -20,9 +20,23 @@ _MAX_BINS = 1 << 16
 # sigma apart with a 9 % |e> cloud read w 0.21 to 0.25 at a bound of 2, and 0.45 to 0.47 at 1.2. A
 # true ratio of 1.4 costs 9 % in the separation (3.0 reads 3.3 sigma).
 _MAX_WIDTH_RATIO = 1.2
+# Isolated far shots (readout glitches) are left out of the fit, or one of them would become a blob:
+# at most this fraction of the samples (at least one shot), further than this many robust sigma.
+_GLITCH_FRACTION = 1e-3
+_GLITCH_SIGMA = 8.0
 # Starting points, in units of the total standard deviation from the mean: (blob means, weight of
 # the upper blob). Balanced, a small upper blob, a small lower blob.
 _STARTS = (((-1.0, 1.0), 0.5), ((0.0, 3.0), 0.1), ((-3.0, 0.0), 0.9))
+
+
+def isolated_glitches(x):
+    """Mask of the isolated far samples of x (_GLITCH_FRACTION, _GLITCH_SIGMA). More far samples
+    than that are a blob, and the mask is empty."""
+    q1, mid, q3 = np.percentile(x, [25, 50, 75])
+    far = np.abs(x - mid) > _GLITCH_SIGMA * (q3 - q1) / 1.349
+    if q3 > q1 and far.sum() <= max(1.0, _GLITCH_FRACTION * x.size):
+        return far
+    return np.zeros(x.shape, bool)
 
 
 def _binned(z, width):
@@ -81,11 +95,14 @@ def fit_two_gaussians(x):
     Returns None for fewer than 20 finite samples or zero spread, else a dict: means, sigmas,
     weights (sorted by mean), bic_1, bic_2 (one and two Gaussians) and two_blobs = bic_2 < bic_1.
     With two_blobs False the two components are arbitrary (any split of one Gaussian fits it
-    equally well), so do not read a separation or a weight from them. The BIC counts every sample
+    equally well), so do not read a separation or a weight from them. Isolated far samples are left
+    out (isolated_glitches). The BIC counts every sample
     as independent: thin a smoothed trace to one sample per smoothing length first.
     """
     x = np.asarray(x, dtype=float).ravel()
     x = x[np.isfinite(x)]
+    if x.size:
+        x = x[~isolated_glitches(x)]
     n = x.size
     mean, std = (float(np.mean(x)), float(np.std(x))) if n else (np.nan, 0.0)
     if n < 20 or not std > 0:
