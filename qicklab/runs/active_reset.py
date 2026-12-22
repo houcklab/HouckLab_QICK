@@ -25,31 +25,37 @@ def calibrate_active_reset_readout(ctx, max_align_iter=2, align_tol_frac=0.1):
     # the phase register is b_phase bits wide: wrap so repeated calibrations (the rotated
     # phase persists in ctx.config) never overflow the tProc's 31-bit immediates
     phase_mod = 2 ** ctx.soccfg["gens"][res_ch]["b_phase"]
-    base_phase = int(ctx.config.get("res_phase", 0)) % phase_mod
+    start_phase = ctx.config.get("res_phase", 0)
+    base_phase = int(start_phase) % phase_mod
 
     print(f"[ActiveReset calib] g->e axis at {phi_deg:.2f} deg; rotating res_phase to put it on I.")
 
     # try -phi, then +phi; keep the smaller |Q| separation (deg2reg sign never trusted)
     best = None
-    for sign in (-1.0, +1.0):
-        ctx.config["res_phase"] = int(
-            (base_phase + ctx.soccfg.deg2reg(sign * phi_deg, gen_ch=res_ch)) % phase_mod
-        )
-        sep_r = get_apriori_separator_from_singleshot(ctx)
-        gr = np.asarray(sep_r["g_center"])
-        er = np.asarray(sep_r["e_center"])
-        nr = er - gr
-        i_sep, q_sep = abs(nr[0]), abs(nr[1])
-        if best is None or q_sep < best["q_sep"]:
-            best = {
-                "res_phase": ctx.config["res_phase"],
-                "g": gr,
-                "e": er,
-                "i_sep": i_sep,
-                "q_sep": q_sep,
-            }
-        if q_sep <= align_tol_frac * i_sep:
-            break
+    try:
+        for sign in (-1.0, +1.0):
+            ctx.config["res_phase"] = int(
+                (base_phase + ctx.soccfg.deg2reg(sign * phi_deg, gen_ch=res_ch)) % phase_mod
+            )
+            sep_r = get_apriori_separator_from_singleshot(ctx)
+            gr = np.asarray(sep_r["g_center"])
+            er = np.asarray(sep_r["e_center"])
+            nr = er - gr
+            i_sep, q_sep = abs(nr[0]), abs(nr[1])
+            if best is None or q_sep < best["q_sep"]:
+                best = {
+                    "res_phase": ctx.config["res_phase"],
+                    "g": gr,
+                    "e": er,
+                    "i_sep": i_sep,
+                    "q_sep": q_sep,
+                }
+            if q_sep <= align_tol_frac * i_sep:
+                break
+    except BaseException:
+        # a failed or interrupted trial must not leave its phase in the session config
+        ctx.config["res_phase"] = start_phase
+        raise
 
     ctx.config["res_phase"] = best["res_phase"]
     gr, er = best["g"], best["e"]

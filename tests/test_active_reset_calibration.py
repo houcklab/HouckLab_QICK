@@ -66,3 +66,26 @@ def test_unwrapped_phase_would_not_compile():
     soccfg = capture.FakeSocCfg("A")
     with pytest.raises(RuntimeError, match="31 bits"):
         SingleShotProgram(soccfg, _cfg(BaseConfig, res_phase=12729805847))
+
+
+@pytest.mark.parametrize("exc", [KeyboardInterrupt, RuntimeError])
+@pytest.mark.parametrize("fail_at", [1, 2])  # the -phi trial, the +phi trial
+def test_failed_trial_restores_res_phase(monkeypatch, exc, fail_at):
+    """The trial phases are written into the session config; a trial that raises used to leave
+    its phase there, so every later step read out in a frame no calibration had chosen."""
+    soccfg = capture.FakeSocCfg("A")
+    ctx = _Ctx(soccfg, res_phase=1234)
+    calls = []
+
+    def sep(ctx):
+        calls.append(ctx.config["res_phase"])
+        if len(calls) == fail_at + 1:
+            raise exc("injected")
+        # never aligned on I, so both signs are tried
+        return {"g_center": np.zeros(2), "e_center": np.array([1.0, 1.0])}
+
+    monkeypatch.setattr(ar, "get_apriori_separator_from_singleshot", sep)
+    with pytest.raises(exc):
+        ar.calibrate_active_reset_readout(ctx)
+    assert calls[-1] != 1234  # the failing trial ran at its own phase
+    assert ctx.config["res_phase"] == 1234
