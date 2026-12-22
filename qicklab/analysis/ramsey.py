@@ -112,6 +112,26 @@ def fit_ramsey_auto(x, avgi, avgq):
             [10 * abs(A0) + 1e-12, T2_max, f_max, 2 * np.pi, np.max(y) + abs(A0)],
         )
 
+    def fit_1f(f_starts):
+        """The lowest-RSS 1-tone fit over the start frequencies; raises if none converges."""
+        fits, error = [], None
+        for f_start in f_starts:
+            try:
+                popt, pcov = curve_fit(
+                    ramsey_1f,
+                    x,
+                    y,
+                    p0=[A0, T20, f_start, 0.0, C0],
+                    bounds=bounds_1f(),
+                    maxfev=50000,
+                )
+                fits.append((np.sum((y - ramsey_1f(x, *popt)) ** 2), popt, pcov))
+            except Exception as err:
+                error = err
+        if not fits:
+            raise error
+        return min(fits, key=lambda fit: fit[0])
+
     if len(peak_freqs) < 2:
         f0 = float(np.clip(peak_freqs[0] if len(peak_freqs) else 0.05, 0.0, f_max))
 
@@ -150,10 +170,10 @@ def fit_ramsey_auto(x, avgi, avgq):
         fit2 = ramsey_2f(x, *popt2)
         rss2 = np.sum((y - fit2) ** 2)
 
-        p01 = [A0, T20, f1, 0.0, C0]
-        popt1, pcov1 = curve_fit(ramsey_1f, x, y, p0=p01, bounds=bounds_1f(), maxfev=50000)
+        # from both peaks: the lower one can be noise, and a 1-tone fit stuck there would make any
+        # second tone look necessary
+        rss1, popt1, pcov1 = fit_1f((f1, f2))
         fit1 = ramsey_1f(x, *popt1)
-        rss1 = np.sum((y - fit1) ** 2)
 
         if rss2 < 0.85 * rss1:
             result.update(
@@ -180,8 +200,7 @@ def fit_ramsey_auto(x, avgi, avgq):
         return result
 
     except Exception:
-        p01 = [A0, T20, f1, 0.0, C0]
-        popt1, pcov1 = curve_fit(ramsey_1f, x, y, p0=p01, bounds=bounds_1f(), maxfev=50000)
+        _, popt1, pcov1 = fit_1f((f1, f2))
         result.update(
             {
                 "mode": "1f",

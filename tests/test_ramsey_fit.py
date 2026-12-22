@@ -185,3 +185,27 @@ def test_display_survives_any_fit_exception(tmp_path, monkeypatch):
     assert inst.osc_fit["ok"] is False and "RuntimeError" in inst.osc_fit["error"]
     assert inst.env_fit == {"ok": False, "error": "RuntimeError('Optimal parameters not found')"}
     assert np.ptp(np.real(inst.osc_fit["sig_rot"])) > 0.5
+
+
+def _noisy_fringe(seed, tones, noise=0.25):
+    rng = np.random.default_rng(seed)
+    x = np.linspace(0.0, 60.0, 121)
+    fringe = sum(a * np.cos(2 * np.pi * f * x) for f, a in tones)
+    y = 0.5 + 0.5 * np.exp(-x / 25.0) * fringe
+    return x, y + noise * rng.normal(size=x.size), noise * rng.normal(size=x.size)
+
+
+def test_noise_peak_below_the_line_is_not_a_second_tone():
+    """The 1-tone reference used to start at the lower FFT peak; stuck on a noise peak there, it
+    made the 2-tone model win."""
+    fits = [fit_ramsey_auto(*_noisy_fringe(seed, [(0.45, 1.0)])) for seed in range(40)]
+    assert sum(fit["mode"] == "2f" for fit in fits) <= 2
+    f_1f = np.array([fit["popt"][2] for fit in fits if fit["mode"] == "1f"])
+    assert np.median(np.abs(f_1f - 0.45)) < 0.005
+
+
+def test_a_real_doublet_is_still_found():
+    for seed in range(10):
+        fit = fit_ramsey_auto(*_noisy_fringe(seed, [(0.20, 0.5), (0.45, 0.5)], noise=0.05))
+        assert fit["mode"] == "2f"
+        assert sorted(fit["popt"][3:5]) == pytest.approx([0.20, 0.45], abs=0.005)

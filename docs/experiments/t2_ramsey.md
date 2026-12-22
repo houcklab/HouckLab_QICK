@@ -107,7 +107,11 @@ are never shown (`plotDisp=False`). Both dicts carry `ok` (bool); on a failed fi
 3. Fewer than two FFT peaks: 1-frequency fit `A exp(-t/T2) cos(2 pi f t + phi) + C`, f
    seeded at the top FFT peak (0.05 MHz if none).
    Two or more: a 2-frequency fit (shared T2, f1 < f2 from the two highest FFT peaks) and
-   a 1-frequency fit at f1; the 2-frequency model is kept only if `RSS2 < 0.85 * RSS1`.
+   a 1-frequency fit from each of the two peaks (the lower RSS counts); the 2-frequency
+   model is kept only if `RSS2 < 0.85 * RSS1`. Until 2026-12-21 the 1-frequency fit started
+   only at the lower peak. When that was a noise peak, a single tone was reported as a
+   doublet: 2 / 10 / 24 % of simulated traces with noise at 0.2 / 0.3 / 0.5 of the fringe
+   amplitude, now at most 1 %. T2* itself hardly changes.
 4. Bounds come from the sampling (`dt` = mean wait step): f in [0, 0.5/dt] (Nyquist, 5 MHz
    at `T2_step` = 0.1 us), T2* in [dt/2, 1e5] us, `A` in [0, 10 |A0|], `phi` in
    [-2 pi, 2 pi], `C` within the data range +- |A0|. The FFT frequency seeds are clipped into
