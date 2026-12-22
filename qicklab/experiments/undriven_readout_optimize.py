@@ -20,7 +20,6 @@ import traceback
 import matplotlib.pyplot as plt
 import numpy as np
 
-from qicklab.analysis.mixture import RESOLVED_SIGMA
 from qicklab.analysis.uss_readout import (
     BACKACTION_MIN_SEP_SIGMA,
     BACKACTION_SLOW_RATIO_MIN,
@@ -166,8 +165,8 @@ class UndrivenReadoutOptimize(ExperimentClass):
 
     def _charge_scan(self, freq, gain, label):
         """Acquire at every bias of the charge grid at (freq, gain), then park the yoko at the bias
-        with the best separation x balance (the charge-tracking score), resolved biases
-        (RESOLVED_SIGMA) first; no two-blob bias keeps the previous park. Returns the scan record."""
+        with the best separation x balance (the charge-tracking score); no two-blob bias keeps the
+        previous park. Returns the scan record."""
         p = self.plan
         volts = p["voltages"]
         n = len(self._scans)
@@ -189,9 +188,6 @@ class UndrivenReadoutOptimize(ExperimentClass):
             )
         score = np.array([r["score"] for r in rows], dtype=float)
         ok = np.isfinite(score) & (score > 0)
-        resolved = ok & (np.array([r["sep_sigma"] for r in rows]) >= RESOLVED_SIGMA)
-        if resolved.any():
-            ok = resolved
         if ok.any():
             best = int(np.argmax(np.where(ok, score, -np.inf)))
             v_best = float(volts[best])

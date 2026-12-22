@@ -165,11 +165,15 @@ def _sweep(*blobs, n=40_000):
     return d
 
 
-def test_a_resolved_bias_goes_before_an_unresolved_balanced_one():
-    # 1.7 sigma x balance 1 = 1.7 beats 4 sigma x 4 (0.07) (0.93) = 1.04 on the score alone
-    assert best_charge_bias(_sweep((1.7, 0.5), (4.0, 0.07), (0.0, 0.5)))["index"] == 1
-    # without a resolved bias the best two-blob one is taken
-    assert best_charge_bias(_sweep((0.0, 0.5), (1.7, 0.5)))["index"] == 1
+def test_a_thermal_e_cloud_does_not_win_over_the_parity_pair():
+    # 6 % |e> at 5 sigma scores 5 x 4 (0.06) (0.94) = 1.13; the balanced 1.8 sigma pair scores 1.8
+    assert best_charge_bias(_sweep((0.0, 0.5), (1.8, 0.5), (5.0, 0.06)))["index"] == 1
+
+
+def test_a_glitch_shot_does_not_win_over_the_parity_pair():
+    d = _sweep((1.8, 0.5), (0.0, 0.5))
+    d["V1_i_raw3"][7] += 15 * np.std(d["V1_i_raw3"])
+    assert best_charge_bias(d)["index"] == 0
 
 
 def test_no_bias_with_two_blobs_keeps_the_park():

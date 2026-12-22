@@ -410,12 +410,12 @@ def test_abort_saves_the_points_and_restores_the_bias(board, tmp_path, monkeypat
 @pytest.mark.parametrize(
     ("rows", "best"),
     [
-        ([(1.7, 0.5), (4.0, 0.07), (0.0, 0.0)], 1),  # resolved before a better unresolved score
-        ([(1.7, 0.5), (1.2, 0.5), (0.0, 0.0)], 0),  # none resolved: the best two-blob bias
+        ([(1.8, 0.5), (5.0, 0.06), (0.0, 0.0)], 0),  # not the bias with a thermal |e> cloud
+        ([(1.7, 0.5), (3.0, 0.4), (0.0, 0.0)], 1),  # the best separation x balance
         ([(0.0, 0.0), (0.0, 0.0), (0.0, 0.0)], -1),  # one blob everywhere: the park stays
     ],
 )
-def test_charge_scan_parks_at_a_resolved_bias(rows, best):
+def test_charge_scan_parks_at_the_best_score(rows, best):
     exp = object.__new__(uro.UndrivenReadoutOptimize)
     exp.plan = {"voltages": np.array([0.0, 0.001, 0.002]), "settle_s": 0, "charge_shots": 100}
     exp.yoko, exp._scans, exp._v_park, exp._v_home = _Yoko(0.0), [], 0.0015, 0.0
