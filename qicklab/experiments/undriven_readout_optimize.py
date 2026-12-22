@@ -29,6 +29,7 @@ from qicklab.analysis.uss_readout import (
     backaction_ok,
     interpolate_reference,
     interpolate_reference_separation,
+    parity_split_lost,
     park_rank,
     score_uss_point,
 )
@@ -221,11 +222,18 @@ class UndrivenReadoutOptimize(ExperimentClass):
         return r
 
     def _needs_repark(self, ref):
-        """The reference fell below repark_below of the best reference since the last park."""
-        seg = [r["sep_sigma"] for r in self._refs if r["segment"] == self._segment]
+        """The reference fell below repark_below of the best reference since the last park, or its
+        split is no longer the slow one it was (parity_split_lost): the reason, "" for neither."""
+        refs = [r for r in self._refs if r["segment"] == self._segment]
+        seg = [r["sep_sigma"] for r in refs]
         best = np.nanmax(seg) if np.any(np.isfinite(seg)) else np.nan
         floor = self.plan["repark_below"] * best
-        return not (np.isfinite(ref["sep_sigma"]) and ref["sep_sigma"] >= floor)
+        if not (np.isfinite(ref["sep_sigma"]) and ref["sep_sigma"] >= floor):
+            return f"reference below {self.plan['repark_below']:.2f} of its best"
+        slow = max(np.nan_to_num(r["slow_fraction"]) for r in refs)
+        if parity_split_lost(ref["slow_fraction"], slow):
+            return f"reference slow fraction {ref['slow_fraction']:.2f}, was {slow:.2f}: parity split lost"
+        return ""
 
     def acquire(self, progress=False):
         p = self.plan
@@ -252,14 +260,15 @@ class UndrivenReadoutOptimize(ExperimentClass):
             for n, (r, c) in enumerate(order):
                 if n and n % p["ref_every"] == 0:
                     ref = self._reference()
-                    if self._needs_repark(ref):
+                    why = self._needs_repark(ref)
+                    if why:
                         if p["voltages"] is not None:
-                            print(f"{_LOG} reference below {p['repark_below']:.2f} of its best")
+                            print(f"{_LOG} {why}")
                             self._charge_scan(p["ref_freq"], p["ref_gain"], f"re-park at {n}")
                             self._segment += 1
                             self._reference()
                         else:
-                            print(f"{_LOG} WARNING: the reference dropped (no charge scan set)")
+                            print(f"{_LOG} WARNING: {why} (no charge scan set)")
                 pt = self._acquire_point(freqs[c], gains[r], p["shots"], f"g{r}_f{c}")
                 for key in self._grid:
                     self._grid[key][r, c] = pt[key]
@@ -332,7 +341,12 @@ class UndrivenReadoutOptimize(ExperimentClass):
 
         g = self._grid
         ref = interpolate_reference_separation(
-            g["t_s"], g["segment"], d["ref_t_s"], d["ref_sep_sigma"], d["ref_segment"]
+            g["t_s"],
+            g["segment"],
+            d["ref_t_s"],
+            d["ref_sep_sigma"],
+            d["ref_segment"],
+            d["ref_slow_fraction"],
         )
         ref_err = interpolate_reference(
             g["t_s"], g["segment"], d["ref_t_s"], d["ref_sep_err"], d["ref_segment"]

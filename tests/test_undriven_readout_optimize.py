@@ -114,8 +114,17 @@ def test_points_next_to_a_one_blob_reference_get_no_ratio():
     # references at 0, 10, 20, 30; the one at 20 showed one blob (the charge jumped)
     ref_t, ref = np.array([0.0, 10.0, 20.0, 30.0]), np.array([3.0, 3.2, 0.0, 3.1])
     t = np.array([5.0, 10.0, 19.0, 21.0, 30.0])
-    got = interpolate_reference_separation(t, np.zeros(5, int), ref_t, ref, np.zeros(4, int))
+    slow = np.array([0.6, 0.6, np.nan, 0.6])
+    segs = np.zeros(5, int), np.zeros(4, int)
+    got = interpolate_reference_separation(t, segs[0], ref_t, ref, segs[1], slow)
     np.testing.assert_allclose(got, [3.1, 3.2, np.nan, np.nan, 3.1])
+    # the same jump with a thermal |e> cloud further out: the separation rises, the split is fast
+    ref[2], slow[2] = 4.0, 0.07
+    got = interpolate_reference_separation(t, segs[0], ref_t, ref, segs[1], slow)
+    np.testing.assert_allclose(got, [3.1, 3.2, np.nan, np.nan, 3.1])
+    # never parity-like (switching above ~1 kHz): the slow fraction says nothing
+    got = interpolate_reference_separation(t, segs[0], ref_t, ref, segs[1], slow * 0.2)
+    assert np.isfinite(got).all()
 
 
 class _Board:
@@ -126,6 +135,7 @@ class _Board:
     n = 0
     yoko = None
     perturb_from_gain = None  # readout back-action: from this gain on, P(minority) 0.26, not 0.5
+    p_e = 0.0  # thermal |e> population (T1 180 us), 7 B(f, g) sigma across the parity axis
 
 
 class _Yoko:
@@ -162,6 +172,11 @@ class _Prog:
         ):
             rates = (350.0, 1000.0)  # the readout drives the odd state out: occupation 0.26
         i, q, _ = _record(int(self.cfg["shots"]), sep, *rates, seed=_Board.n)
+        if _Board.p_e:
+            down = 1e6 / 180.0
+            up = down * _Board.p_e / (1 - _Board.p_e)
+            b = _sep(self.cfg["pulse_freq"], self.cfg["pulse_gain"], _Board.v0) / 4
+            q = q + 7 * b * SIGMA * _states(q.size, up, down, np.random.default_rng([_Board.n, 1]))
         return [[i]], [[q]]
 
     def scheduled_rep_period_us(self):
@@ -171,7 +186,7 @@ class _Prog:
 @pytest.fixture
 def board(monkeypatch):
     _Board.v0, _Board.jump_after, _Board.n, _Board.yoko = V_OPT, None, 0, _Yoko()
-    _Board.perturb_from_gain = None
+    _Board.perturb_from_gain, _Board.p_e = None, 0.0
     monkeypatch.setattr(uro, "UndrivenReadoutOptimizeProgram", _Prog)
     monkeypatch.setattr(yoko_mod.time, "sleep", lambda s: None)
     return _Board
@@ -243,6 +258,17 @@ def test_reparks_when_the_offset_charge_jumps(board, tmp_path, capsys):
     assert set(np.unique(d["ref_segment"])) == {0.0, 1.0}
     # the relative map survives the jump
     assert d["best_freq"] == pytest.approx(F_OPT, abs=0.21)
+
+
+def test_reparks_when_only_the_e_cloud_is_left(board, tmp_path, capsys):
+    """5 % thermal |e> further out than the parity pair: after the jump the reference sits at a parity
+    node and its separation does not fall, but its split is the fast |g>/|e> one."""
+    board.p_e, board.jump_after = 0.05, 8 + 1 + 12
+    d = single_shot.run_undriven_readout_optimize(_ctx(tmp_path, board.yoko), _params())["data"]
+    assert d["chg0_best_v"] == pytest.approx(V_OPT, abs=0.001)
+    assert d["n_charge_scans"] == 3 and d["chg1_label"].startswith("re-park")
+    assert d["chg1_best_v"] == pytest.approx(V_OPT + PERIOD_V / 2, abs=0.001)
+    assert "parity split lost" in capsys.readouterr().out
 
 
 def test_backaction_screen_compares_with_the_reference():

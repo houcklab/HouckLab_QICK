@@ -70,7 +70,8 @@ and the map is in units of "times better than the current readout".
 reference
 for each (gain, freq) in random order:          # shuffle=True
     every ref_every points: reference
-        reference < repark_below x its best since the last park?
+        reference < repark_below x its best since the last park,
+        or its slow fraction < half its best (only the |e> cloud is left)?
             -> charge scan at the reference, park again, reference
     point: USS acquisition at (freq, gain), shots
 reference                                       # every point is bracketed

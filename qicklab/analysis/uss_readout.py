@@ -22,6 +22,9 @@ PARITY_LAG_US = 500.0
 # Below this slow_fraction the blob split is mostly qubit-like (a parity split at <= ~1 kHz
 # gives >= 0.4 at the 500 us lag, a pure |g>/|e> split ~0.1).
 PARITY_LIKE_MIN = 0.35
+# A parity-like reference whose slow_fraction falls below this fraction of its best since the park has
+# lost its parity split (the offset charge moved), whatever its separation reads (parity_split_lost).
+PARITY_LOST_RATIO = 0.5
 # Contiguous blocks of the record fitted on their own for the separation's standard error.
 N_BLOCKS = 4
 # Back-action screen of a readout setting against the reference readout at the same charge park
@@ -213,12 +216,30 @@ def interpolate_reference(t, segment, ref_t, ref_value, ref_segment):
     return out
 
 
-def interpolate_reference_separation(t, segment, ref_t, ref_sep, ref_segment):
+def parity_split_lost(slow_frac, best_slow_frac):
+    """True where a reference that was parity-like (best_slow_frac >= PARITY_LIKE_MIN) no longer is:
+    its slow_fraction is nan or below PARITY_LOST_RATIO of that best.
+
+    The separation does not show it when the thermal |e> cloud lies further out than the parity
+    pair: at a parity node the fit reads the |e> cloud, a larger separation than before.
+    """
+    slow, best = np.asarray(slow_frac, dtype=float), np.asarray(best_slow_frac, dtype=float)
+    with np.errstate(invalid="ignore"):
+        return (best >= PARITY_LIKE_MIN) & ~(slow >= PARITY_LOST_RATIO * best)
+
+
+def interpolate_reference_separation(t, segment, ref_t, ref_sep, ref_segment, ref_slow_frac):
     """interpolate_reference of the reference separations, NaN for a point next to a reference that
-    showed one blob (separation 0): the offset charge may have moved between them, so a ratio to an
-    interpolated value would be arbitrary."""
-    ref_sep = np.asarray(ref_sep, dtype=float)
+    showed one blob (separation 0) or lost its parity split (parity_split_lost, against the best of
+    its segment): the offset charge may have moved between them, so a ratio to an interpolated value
+    would be arbitrary."""
+    ref_sep, slow = np.asarray(ref_sep, dtype=float), np.asarray(ref_slow_frac, dtype=float)
+    ref_segment = np.asarray(ref_segment)
     ref = interpolate_reference(t, segment, ref_t, ref_sep, ref_segment)
-    one_blob = np.where(np.isfinite(ref_sep), (ref_sep == 0).astype(float), np.nan)
-    near = interpolate_reference(t, segment, ref_t, one_blob, ref_segment)
+    bad = ref_sep == 0
+    for s in np.unique(ref_segment):
+        sel = ref_segment == s
+        bad[sel] |= parity_split_lost(slow[sel], np.max(np.nan_to_num(slow[sel])))
+    lost = np.where(np.isfinite(ref_sep), bad.astype(float), np.nan)
+    near = interpolate_reference(t, segment, ref_t, lost, ref_segment)
     return np.where(near > 0, np.nan, ref)
