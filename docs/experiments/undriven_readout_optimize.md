@@ -66,7 +66,7 @@ and the map is in units of "times better than the current readout".
 ## Sequence
 
 ```
-[charge scan at the reference]  -> park at the best separation x balance
+[charge scan at the reference]  -> park at the best separation x balance, parity-like first
 reference
 for each (gain, freq) in random order:          # shuffle=True
     every ref_every points: reference
@@ -176,8 +176,8 @@ Per acquisition, `score_uss_point` (`qicklab.analysis.uss_readout`):
   fitted on its own; the error is their standard deviation / 2. It includes the drift
   within the record.
 - **Balance** `4 w0 w1` and **score** = separation × balance: the charge scans park at the
-  best score (as `charge_park_every` does), so a bias where the fit splits off a small tail
-  does not win.
+  best score among the biases with a parity-like slow fraction (as `charge_park_every` does), so
+  a bias where only the thermal |e⟩ cloud is left does not win.
 - **Slow fraction**: the autocovariance of the projected trace at a 500 µs lag over that at
   one shot, on kept shot pairs. White readout noise cancels in both. A parity telegraph keeps
   ~exp(−2Γ·lag) of it (~0.7 at Γ = 350 Hz), while a qubit |g⟩/|e⟩ split (thermal |e⟩,

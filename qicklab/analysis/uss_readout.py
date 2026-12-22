@@ -81,6 +81,18 @@ def slow_fraction(z, keep, dt_us, lag_us=PARITY_LAG_US):
     return autocov(lag) / c1
 
 
+def park_rank(score, slow_frac):
+    """Sort key of a charge bias for parking (the largest wins): biases with a parity-like split
+    (slow_fraction >= PARITY_LIKE_MIN) first, then the score, separation x balance (nan: 0).
+
+    Every bias has the qubit's thermal |e> cloud. Where the parity splitting vanishes it is the only
+    second blob, and a few percent several sigma out can outscore the parity pair. Where no bias is
+    parity-like (switching above ~1 kHz) the score alone decides.
+    """
+    score = float(score) if np.isfinite(score) else 0.0
+    return bool(score > 0 and slow_frac >= PARITY_LIKE_MIN), score
+
+
 def block_separation_error(z, keep, n_blocks=N_BLOCKS):
     """Standard error of the two-blob separation from `n_blocks` contiguous blocks of the kept
     shots (each fitted on its own); NaN when fewer than two blocks give a fit. It includes the

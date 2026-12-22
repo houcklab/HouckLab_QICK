@@ -152,9 +152,12 @@ PLAN = [R.undriven_single_shot(charge_sweep=True, voltage_start=0.0,
     grid (an ordinary charge-sweep file, see above), with `charge_park_shots` shots per
     bias (`None`: `shots`; ~1e5 is plenty to score the blobs and keeps the sweep short).
   - It then ramps the yoko to the bias with the best blob separation × population
-    balance on the first read, the same score that picks the trace figure's bias
+    balance on the first read, the same rule that picks the trace figure's bias
     (separation in mean blob σ × 4 w₀w₁, after gating the readout dropout), and waits
-    `charge_settle_s`. The passes until the next sweep are plain acquisitions there;
+    `charge_settle_s`. Biases with a parity-like split
+    ([slow fraction](undriven_readout_optimize.md#reading-the-result) ≥ 0.35) win over the others:
+    the thermal |e> cloud is there at every bias, and where the parity splitting vanishes it can
+    outscore the parity pair. If no bias is parity-like the score alone decides. The passes until the next sweep are plain acquisitions there;
     their cfg carries `current_voltage` (the park bias) and `charge_park_sweep` (the
     sweep file that chose it).
   - A sweep where BIC prefers one blob at every bias keeps the previous park (the start
@@ -267,7 +270,8 @@ ragged list) raises `TypeError` naming the key and nothing is written.
   - The title names the qubit, the time, the charge bias (charge sweep only), the readout gain
     (`pulse_gain`, so the points of a `readout_gain_sweep` are told apart) and the shot period.
   - Charge sweep: the bias with the highest separation × 4·w0·w1 (separation weighted by
-    population balance) is shown; the run prints which.
+    population balance) among the parity-like ones is shown, as for the park; the run prints
+    which.
   - Uses the first 1e6 raw shots of each point. A periodic readout-gain dropout (a 1.5-2.5 Hz
     line in the binned |IQ|, as on 2026-11-04) is gated out first: only the full-gain phase is
     used, and the subtitle says how much was kept.

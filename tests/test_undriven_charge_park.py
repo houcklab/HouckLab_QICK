@@ -3,6 +3,7 @@
 import numpy as np
 import pytest
 
+from qicklab.analysis.uss_readout import park_rank
 from qicklab.experiments.undriven_single_shot import best_charge_bias
 from qicklab.runs import recipes as R
 from qicklab.runs import single_shot
@@ -178,3 +179,37 @@ def test_a_glitch_shot_does_not_win_over_the_parity_pair():
 
 def test_no_bias_with_two_blobs_keeps_the_park():
     assert best_charge_bias(_sweep((0.0, 0.5), (0.0, 0.5))) is None
+
+
+def _telegraph(n, rate_up_hz, rate_down_hz, dt_us, rng):
+    s = np.empty(n, np.int8)
+    cur, pos = int(rng.random() < rate_up_hz / (rate_up_hz + rate_down_hz)), 0
+    while pos < n:
+        dwell = max(
+            1, int(round(rng.exponential(1e6 / (rate_down_hz if cur else rate_up_hz) / dt_us)))
+        )
+        s[pos : pos + dwell] = cur
+        pos, cur = pos + dwell, 1 - cur
+    return s
+
+
+@pytest.mark.parametrize("seed", [0, 1, 2])
+def test_the_e_cloud_at_the_parity_node_does_not_win(seed):
+    """6 % thermal |e> (T1 180 us) 5 sigma out at every bias, parity splitting 2.8, 2.0 and 0 sigma:
+    at the node the |e> cloud is the only second blob and scores highest. Its split is fast, the
+    parity split slow."""
+    rng, n, dt = np.random.default_rng(seed), 40_000, 25.0
+    down = 1e6 / 180.0
+    d = {"sweep_voltages": np.array([0.0, 0.001, 0.002]), "read_indices": np.array([3])}
+    for k, split in enumerate((2.8, 2.0, 0.0)):
+        e = _telegraph(n, down * 0.06 / 0.94, down, dt, rng)
+        x = split * (_telegraph(n, 350.0, 350.0, dt, rng) - 0.5) + 5.0 * e
+        d[f"V{k}_i_raw3"], d[f"V{k}_q_raw3"] = x + rng.normal(size=n), rng.normal(size=n)
+        d[f"V{k}_shot_time_us3"] = np.arange(n) * dt
+    assert best_charge_bias(d)["index"] != 2
+
+
+def test_park_rank_prefers_a_parity_like_split_and_falls_back_to_the_score():
+    assert park_rank(0.4, 0.6) > park_rank(1.2, 0.06)
+    assert park_rank(1.2, 0.06) > park_rank(0.4, 0.05)  # neither parity-like
+    assert park_rank(0.4, np.nan) > park_rank(np.nan, 0.6)  # no score never wins

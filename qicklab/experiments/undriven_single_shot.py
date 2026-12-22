@@ -31,6 +31,7 @@ from qicklab.analysis.undriven import (
     block_average_shots,
     project_onto_axis,
 )
+from qicklab.analysis.uss_readout import park_rank, slow_fraction
 from qicklab.core.acquisition import StreamTap, acquire_with_retry, raw_shot_buffers
 from qicklab.core.experiment import (
     ExperimentClass,
@@ -543,15 +544,18 @@ def _trace_inputs(d, prefix, tag):
 
 
 def _best_trace_point(d, prefixes, tag):
-    """(quality, k) of the prefix with the highest trace_point_quality score, or (None, None)."""
-    best, best_k = None, None
+    """(quality, k) of the prefix whose trace_point_quality ranks highest (park_rank: a parity-like
+    split first, then the score), or (None, None)."""
+    best, best_k, best_rank = None, None, None
     for k, prefix in enumerate(prefixes):
         shots = _trace_inputs(d, prefix, tag)
         if shots is None:
             continue
         qual = trace_point_quality(*shots, max_shots=_TRACE_MAX_SHOTS)
-        if best is None or qual["score"] > best["score"]:
-            best, best_k = qual, k
+        dt_us = float(np.median(np.diff(shots[2][:1000]))) if shots[2].size > 1 else np.nan
+        rank = park_rank(qual["score"], slow_fraction(qual["z"], qual["keep"], dt_us))
+        if best is None or rank > best_rank:
+            best, best_k, best_rank = qual, k, rank
     return best, best_k
 
 
@@ -636,9 +640,10 @@ def best_charge_bias(d):
 
     `d`: a charge-sweep data dict (sweep_voltages, read_indices, V<k>_ raw shots). Scored on
     the first read as the trace figure scores it: separation (mean blob sigma) x population
-    balance 4 w0 w1, after gating the readout dropout. The balance keeps the park off a bias whose
-    only second blob is a small thermal |e> cloud, however well resolved. Returns {index, voltage,
-    separation_sigma, weights, score}, or None when no bias shows two blobs.
+    balance 4 w0 w1, after gating the readout dropout. A bias with a parity-like split wins over one
+    without (park_rank): the thermal |e> cloud alone can score higher where the parity splitting
+    vanishes. Returns {index, voltage, separation_sigma, weights, score}, or None when no bias
+    shows two blobs.
     """
     volts = np.asarray(d["sweep_voltages"], dtype=float)
     tag = str(int(np.atleast_1d(d["read_indices"])[0]))
