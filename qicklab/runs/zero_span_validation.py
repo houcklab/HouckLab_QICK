@@ -821,6 +821,6 @@ def build_evidence_report(run_dir, out_path, since=None):
         if os.path.exists(png):
             lines.append(f"![{m['stage']}]({os.path.basename(png)})")
             lines.append("")
-    with open(out_path, "w") as fh:
+    with open(out_path, "w", encoding="utf-8") as fh:
         fh.write("\n".join(lines))
     return out_path

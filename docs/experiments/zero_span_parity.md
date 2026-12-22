@@ -1007,10 +1007,7 @@ sidecar's `variants`; the evidence report renders them as a `variant | metric | 
     `pulse_gain` DAC units, i.e. negative gains. It is a placeholder for an
     attenuator/YOKO sweep, and it bypasses the [gain guard](../concepts/timing_and_units.md#gains)
     (it rebuilds the program directly).
-  - `build_evidence_report` writes a non-ASCII warning sign with the default encoding.
-    On this Windows machine (cp1252) a sidecar with a stale `analysis_version` raises
-    UnicodeEncodeError.
-  - `modulated_strobe_acquire` does not set `experiment.data`, so a following
+    - `modulated_strobe_acquire` does not set `experiment.data`, so a following
     `save_data()` stores only the last block.
 - `step_us` defaults to `window_us // 2`, which is 0 for windows under 2 µs (e.g.
   decimated). The window grid then raises.

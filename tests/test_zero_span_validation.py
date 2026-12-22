@@ -18,6 +18,7 @@ from qicklab.analysis.zero_span_checks import (
     level_shift_null,
     verify_modulation,
 )
+from qicklab.runs import zero_span_validation as zsv
 from qicklab.runs.zero_span_validation import (
     ANALYSIS_VERSION,
     CrossRunComparison,
@@ -680,6 +681,24 @@ def test_evidence_report_shows_stage8_variants(tmp_path):
     assert "| D | both_branches_respond | True |" in text, text
     for k in ("branch_ratio", "branch_ratio_se", "complementarity_se", "midpoint_null_ok"):
         assert f"| D | {k} |" in text, k
+
+
+def test_evidence_report_is_written_as_utf8(tmp_path, monkeypatch):
+    """A sidecar with a stale analysis_version adds a warning sign the Windows default encoding
+    (cp1252) cannot write: the report of exactly the runs that needed the warning failed."""
+    real = open
+
+    def cp1252_open(file, mode="r", *args, encoding=None, **kw):
+        if "b" not in mode:
+            encoding = encoding or "cp1252"
+        return real(file, mode, *args, encoding=encoding, **kw)
+
+    monkeypatch.setattr(zsv, "open", cp1252_open, raising=False)
+    meta = {"stage": "2_snr", "timestamp": "2026-12-01T10:00:00", "analysis_version": "old"}
+    (tmp_path / "a.json").write_text(json.dumps(meta), encoding="utf-8")
+    path = build_evidence_report(str(tmp_path), str(tmp_path / "r.md"))
+    with real(path, encoding="utf-8") as fh:
+        assert "\u26a0 stale analysis_version old" in fh.read()
 
 
 def test_control_suite_stitches_blocks_to_min_record(tmp_path):
