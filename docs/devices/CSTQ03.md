@@ -220,16 +220,14 @@ which contradicts this analysis; the session keeps them (`df=1` in `STEP["modifi
 
 ### Unresolved drive-bandwidth limit (df = 2.7 MHz, sigma = 0.1 us)
 
-On the gate's nominal scale a 4-sigma Gaussian pi/2 has peak Rabi rate 0.0997 / sigma =
-0.997 MHz. The symmetric drive detunes each branch by df/2 = 1.35 MHz: ratio 1.354 (standard
-drive: 2.708). The played pulse is narrower and stronger (0.142 / sigma = 1.42 MHz,
-[drive bandwidth](../experiments/modified_ramsey.md#drive-bandwidth-00997σ)): true ratios 0.95 and
-1.91, predicted contrast 0.844 (symmetric) and 0.399 (standard). The off-resonant branch is
-under-rotated and mapping contrast degrades for any tau. A nominal ratio <= 1 needs
-sigma <= 0.0739 us (symmetric) or <= 0.0369 us (standard). The pi/2 sits at only 3.7% of DAC full
-scale; halving sigma needs gain about 2400 (7.3% FS), so there is headroom. The session runs with
-`max_drive_bandwidth_ratio` = 1.4 "under protest" so the degraded contrast is measured rather
-than guessed; return it to 1.0 once sigma allows.
+The played pi/2 has peak Rabi rate 0.142 / sigma = 1.42 MHz
+([drive bandwidth](../experiments/modified_ramsey.md#drive-bandwidth-0142σ)). The symmetric drive
+detunes each branch by df/2 = 1.35 MHz: ratio 0.95 (standard drive: 1.91), predicted contrast 0.844
+(standard: 0.399). The off-resonant branch is under-rotated and mapping contrast degrades for any
+tau. A ratio <= 1 needs sigma <= 0.104 us (symmetric) or <= 0.052 us (standard). The pi/2 sits at
+only 3.7% of DAC full scale; halving sigma needs gain about 2400 (7.3% FS), so there is headroom.
+The session set `max_drive_bandwidth_ratio` = 1.4 "under protest" because the gate then read 1.354
+(it assumed a pulse sqrt(2) too wide); on the present scale the symmetric run passes the limit of 1.0.
 
 ### Root cause of the spurious kHz parity rate (CSTQ03 Q2, 2026-08-04)
 

@@ -80,6 +80,14 @@ def _played_gaussian(sigma_us, n_steps):
     return np.exp(-((t - 0.5 * pulse_us) ** 2) / (2.0 * std**2)), dt, pulse_us
 
 
+def pi2_rabi_mhz(sigma_us):
+    """Peak Rabi frequency [MHz] of the played, calibrated pi/2 (area pi/2 on resonance), about
+    0.142/sigma: the scale of the drive-bandwidth gate
+    (docs/experiments/modified_ramsey.md#drive-bandwidth-0142σ)."""
+    env, dt, _ = _played_gaussian(sigma_us, 200)
+    return float(0.25 / (env.sum() * dt))
+
+
 def predict_parity_mapping(
     df_mhz,
     sigma_us,
@@ -177,9 +185,7 @@ def plan_parity_mapping(
 ):
     """Hardware-free timing/bandwidth feasibility of the parity -> state mapping with
     4*sigma envelopes; returns feasible, errors, warnings and the derived numbers
-    (docs/experiments/modified_ramsey.md). rabi_pi2_mhz and bandwidth_ratio are on the
-    nominal scale of the program's gate, not the played pulse's
-    (docs/experiments/modified_ramsey.md#drive-bandwidth-00997σ)."""
+    (docs/experiments/modified_ramsey.md). bandwidth_ratio is the program's gate ratio."""
     errors, warnings = [], []
     if df_mhz <= 0:
         raise ValueError("df_mhz must be positive")
@@ -199,7 +205,7 @@ def plan_parity_mapping(
             f"sigma={sigma_us} us (or shorter sigma)"
         )
 
-    rabi_pi2_mhz = 0.0997 / sigma_us
+    rabi_pi2_mhz = pi2_rabi_mhz(sigma_us)
     if drive_freq_offset_mhz is None:
         drive_freq_offset_mhz = -df_mhz / 2.0 if symmetric_ramsey else 0.0
     branch_detuning_mhz = max(
@@ -602,7 +608,7 @@ class ModifiedRamseyProgram(ActiveResetMixin, RepPeriodMixin, AveragerProgram):
         self.regwi(self.q_rp, self.r_wait, self.wait_cycles)
 
         # Drive-bandwidth gate: docs/experiments/modified_ramsey.md (Drive bandwidth).
-        rabi_pi2_mhz = 0.0997 / cfg["sigma"]
+        rabi_pi2_mhz = pi2_rabi_mhz(cfg["sigma"])
         branch_upper = float(cfg["f_ge"])
         branch_lower = branch_upper - float(cfg["df"])
         branch_detuning_mhz = max(

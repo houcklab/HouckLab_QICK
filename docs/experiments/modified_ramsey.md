@@ -172,20 +172,18 @@ interval was then tau + 4σ (+8σ with echo): 1.4π instead of π at σ = 0.1 µ
 df = 0.5 MHz (contrast 0.66), and 1.8π at df = 1.0 (contrast 0.095). The error was
 worst exactly when the doublet was best resolved.
 
-### Drive bandwidth: `0.0997/σ`
+### Drive bandwidth: `0.142/σ`
 
-- The gate and the saved `drive_bandwidth_ratio` use the **nominal** scale
-  Ω0/2π = **0.0997/σ MHz** (σ in µs), the peak Rabi frequency of a pi/2 Gaussian whose
-  std is σ (1/(4·√(2π)) ≈ 0.0997).
-- The played pulse is stronger. qick's `add_gauss(sigma=σ)` plays a std of σ/√2
-  ([pulse envelopes](../concepts/timing_and_units.md#pulse-envelopes)), so the peak Rabi
-  frequency of the calibrated pi/2 is ≈ **0.142/σ MHz** and the true detuning / Rabi
-  ratio is 0.70× the nominal one: a nominal ratio of 1.0 is 0.70, 1.4 is 0.99. The gate is
-  conservative by that factor. Its scale and limits are unchanged, so the same settings run
-  and the ratio stays comparable between records; `predict_parity_mapping` (below) uses the
-  played pulse and is the better guide to the contrast.
-- Bandwidth ratio = (largest branch detuning) / (nominal pi/2 Rabi rate). The largest
+- The played pi/2 has a peak Rabi frequency Ω0/2π ≈ **0.142/σ MHz** (σ in µs, `pi2_rabi_mhz`):
+  qick's `add_gauss(sigma=σ)` plays a std of σ/√2
+  ([pulse envelopes](../concepts/timing_and_units.md#pulse-envelopes)).
+- Bandwidth ratio = (largest branch detuning) / (that pi/2 Rabi rate). The largest
   branch detuning is df in the standard scheme and df/2 in the symmetric scheme.
+- Ideal contrast (`predict_parity_mapping`, below) at a ratio of 0.7 / 1.0 / 1.4: 0.92 / 0.83 /
+  0.65 in the symmetric scheme, 0.94 / 0.86 / 0.68 in the standard one.
+- **Records saved before 2026-12-22 hold a ratio 1.42× larger.** The gate then assumed a std of σ
+  (0.0997/σ), so its limits of 1.0 and 1.4 were 0.70 and 0.99 on the present scale. Multiply an
+  old `drive_bandwidth_ratio` by 0.704 to compare it.
 - Ratio > `max_drive_bandwidth_ratio` (default 1.0): the program raises, because the
   off-resonant branch is under-rotated and the mapping degrades.
 - Ratio between 0.2 and the limit: the program warns.
@@ -867,16 +865,15 @@ diagnostic (analog SNR 0.91) found incomplete inter-shot reset:
     The echo becomes a usable null only at shorter σ (σ = 0.04 µs, k = 3: 0.042
     against 0.976; see [the echo null](#echo-is-a-null-only-for-short-pulses)).
 - **Bandwidth (UNRESOLVED):**
-  - The nominal pi/2 Rabi rate is 0.0997/0.1 = 0.997 MHz. The symmetric detuning df/2 =
-    1.35 MHz gives a ratio of 1.354 (standard: 2.708). With the played pulse (1.42 MHz) the
-    true ratios are 0.95 and 1.91. The mapping contrast is
+  - The pi/2 Rabi rate is 0.142/0.1 = 1.42 MHz. The symmetric detuning df/2 =
+    1.35 MHz gives a ratio of 0.95 (standard: 1.91). The mapping contrast is
     degraded **independent of tau**; no choice of k fixes it. The predicted loss is small in
     the symmetric scheme (contrast 0.844) and large in the standard one (0.399).
-  - A nominal ratio ≤ 1 needs σ ≤ 0.0739 µs (symmetric) or 0.0369 µs (standard).
+  - A ratio ≤ 1 needs σ ≤ 0.104 µs (symmetric) or 0.052 µs (standard).
   - The pi/2 pulse sits at 3.7 % of DAC full scale. Halving σ (gain ∝ 1/σ, about
     2400, 7.3 % FS) has headroom.
-  - `max_drive_bandwidth_ratio = 1.4` lets the run proceed under protest. Return it
-    to 1.0 once σ allows.
+  - `max_drive_bandwidth_ratio = 1.4` was set to let this run proceed when the gate read
+    1.354. On the present scale the symmetric run passes the limit of 1.0.
 - Lab record, not in code: a randomised tau sweep (0.42–4.75 µs, 62 points, 10,000
   shots each, interleaved drive_off baselines) found no parity contrast at any tau
   and any df up to 6 MHz. The parity r(1) excess was +0.0069 ± 0.0052 (t = 1.33). This

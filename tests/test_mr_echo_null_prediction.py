@@ -24,6 +24,7 @@ from qicklab.experiments.modified_ramsey import (
     ModifiedRamseyProgram,
     _played_gaussian,
     build_control_variants,
+    pi2_rabi_mhz,
     plan_parity_mapping,
     predict_parity_mapping,
 )
@@ -104,6 +105,30 @@ def test_model_gaussian_is_the_compiled_envelope(board, sigma):
     assert np.max(np.abs(played - model)) < tol, (np.max(np.abs(played - model)), tol)
     nominal = np.exp(-0.5 * np.linspace(-2.0, 2.0, played.size) ** 2)
     assert np.max(np.abs(played - nominal)) > 0.2
+
+
+@pytest.mark.parametrize("board", ["A", "B"])
+def test_drive_bandwidth_gate_uses_the_played_pulse(board):
+    """The gate's Rabi rate is that of the compiled envelope with area pi/2, not of a Gaussian of
+    std cfg["sigma"] (0.0997/sigma), and the planner and the program agree."""
+    soccfg = FakeSocCfg(board)
+    cfg = _cfg(BaseConfig, **MR_PARAMS) | {"sigma": 0.1, "df": 2.7, "use_active_reset": False}
+    cfg |= {"reps": 4, "shots": 4, "symmetric_ramsey": True, "ramsey_tau_us": 5 / 5.4}
+    cfg["max_drive_bandwidth_ratio"] = 1.0  # refused when the gate assumed a std of sigma (1.354)
+    prog = ModifiedRamseyProgram(soccfg, cfg)
+    ch = cfg["qubit_ch"]
+    env = prog.envelopes[ch]["envs"]["qubit"]["data"][:, 0].astype(float)
+    area_us = env.sum() / env.max() / soccfg["gens"][ch]["fs"]
+    assert pi2_rabi_mhz(0.1) == pytest.approx(0.25 / area_us, rel=0.02)
+    assert prog.drive_bandwidth_ratio == pytest.approx(1.35 * 4 * area_us, rel=0.02)
+    plan = plan_parity_mapping(2.7, 0.1, symmetric_ramsey=True, tau_us=5 / 5.4)
+    assert plan["feasible"] and plan["bandwidth_ratio"] == pytest.approx(prog.drive_bandwidth_ratio)
+
+    # the standard scheme detunes one branch by all of df: still refused, by both
+    cfg["symmetric_ramsey"] = False
+    with pytest.raises(ValueError, match=r"1\.91x the pi/2 Rabi rate"):
+        ModifiedRamseyProgram(soccfg, cfg)
+    assert not plan_parity_mapping(2.7, 0.1, tau_us=5 / 5.4)["feasible"]
 
 
 def test_propagator_matches_solve_ivp_reference():
