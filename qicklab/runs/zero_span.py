@@ -284,8 +284,17 @@ def run_zero_span_parity(ctx, p):
             abs(float(_hi) - float(_lo)) if _lo is not None and _hi is not None else None
         )
 
+    # the record's readout: the separator calibrations below play the same gain and phase
+    zsp_readout = {
+        "pulse_gain": (
+            p["ZSP_DriveParams"]["pulse_gain"]
+            if p["ZSP_DriveParams"]["pulse_gain"] is not None
+            else ctx.cavity_gain
+        ),
+        "res_phase": p["ZSP_DriveParams"]["res_phase"],
+    }
     if p["ZSP_RecalibrateSeparator"]:
-        sep = get_apriori_separator_from_singleshot(ctx)
+        sep = get_apriori_separator_from_singleshot(ctx, **zsp_readout)
         p["ZSP_Separator_Cached"]["g_center"] = sep["g_center"]
         p["ZSP_Separator_Cached"]["e_center"] = sep["e_center"]
         p["ZSP_Separator_Cached"]["normal"] = sep["normal"]
@@ -319,11 +328,6 @@ def run_zero_span_parity(ctx, p):
         if p["ZSP_DriveParams"]["qubit_gain"] is not None
         else ctx.qubit_gain
     )
-    zsp_pulse_gain = (
-        p["ZSP_DriveParams"]["pulse_gain"]
-        if p["ZSP_DriveParams"]["pulse_gain"] is not None
-        else ctx.cavity_gain
-    )
     cfg = ctx.working_config()
     zsp_cfg = {
         "res_ch": cfg["res_ch"],
@@ -338,8 +342,7 @@ def run_zero_span_parity(ctx, p):
         "parity_peak_sep_MHz": parity_peak_sep_MHz,
         "parity_partner_snr": parity_partner_snr,
         "qubit_gain": zsp_qubit_gain,
-        "pulse_gain": zsp_pulse_gain,
-        "res_phase": p["ZSP_DriveParams"]["res_phase"],
+        **zsp_readout,
         "mode": p["ZSP_RunMode"],
         "start_src": p["ZSP_StartSrc"],
         **zsp_mode_params,
@@ -435,7 +438,9 @@ def run_zero_span_parity(ctx, p):
                 if _moves and _uses_sep:
                     # re-derive the projection axis at the new probe (the I/Q frame and the
                     # g -> e difference vector both rotate with probe detuning)
-                    sep = get_apriori_separator_from_singleshot(ctx, pulse_freq=_best)
+                    sep = get_apriori_separator_from_singleshot(
+                        ctx, pulse_freq=_best, **zsp_readout
+                    )
                     for _k in ("g_center", "e_center", "normal", "midpoint"):
                         p["ZSP_Separator_Cached"][_k] = sep[_k]
                     zsp_cfg["separator_probe_freq"] = _best

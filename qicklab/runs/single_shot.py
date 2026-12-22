@@ -52,7 +52,7 @@ def _extract_iq_from_singleshot_data(data_ss, state="g"):
 
 
 def get_apriori_separator_from_singleshot(
-    ctx, ss_shots=1000, pulse_freq=None, current_voltage=None
+    ctx, ss_shots=1000, pulse_freq=None, current_voltage=None, pulse_gain=None, res_phase=None
 ):
     """
     Runs one SingleShot calibration using a pi pulse.
@@ -64,6 +64,9 @@ def get_apriori_separator_from_singleshot(
     current_voltage: the yoko bias [V] the calibration is taken at, recorded in its saved
     cfg (default: the working config's, i.e. the session bias; pass it when the caller has
     moved the yoko, as modified_ramsey_control does at V_sweet).
+    pulse_gain, res_phase: readout gain [DAC units] and phase [register units] of the
+    calibration (default: the working config's). A record read out with other values is
+    rotated (phase) and scaled (gain) against the axis, so pass the record's.
     """
 
     cfg_ss = ctx.working_config()
@@ -71,6 +74,10 @@ def get_apriori_separator_from_singleshot(
         cfg_ss["pulse_freq"] = float(pulse_freq)
     if current_voltage is not None:
         cfg_ss["current_voltage"] = float(current_voltage)
+    if pulse_gain is not None:
+        cfg_ss["pulse_gain"] = pulse_gain
+    if res_phase is not None:
+        cfg_ss["res_phase"] = res_phase
     cfg_ss["number_of_pulses"] = 1
     cfg_ss["shots"] = ss_shots
     cfg_ss["reps"] = ss_shots

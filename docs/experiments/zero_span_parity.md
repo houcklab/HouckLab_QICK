@@ -256,7 +256,10 @@ The run, in order:
    `cached`), `parity_peak_sep_MHz` (`None` for a cache missing either peak) and
    `parity_partner_snr` (the weaker line's height over the per-point noise; `None` on
    the cached path). Otherwise use the cache (rule 6).
-2. **Separator.** With `RecalibrateSeparator`, run a SingleShot g/e calibration.
+2. **Separator.** With `RecalibrateSeparator`, run a SingleShot g/e calibration with the
+   record's readout gain and phase (`drive["pulse_gain"]`, `drive["res_phase"]`; before
+   2026-12-21 it always used the session's, so an override rotated or scaled the record
+   against its own axis).
    Otherwise validate the cache (rule 7). Under a session both caches live on disk as
    `<data_root>/Q{q}/zsp_cache.json` (pulse qubit): read before the step for entries still
    `None` (step value > `Qubit.parity` > file), rewritten after a successful run

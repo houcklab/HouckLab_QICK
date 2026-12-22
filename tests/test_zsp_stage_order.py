@@ -201,8 +201,8 @@ def _install(
         log.append(("stage7", exp.id, dict(exp.cfg)))
         return {"table": {}}
 
-    def sep(ctx, pulse_freq=None):
-        log.append(("separator", None, {"pulse_freq": pulse_freq}))
+    def sep(ctx, pulse_freq=None, **readout):
+        log.append(("separator", None, {"pulse_freq": pulse_freq, **readout}))
         # the run's own calibration (nominal probe) gives SEP0, one at a moved probe SEP1
         src = SEP0 if pulse_freq is None else SEP1
         return {k: np.asarray(v, dtype=float) for k, v in src.items()}
@@ -400,6 +400,26 @@ def test_probe_move_re_derives_the_separator_there(monkeypatch, tmp_path):
     assert np.allclose(s3_sep["normal"], SEP1["normal"])
     an = next(e for e in log if e[0] == "analyze")[2]
     assert np.allclose(an["separator"]["normal"], SEP1["normal"])
+
+
+def test_separator_is_calibrated_with_the_records_readout(monkeypatch, tmp_path):
+    """drive={"pulse_gain", "res_phase"} apply to the record: both separator calibrations (the
+    run's own, and the one at the stage-1 probe) must play them too, else the record is rotated
+    by res_phase and scaled by the gain against its own axis."""
+    log = _install(monkeypatch, tmp_path)
+    drive = {"qubit_gain": 100, "pulse_gain": 700, "res_phase": 1 << 30}
+    zs.run_zero_span_parity(_Ctx(tmp_path), _params(ZSP_DriveParams=drive))
+    seps = [e[2] for e in log if e[0] == "separator"]
+    main = _main(log)[2]
+    assert len(seps) == 2
+    for s in (*seps, main):
+        assert (s["pulse_gain"], s["res_phase"]) == (700, 1 << 30)
+    # pulse_gain None: the session's readout gain for all three
+    log = _install(monkeypatch, tmp_path)
+    drive = {"qubit_gain": 100, "pulse_gain": None, "res_phase": 0}
+    zs.run_zero_span_parity(_Ctx(tmp_path), _params(ZSP_DriveParams=drive))
+    for s in [e[2] for e in log if e[0] == "separator"] + [_main(log)[2]]:
+        assert (s["pulse_gain"], s["res_phase"]) == (_Ctx.cavity_gain, 0)
 
 
 def test_best_freq_at_the_nominal_probe_keeps_the_cached_separator(monkeypatch, tmp_path):
