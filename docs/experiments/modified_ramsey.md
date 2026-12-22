@@ -288,6 +288,14 @@ qubit_ch    ─[pi/2]─ gap ─[pi, φ=0]─ gap ─[pi/2, φ_close]─ …    
 - `mr_relax_delay` follows the final readout. It is deliberately separate from
   `relax_delay`, which other steps sharing the config use, so a long spectroscopy
   `relax_delay` cannot silently slow this loop.
+- <a id="relax-delay-floor"></a>**Relax-delay floor.** Without active reset, keep
+  `mr_relax_delay` ≥ 0.5 µs (`MR_MIN_RELAX_US`). At 0 the first pi/2 is scheduled for the
+  moment the tProc finishes waiting for the previous readout, so it goes out late. In a
+  simulation of the compiled program that is 0.12–0.24 µs, depending on the time assumed per
+  instruction, and the realised pi/2–pi/2 interval is shorter than tau by as much. The
+  second pi/2 is on time. The size on the board has not been measured. The program prints a
+  warning; the saved timing fields hold the scheduled values. `modified_ramsey_control`
+  without `ramsey=` defaults to 0, and the relax-0 arms of 2026-08-04 were taken this way.
 - Reads per rep = `reset_cycles + 1`. The final read is the Ramsey readout; earlier
   reads are reset readouts, saved separately.
 

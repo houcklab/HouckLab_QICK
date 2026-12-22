@@ -65,6 +65,12 @@ def _step_unitaries(om_x, om_y, delta_rad_us, dt_us):
     return u
 
 
+# Without active reset the first pi/2 of a rep is the first thing the tProc issues after the
+# previous readout. Below this relax delay its scheduled time has already passed when the tProc
+# gets there: the pulse goes out late and the pi/2 - pi/2 interval is shorter than tau.
+MR_MIN_RELAX_US = 0.5
+
+
 def _played_gaussian(sigma_us, n_steps):
     """(envelope, step [us], pulse length [us]) of the pulse the programs play for
     cfg["sigma"] = sigma_us: 4*sigma long, std sigma/sqrt(2) (GAUSS_STD_PER_SIGMA)."""
@@ -627,6 +633,15 @@ class ModifiedRamseyProgram(ActiveResetMixin, RepPeriodMixin, AveragerProgram):
                 f"the pi/2 Rabi rate ({rabi_pi2_mhz:.4f} MHz at sigma="
                 f"{cfg['sigma']} us). The off-resonant branch will be "
                 "under-rotated. Shorten sigma or set symmetric_ramsey=True."
+            )
+
+        relax_us = float(cfg.get("mr_relax_delay", 0.0))
+        if not self.use_active_reset and relax_us < MR_MIN_RELAX_US:
+            print(
+                f"[ModifiedRamsey] WARNING: mr_relax_delay={relax_us:g} us without active reset: "
+                f"the first pi/2 of each rep can go out late (about 0.1-0.25 us simulated), which "
+                f"shortens tau={self.effective_tau_us:.4f} us by as much. Use at least "
+                f"{MR_MIN_RELAX_US:g} us."
             )
 
         # One envelope shared by pi and pi/2: two copies can overflow the 65536-sample

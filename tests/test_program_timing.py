@@ -842,3 +842,16 @@ def test_t2r_virtual_detuning_phase_step(board, expts):
     prog = _program("T2R", soccfg, step=0.1, expts=expts, **detuning)
     assert [args[4] for args in _insts(prog, "mathi", reg=4)] == [T2R_PHASE_STEP[expts]]
     assert [args[4] for args in _insts(prog, "mathi", reg=3)] == [43]  # wait step, cycles
+
+
+@pytest.mark.parametrize(
+    "relax_us, reset, warned", [(0.0, False, True), (0.5, False, False), (0.0, True, False)]
+)
+def test_modified_ramsey_warns_when_the_first_pulse_can_be_late(
+    legacy, relax_us, reset, warned, capsys
+):
+    """With no relax delay and no active reset the tProc reaches the first pi/2 after its
+    scheduled time (docs/experiments/modified_ramsey.md#relax-delay-floor)."""
+    over = {"mr_relax_delay": relax_us, "use_active_reset": reset, "max_drive_bandwidth_ratio": 99}
+    legacy["MR"](capture.FakeSocCfg("A"), _cfg(legacy["BaseConfig"], **MR_PARAMS) | over)
+    assert ("can go out late" in capsys.readouterr().out) is warned
