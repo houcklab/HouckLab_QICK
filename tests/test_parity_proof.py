@@ -148,6 +148,26 @@ def test_period_fit_rejects_a_flat_splitting_and_flags_undersampling():
     assert any("undersampled" in w for w in fit["warnings"])
 
 
+@pytest.mark.parametrize("case", ["step", "line"])
+def test_period_fit_rejects_a_step_and_a_line(case):
+    """A readout jump or drift during the sweep moves both splittings, but does not repeat."""
+    rng = np.random.default_rng(3)
+    v = np.arange(0.0, 0.024, 0.001)
+    shape = 1 - 0.3 * (v > 0.0095) if case == "step" else 1 - 0.3 * v / v[-1]
+    curves = {k: a * shape + rng.normal(0, 0.05, v.size) for k, a in (("g", 2.5), ("e", 4.0))}
+    fit = fit_parity_period(v, curves, period_hint=0.012)
+    assert fit["delta_bic"] > 10  # the flat line alone does not rule it out
+    assert not fit["periodic"]
+
+
+def test_period_fit_needs_a_sweep_that_covers_the_period():
+    v = np.arange(0.0, 0.0082, 0.0004)  # 0.68 periods
+    curves = {"g": parity_split_model(v, 0.012, 0.001, 3.0, 0.4)}
+    fit = fit_parity_period(v, curves, period_hint=0.012)
+    assert fit["period_v"] == pytest.approx(0.012, rel=0.02)
+    assert not fit["periodic"] and any("a repeat was not seen" in w for w in fit["warnings"])
+
+
 def test_period_fit_needs_enough_points():
     fit = fit_parity_period([0.0, 0.001, 0.002], {"g": [1, 2, 1], "e": [2, 3, 2]})
     assert not fit["ok"] and fit["warnings"]

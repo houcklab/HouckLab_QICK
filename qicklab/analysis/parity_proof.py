@@ -261,6 +261,25 @@ def _nonneg_lsq(a, y):
     return best
 
 
+def _aperiodic_bic(v, ys, masks, bic):
+    """Lowest BIC of the two aperiodic models of the splittings: a line per curve, or one step at a
+    bias shared by all curves (a charge or readout jump during the sweep)."""
+
+    def rss_two_columns(second):
+        total = 0.0
+        for k, m in masks.items():
+            a = np.column_stack([np.ones(m.sum()), second[m]])
+            coef = np.linalg.lstsq(a, ys[k][m], rcond=None)[0]
+            total += float(np.sum((ys[k][m] - a @ coef) ** 2))
+        return total
+
+    vs = np.unique(v)
+    n = len(masks)
+    line = bic(rss_two_columns(v), 2 * n)
+    steps = [rss_two_columns((v > x).astype(float)) for x in 0.5 * (vs[1:] + vs[:-1])]
+    return min(line, bic(min(steps), 2 * n + 1))
+
+
 def fit_parity_period(v, curves, period_hint=None, n_periods=400, n_phases=32):
     """Fit the blob splittings vs charge bias to parity_split_model with a shared period.
 
@@ -269,7 +288,8 @@ def fit_parity_period(v, curves, period_hint=None, n_periods=400, n_phases=32):
     [V] from charge dispersion; the fitted period is checked against it.
     The splitting itself repeats every period / 2 (it is |cos|); the period reported is the
     2e period that this implies. periodic: the model beats a flat line per curve by
-    delta_bic > 10 and some amp is > 3 sigma from zero.
+    delta_bic > 10, beats a sloped line and a single step by delta_bic_aperiodic > 10, some amp
+    is > 3 sigma from zero, and the sweep covers the fitted period.
     """
     v = np.asarray(v, dtype=float).ravel()
     names = list(curves)
@@ -286,6 +306,7 @@ def fit_parity_period(v, curves, period_hint=None, n_periods=400, n_phases=32):
         "amp_err": {k: np.nan for k in names},
         "floor": {k: np.nan for k in names},
         "delta_bic": np.nan,
+        "delta_bic_aperiodic": np.nan,
         "period_hint_v": np.nan if period_hint is None else float(period_hint),
         "period_ratio": np.nan,
         "period_consistent": False,
@@ -375,6 +396,7 @@ def fit_parity_period(v, curves, period_hint=None, n_periods=400, n_phases=32):
         return n_tot * math.log(max(r, tiny) / n_tot) + k * math.log(n_tot)
 
     delta_bic = bic(rss_flat, len(names)) - bic(rss, k_per)
+    delta_bic_aperiodic = _aperiodic_bic(v, ys, masks, bic) - bic(rss, k_per)
     period, v0 = float(p[0]), float(p[1]) % (float(p[0]) / 2)
     out.update(
         ok=True,
@@ -386,13 +408,22 @@ def fit_parity_period(v, curves, period_hint=None, n_periods=400, n_phases=32):
         amp_err={k: float(perr[2 + 2 * j]) for j, k in enumerate(names)},
         floor={k: float(p[3 + 2 * j]) for j, k in enumerate(names)},
         delta_bic=float(delta_bic),
+        delta_bic_aperiodic=float(delta_bic_aperiodic),
     )
     amp_sig = [
         out["amp"][k] / out["amp_err"][k]
         for k in names
         if np.isfinite(out["amp_err"][k]) and out["amp_err"][k] > 0
     ]
-    out["periodic"] = bool(delta_bic > 10 and amp_sig and max(amp_sig) > 3)
+    covered = period <= 1.05 * span
+    out["periodic"] = bool(
+        min(delta_bic, delta_bic_aperiodic) > 10 and amp_sig and max(amp_sig) > 3 and covered
+    )
+    if not covered:
+        out["warnings"].append(
+            f"the fitted 2e period, {period * 1e3:.3g} mV, is longer than the sweep "
+            f"({span * 1e3:.3g} mV): a repeat was not seen"
+        )
     # nodes of |cos|: v0 + period/4 + n period/2
     first = v0 + period / 4
     n_lo = math.ceil((vs[0] - first) / (period / 2))

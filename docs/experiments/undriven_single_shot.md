@@ -406,10 +406,14 @@ splitting period `cd_period_mv` ([charge period](../concepts/charge_period.md)).
 
 - To first order in the charge dispersion, every level of a parity pair moves by
   ±ε_m cos(2π n_g), so |g> and |e> must share P and the nodes.
-- `periodic`: ΔBIC > 10 over a flat line per state and an amplitude > 3σ.
+- `periodic`: ΔBIC > 10 over a flat line per state (`pr_period_delta_bic`) and over the
+  better of a sloped line and a single step (`pr_period_delta_bic_aperiodic`), an amplitude
+  > 3σ, and a sweep at least as long as the fitted P (5 % tolerance). Before 2026-12-21 only
+  the flat line and the amplitude were tested, and most drifts and steps passed as periodic.
 - With `charge_period_v` (the 2e period from charge dispersion, in V: 2 × `cd_period_mv` /
   1000, e.g. 0.01274 for Qcage Q1), `consistent`:
-  |P − charge_period_v| ≤ max(3σ_P, 5 %).
+  |P − charge_period_v| ≤ max(3σ_P, 5 %). It means something only for a `periodic` fit, and
+  is printed only then.
 - Warnings: a step > period/8 (undersampled nodes), and a span shorter than one period.
 - Without `charge_period_v`, P is fitted freely between 4 steps and 4 spans.
 - The φ of test 1 should collapse at the same nodes, where there is nothing to pair.
@@ -443,7 +447,7 @@ fixed to the four-blob fit.
   `pr_hmm_loglik`, `pr_hmm_n_pairs`, `pr_hmm_ok` (NaN / 0 when not run).
 - Sweep: `sweep_pr_<name><r>` for sep_g_sigma, sep_e_sigma, sep_ge_sigma, pair_phi,
   hmm_gamma_parity_mean_hz, hmm_t1_us, hmm_p_e_thermal; and `pr_period_<key><r>`: ok,
-  periodic, v, err_v, v0, v0_err, delta_bic, hint_v, ratio, consistent, nodes_v, curves
+  periodic, v, err_v, v0, v0_err, delta_bic, delta_bic_aperiodic, hint_v, ratio, consistent, nodes_v, curves
   (ASCII codes of g / e), amp, amp_err, floor. An aborted sweep saves no `pr_period_*`.
 - `..._data_parity.png`. Single bias: the clouds with the four blobs, the pair table, and the
   HMM numbers. Sweep: splittings vs bias with the fit and nodes, φ vs bias, and the HMM

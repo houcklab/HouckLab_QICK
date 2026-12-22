@@ -854,6 +854,7 @@ class UndrivenSingleShot(ExperimentClass):
                     f"pr_period_v0{r}": fit["v0"],
                     f"pr_period_v0_err{r}": fit["v0_err"],
                     f"pr_period_delta_bic{r}": fit["delta_bic"],
+                    f"pr_period_delta_bic_aperiodic{r}": fit["delta_bic_aperiodic"],
                     f"pr_period_hint_v{r}": fit["period_hint_v"],
                     f"pr_period_ratio{r}": fit["period_ratio"],
                     f"pr_period_consistent{r}": int(fit["period_consistent"]),
@@ -872,10 +873,11 @@ class UndrivenSingleShot(ExperimentClass):
                     + ", ".join(f"{x * 1e3:.4g}" for x in fit["nodes_v"])
                     + f" mV; delta BIC vs flat {fit['delta_bic']:.1f})"
                     if fit["periodic"]
-                    else f"is NOT periodic (delta BIC vs flat {fit['delta_bic']:.1f})"
+                    else f"is NOT periodic (delta BIC vs flat {fit['delta_bic']:.1f}, vs a line or "
+                    f"a step {fit['delta_bic_aperiodic']:.1f})"
                 )
             )
-            if hint is not None and fit["ok"]:
+            if hint is not None and fit["periodic"]:
                 print(
                     f"    expected 2e period {float(hint) * 1e3:.4g} mV: ratio "
                     f"{fit['period_ratio']:.3f} -> "
