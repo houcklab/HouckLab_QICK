@@ -46013,16 +46013,16 @@
                     },
                     "axis_angle": 0.46334333633017427,
                     "bic_1": 6248079.253930744,
-                    "bic_2": 5434683.691711906,
+                    "bic_2": 5434683.6917119315,
                     "blob_centers_iq": {
                       "__ndarray__": {
                         "dtype": "float64",
                         "head": [
-                          -4.79977803925841,
-                          -2.9049482372638638,
-                          5.201644003087249
+                          -4.799777113376711,
+                          -2.9049477746751116,
+                          5.201644096171933
                         ],
-                        "sha1": "6ef8ae479d558a63",
+                        "sha1": "2196c7975c7da096",
                         "shape": [
                           2,
                           2
@@ -46033,10 +46033,10 @@
                       "__ndarray__": {
                         "dtype": "float64",
                         "head": [
-                          -9.688245937579216,
-                          1.4919834400395635
+                          -9.688244902569423,
+                          1.491983544095578
                         ],
-                        "sha1": "35f2258fb4208c55",
+                        "sha1": "8fa6ee8d5190bbbd",
                         "shape": [
                           2
                         ]
@@ -46046,10 +46046,10 @@
                       "__ndarray__": {
                         "dtype": "float64",
                         "head": [
-                          2.005162110509458,
-                          2.0004332713782356
+                          2.005161980853486,
+                          2.000433692801926
                         ],
-                        "sha1": "1229aa7b3b651c52",
+                        "sha1": "457597460a0b7eda",
                         "shape": [
                           2
                         ]
@@ -46059,10 +46059,10 @@
                       "__ndarray__": {
                         "dtype": "float64",
                         "head": [
-                          0.3002727953458164,
-                          0.6997272046541836
+                          0.30027278168080646,
+                          0.6997272183191935
                         ],
-                        "sha1": "cfd0ee788cc4200b",
+                        "sha1": "fb4814c96282be1e",
                         "shape": [
                           2
                         ]
@@ -46127,8 +46127,8 @@
                       }
                     },
                     "rms_radius": 6.160456075747872,
-                    "secondary_population": 0.3002727953458164,
-                    "separation_sigma": 5.582305905470631,
+                    "secondary_population": 0.30027278168080646,
+                    "separation_sigma": 5.5823050340286535,
                     "sigma_across_axis": 1.9996332389080236,
                     "sigma_along_axis": 5.501600049022233
                   }
@@ -46254,7 +46254,7 @@
                     "gamma01_hz": 2222.4558016685723,
                     "gamma10_hz": 953.1025657011406,
                     "gamma_mean_hz": 1587.7791836848564,
-                    "hmm_emission_snr": 5.582302015394444,
+                    "hmm_emission_snr": 5.582301144860253,
                     "hmm_gamma01_err_hz": NaN,
                     "hmm_gamma01_hz": NaN,
                     "hmm_gamma10_err_hz": NaN,
@@ -46307,7 +46307,7 @@
                         ]
                       }
                     },
-                    "threshold": -4.395883163816383,
+                    "threshold": -4.395883361004202,
                     "time_in_state_us": {
                       "__ndarray__": {
                         "dtype": "float64",
@@ -46326,7 +46326,7 @@
                       "shortest dwell is only 1.4 samples (< 5): switching is close to the sampling period, so transitions are being missed and the rate is a LOWER bound. Shorten relax_delay to sample faster.",
                       "switch rate falls from 1334.1 Hz to 0.0 Hz across the bin-size sweep: crossings at small bin sizes are dominated by readout noise. Read the rate off a plateau at larger averaging and set shot_average there; if the sweep never flattens, the record has no resolvable telegraph",
                       "HMM fitted on the first 100000 of 1000000 samples",
-                      "HMM rate withheld: 2-state HMM improves on uncorrelated (i.i.d.) shots by only -0.0 log-likelihood (< 10): no statistical evidence for temporal switching; (gamma01 + gamma10) * dt = 449.91 > 1: switching unresolved at this cadence / indistinguishable from uncorrelated shots; fitted rate pinned to a fit bound; the likelihood does not constrain the rate inside the allowed range"
+                      "HMM rate withheld: 2-state HMM improves on uncorrelated (i.i.d.) shots by only -0.0 log-likelihood (< 10): no statistical evidence for temporal switching; (gamma01 + gamma10) * dt = 450.08 > 1: switching unresolved at this cadence / indistinguishable from uncorrelated shots; fitted rate pinned to a fit bound; the likelihood does not constrain the rate inside the allowed range"
                     ]
                   }
                 }
@@ -46794,7 +46794,7 @@
                 "data/bic_25": {
                   "dtype": "float64",
                   "head": [
-                    5434683.691711906
+                    5434683.6917119315
                   ],
                   "sha1": "0db57fcbc69a8714",
                   "shape": []
@@ -46802,11 +46802,11 @@
                 "data/blob_centers_iq5": {
                   "dtype": "float64",
                   "head": [
-                    -4.79977803925841,
-                    -2.9049482372638638,
-                    5.201644003087249
+                    -4.799777113376711,
+                    -2.9049477746751116,
+                    5.201644096171933
                   ],
-                  "sha1": "6ef8ae479d558a63",
+                  "sha1": "2196c7975c7da096",
                   "shape": [
                     2,
                     2
@@ -46815,10 +46815,10 @@
                 "data/blob_means_proj5": {
                   "dtype": "float64",
                   "head": [
-                    -9.688245937579216,
-                    1.4919834400395635
+                    -9.688244902569423,
+                    1.491983544095578
                   ],
-                  "sha1": "35f2258fb4208c55",
+                  "sha1": "8fa6ee8d5190bbbd",
                   "shape": [
                     2
                   ]
@@ -46826,10 +46826,10 @@
                 "data/blob_sigmas_proj5": {
                   "dtype": "float64",
                   "head": [
-                    2.005162110509458,
-                    2.0004332713782356
+                    2.005161980853486,
+                    2.000433692801926
                   ],
-                  "sha1": "1229aa7b3b651c52",
+                  "sha1": "457597460a0b7eda",
                   "shape": [
                     2
                   ]
@@ -46837,10 +46837,10 @@
                 "data/blob_weights5": {
                   "dtype": "float64",
                   "head": [
-                    0.3002727953458164,
-                    0.6997272046541836
+                    0.30027278168080646,
+                    0.6997272183191935
                   ],
-                  "sha1": "cfd0ee788cc4200b",
+                  "sha1": "fb4814c96282be1e",
                   "shape": [
                     2
                   ]
@@ -47014,33 +47014,33 @@
                 "data/secondary_population5": {
                   "dtype": "float64",
                   "head": [
-                    0.3002727953458164
+                    0.30027278168080646
                   ],
-                  "sha1": "4f3a9f89ba2ffb60",
+                  "sha1": "354dd63a0440ab2c",
                   "shape": []
                 },
                 "data/secondary_population_raw5": {
                   "dtype": "float64",
                   "head": [
-                    0.3002727953458164
+                    0.30027278168080646
                   ],
-                  "sha1": "4f3a9f89ba2ffb60",
+                  "sha1": "354dd63a0440ab2c",
                   "shape": []
                 },
                 "data/separation_sigma5": {
                   "dtype": "float64",
                   "head": [
-                    5.582305905470631
+                    5.5823050340286535
                   ],
-                  "sha1": "fd2cbd577074cc35",
+                  "sha1": "0b1646696975f4d4",
                   "shape": []
                 },
                 "data/separation_sigma_raw5": {
                   "dtype": "float64",
                   "head": [
-                    5.582305905470631
+                    5.5823050340286535
                   ],
-                  "sha1": "fd2cbd577074cc35",
+                  "sha1": "0b1646696975f4d4",
                   "shape": []
                 },
                 "data/shot_average": {
@@ -47316,9 +47316,9 @@
                 "data/ts_hmm_emission_snr5": {
                   "dtype": "float64",
                   "head": [
-                    5.582302015394444
+                    5.582301144860253
                   ],
-                  "sha1": "e105e35552fa3c17",
+                  "sha1": "1c82c147b6ff2a17",
                   "shape": []
                 },
                 "data/ts_hmm_gamma01_err_hz5": {
@@ -47458,9 +47458,9 @@
                 "data/ts_threshold5": {
                   "dtype": "float64",
                   "head": [
-                    -4.395883163816383
+                    -4.395883361004202
                   ],
-                  "sha1": "6dbf499c0eb307aa",
+                  "sha1": "58691137238c4884",
                   "shape": []
                 },
                 "data/ts_time_in_state_us5": {
@@ -49193,16 +49193,16 @@
                     },
                     "axis_angle": 0.4643854227074568,
                     "bic_1": 6249193.641233304,
-                    "bic_2": 5434626.329656591,
+                    "bic_2": 5434626.329656577,
                     "blob_centers_iq": {
                       "__ndarray__": {
                         "dtype": "float64",
                         "head": [
-                          -4.800739990290069,
-                          -2.913471122399094,
-                          5.20365844426852
+                          -4.80073911680668,
+                          -2.913470684851517,
+                          5.20365865268974
                         ],
-                        "sha1": "d72e9ab3e4411bef",
+                        "sha1": "1a02c9e1cf50be10",
                         "shape": [
                           2,
                           2
@@ -49213,10 +49213,10 @@
                       "__ndarray__": {
                         "dtype": "float64",
                         "head": [
-                          -9.69971368378436,
-                          1.4896746903079037
+                          -9.699712706839575,
+                          1.4896749234159703
                         ],
-                        "sha1": "5f061e2e683b7ec9",
+                        "sha1": "6a9f467fa21cb6e8",
                         "shape": [
                           2
                         ]
@@ -49226,10 +49226,10 @@
                       "__ndarray__": {
                         "dtype": "float64",
                         "head": [
-                          1.999568244970931,
-                          2.0028986436024643
+                          1.999567959185052,
+                          2.0028986267203535
                         ],
-                        "sha1": "b1f8dd880bceceb6",
+                        "sha1": "c3139d66e72a64a8",
                         "shape": [
                           2
                         ]
@@ -49239,10 +49239,10 @@
                       "__ndarray__": {
                         "dtype": "float64",
                         "head": [
-                          0.3000833822665199,
-                          0.69991661773348
+                          0.3000833620781572,
+                          0.6999166379218428
                         ],
-                        "sha1": "d7ee3a7e1cf668df",
+                        "sha1": "921b605b45028c6a",
                         "shape": [
                           2
                         ]
@@ -49307,8 +49307,8 @@
                       }
                     },
                     "rms_radius": 6.163757079146482,
-                    "secondary_population": 0.3000833822665199,
-                    "separation_sigma": 5.591245941864875,
+                    "secondary_population": 0.3000833620781572,
+                    "separation_sigma": 5.591245992987783,
                     "sigma_across_axis": 1.9995370030932953,
                     "sigma_along_axis": 5.504573922995645
                   }
@@ -49434,7 +49434,7 @@
                     "gamma01_hz": 2221.257161071602,
                     "gamma10_hz": 951.7543096890782,
                     "gamma_mean_hz": 1586.50573538034,
-                    "hmm_emission_snr": 5.591244006266191,
+                    "hmm_emission_snr": 5.591244057076208,
                     "hmm_gamma01_err_hz": NaN,
                     "hmm_gamma01_hz": NaN,
                     "hmm_gamma10_err_hz": NaN,
@@ -49487,7 +49487,7 @@
                         ]
                       }
                     },
-                    "threshold": -4.412217497238043,
+                    "threshold": -4.412217229816237,
                     "time_in_state_us": {
                       "__ndarray__": {
                         "dtype": "float64",
@@ -49506,7 +49506,7 @@
                       "shortest dwell is only 1.4 samples (< 5): switching is close to the sampling period, so transitions are being missed and the rate is a LOWER bound. Shorten relax_delay to sample faster.",
                       "switch rate falls from 1332.5 Hz to 0.0 Hz across the bin-size sweep: crossings at small bin sizes are dominated by readout noise. Read the rate off a plateau at larger averaging and set shot_average there; if the sweep never flattens, the record has no resolvable telegraph",
                       "HMM fitted on the first 100000 of 1000000 samples",
-                      "HMM rate withheld: 2-state HMM improves on uncorrelated (i.i.d.) shots by only -0.0 log-likelihood (< 10): no statistical evidence for temporal switching; (gamma01 + gamma10) * dt = 451.47 > 1: switching unresolved at this cadence / indistinguishable from uncorrelated shots; fitted rate pinned to a fit bound; the likelihood does not constrain the rate inside the allowed range"
+                      "HMM rate withheld: 2-state HMM improves on uncorrelated (i.i.d.) shots by only -0.0 log-likelihood (< 10): no statistical evidence for temporal switching; (gamma01 + gamma10) * dt = 451.52 > 1: switching unresolved at this cadence / indistinguishable from uncorrelated shots; fitted rate pinned to a fit bound; the likelihood does not constrain the rate inside the allowed range"
                     ]
                   }
                 }
@@ -49974,7 +49974,7 @@
                 "data/bic_25": {
                   "dtype": "float64",
                   "head": [
-                    5434626.329656591
+                    5434626.329656577
                   ],
                   "sha1": "e18e0121a8c966e9",
                   "shape": []
@@ -49982,11 +49982,11 @@
                 "data/blob_centers_iq5": {
                   "dtype": "float64",
                   "head": [
-                    -4.800739990290069,
-                    -2.913471122399094,
-                    5.20365844426852
+                    -4.80073911680668,
+                    -2.913470684851517,
+                    5.20365865268974
                   ],
-                  "sha1": "d72e9ab3e4411bef",
+                  "sha1": "1a02c9e1cf50be10",
                   "shape": [
                     2,
                     2
@@ -49995,10 +49995,10 @@
                 "data/blob_means_proj5": {
                   "dtype": "float64",
                   "head": [
-                    -9.69971368378436,
-                    1.4896746903079037
+                    -9.699712706839575,
+                    1.4896749234159703
                   ],
-                  "sha1": "5f061e2e683b7ec9",
+                  "sha1": "6a9f467fa21cb6e8",
                   "shape": [
                     2
                   ]
@@ -50006,10 +50006,10 @@
                 "data/blob_sigmas_proj5": {
                   "dtype": "float64",
                   "head": [
-                    1.999568244970931,
-                    2.0028986436024643
+                    1.999567959185052,
+                    2.0028986267203535
                   ],
-                  "sha1": "b1f8dd880bceceb6",
+                  "sha1": "c3139d66e72a64a8",
                   "shape": [
                     2
                   ]
@@ -50017,10 +50017,10 @@
                 "data/blob_weights5": {
                   "dtype": "float64",
                   "head": [
-                    0.3000833822665199,
-                    0.69991661773348
+                    0.3000833620781572,
+                    0.6999166379218428
                   ],
-                  "sha1": "d7ee3a7e1cf668df",
+                  "sha1": "921b605b45028c6a",
                   "shape": [
                     2
                   ]
@@ -50194,33 +50194,33 @@
                 "data/secondary_population5": {
                   "dtype": "float64",
                   "head": [
-                    0.3000833822665199
+                    0.3000833620781572
                   ],
-                  "sha1": "5cbf94b32b779c4d",
+                  "sha1": "f9b3501abacc33d3",
                   "shape": []
                 },
                 "data/secondary_population_raw5": {
                   "dtype": "float64",
                   "head": [
-                    0.3000833822665199
+                    0.3000833620781572
                   ],
-                  "sha1": "5cbf94b32b779c4d",
+                  "sha1": "f9b3501abacc33d3",
                   "shape": []
                 },
                 "data/separation_sigma5": {
                   "dtype": "float64",
                   "head": [
-                    5.591245941864875
+                    5.591245992987783
                   ],
-                  "sha1": "2c91c95f4828772f",
+                  "sha1": "06efe47ae4d15ba7",
                   "shape": []
                 },
                 "data/separation_sigma_raw5": {
                   "dtype": "float64",
                   "head": [
-                    5.591245941864875
+                    5.591245992987783
                   ],
-                  "sha1": "2c91c95f4828772f",
+                  "sha1": "06efe47ae4d15ba7",
                   "shape": []
                 },
                 "data/shot_average": {
@@ -50496,9 +50496,9 @@
                 "data/ts_hmm_emission_snr5": {
                   "dtype": "float64",
                   "head": [
-                    5.591244006266191
+                    5.591244057076208
                   ],
-                  "sha1": "0615a9bc2c42dd8b",
+                  "sha1": "c28a8c5c172022ec",
                   "shape": []
                 },
                 "data/ts_hmm_gamma01_err_hz5": {
@@ -50638,9 +50638,9 @@
                 "data/ts_threshold5": {
                   "dtype": "float64",
                   "head": [
-                    -4.412217497238043
+                    -4.412217229816237
                   ],
-                  "sha1": "290e8068d1f7749b",
+                  "sha1": "932d15e89c586af0",
                   "shape": []
                 },
                 "data/ts_time_in_state_us5": {
@@ -52371,16 +52371,16 @@
                     },
                     "axis_angle": 0.46335280718730837,
                     "bic_1": 6246762.635759967,
-                    "bic_2": 5431483.677028564,
+                    "bic_2": 5431483.67702866,
                     "blob_centers_iq": {
                       "__ndarray__": {
                         "dtype": "float64",
                         "head": [
-                          -4.803660194380187,
-                          -2.899395929045778,
-                          5.19704793517777
+                          -4.803660397963656,
+                          -2.8993960307625017,
+                          5.19704822330781
                         ],
-                        "sha1": "45a2b561a8db55ba",
+                        "sha1": "da11de16850086e4",
                         "shape": [
                           2,
                           2
@@ -52391,10 +52391,10 @@
                       "__ndarray__": {
                         "dtype": "float64",
                         "head": [
-                          -9.689720405345632,
-                          1.489763814774304
+                          -9.689720632925333,
+                          1.4897641368660182
                         ],
-                        "sha1": "bf0834a044f9fb94",
+                        "sha1": "3b6a7c7f1bed20ee",
                         "shape": [
                           2
                         ]
@@ -52404,10 +52404,10 @@
                       "__ndarray__": {
                         "dtype": "float64",
                         "head": [
-                          1.9998209465208876,
-                          1.9988554017404543
+                          1.999821182589367,
+                          1.9988549019084225
                         ],
-                        "sha1": "5509272528253974",
+                        "sha1": "2a4abc95a3b48850",
                         "shape": [
                           2
                         ]
@@ -52417,10 +52417,10 @@
                       "__ndarray__": {
                         "dtype": "float64",
                         "head": [
-                          0.29976284342836595,
-                          0.700237156571634
+                          0.29976286511618605,
+                          0.700237134883814
                         ],
-                        "sha1": "66896aae6b529d94",
+                        "sha1": "1fcd634f0517bccb",
                         "shape": [
                           2
                         ]
@@ -52485,8 +52485,8 @@
                       }
                     },
                     "rms_radius": 6.155575357659018,
-                    "secondary_population": 0.29976284342836595,
-                    "separation_sigma": 5.591592440323843,
+                    "secondary_population": 0.29976286511618605,
+                    "separation_sigma": 5.591593084087195,
                     "sigma_across_axis": 1.9995211040464207,
                     "sigma_along_axis": 5.498024648672062
                   }
@@ -52545,10 +52545,10 @@
                         "dtype": "int64",
                         "head": [
                           419693,
-                          194071,
+                          194073,
                           75121
                         ],
-                        "sha1": "ce3f15d67caa1342",
+                        "sha1": "0aca749afe75f5fe",
                         "shape": [
                           7
                         ]
@@ -52559,10 +52559,10 @@
                         "dtype": "float64",
                         "head": [
                           1331.0847383337336,
-                          615.5099193425407,
+                          615.5162624841677,
                           238.25204758434904
                         ],
-                        "sha1": "dbe5f23829a493fa",
+                        "sha1": "c10246407ab4d6f9",
                         "shape": [
                           7
                         ]
@@ -52612,7 +52612,7 @@
                     "gamma01_hz": 2220.987347057952,
                     "gamma10_hz": 950.3113746946299,
                     "gamma_mean_hz": 1585.6493608762908,
-                    "hmm_emission_snr": 5.5915922773124995,
+                    "hmm_emission_snr": 5.5915929208272335,
                     "hmm_gamma01_err_hz": NaN,
                     "hmm_gamma01_hz": NaN,
                     "hmm_gamma10_err_hz": NaN,
@@ -52665,7 +52665,7 @@
                         ]
                       }
                     },
-                    "threshold": -4.402162226887351,
+                    "threshold": -4.402161187408214,
                     "time_in_state_us": {
                       "__ndarray__": {
                         "dtype": "float64",
@@ -52684,7 +52684,7 @@
                       "shortest dwell is only 1.4 samples (< 5): switching is close to the sampling period, so transitions are being missed and the rate is a LOWER bound. Shorten relax_delay to sample faster.",
                       "switch rate falls from 1331.1 Hz to 0.0 Hz across the bin-size sweep: crossings at small bin sizes are dominated by readout noise. Read the rate off a plateau at larger averaging and set shot_average there; if the sweep never flattens, the record has no resolvable telegraph",
                       "HMM fitted on the first 100000 of 1000000 samples",
-                      "HMM rate withheld: 2-state HMM improves on uncorrelated (i.i.d.) shots by only -0.0 log-likelihood (< 10): no statistical evidence for temporal switching; (gamma01 + gamma10) * dt = 447.60 > 1: switching unresolved at this cadence / indistinguishable from uncorrelated shots; fitted rate pinned to a fit bound; the likelihood does not constrain the rate inside the allowed range"
+                      "HMM rate withheld: 2-state HMM improves on uncorrelated (i.i.d.) shots by only -0.0 log-likelihood (< 10): no statistical evidence for temporal switching; (gamma01 + gamma10) * dt = 447.23 > 1: switching unresolved at this cadence / indistinguishable from uncorrelated shots; fitted rate pinned to a fit bound; the likelihood does not constrain the rate inside the allowed range"
                     ]
                   }
                 }
@@ -53152,7 +53152,7 @@
                 "data/bic_25": {
                   "dtype": "float64",
                   "head": [
-                    5431483.677028564
+                    5431483.67702866
                   ],
                   "sha1": "351b098c7dc52feb",
                   "shape": []
@@ -53160,11 +53160,11 @@
                 "data/blob_centers_iq5": {
                   "dtype": "float64",
                   "head": [
-                    -4.803660194380187,
-                    -2.899395929045778,
-                    5.19704793517777
+                    -4.803660397963656,
+                    -2.8993960307625017,
+                    5.19704822330781
                   ],
-                  "sha1": "45a2b561a8db55ba",
+                  "sha1": "da11de16850086e4",
                   "shape": [
                     2,
                     2
@@ -53173,10 +53173,10 @@
                 "data/blob_means_proj5": {
                   "dtype": "float64",
                   "head": [
-                    -9.689720405345632,
-                    1.489763814774304
+                    -9.689720632925333,
+                    1.4897641368660182
                   ],
-                  "sha1": "bf0834a044f9fb94",
+                  "sha1": "3b6a7c7f1bed20ee",
                   "shape": [
                     2
                   ]
@@ -53184,10 +53184,10 @@
                 "data/blob_sigmas_proj5": {
                   "dtype": "float64",
                   "head": [
-                    1.9998209465208876,
-                    1.9988554017404543
+                    1.999821182589367,
+                    1.9988549019084225
                   ],
-                  "sha1": "5509272528253974",
+                  "sha1": "2a4abc95a3b48850",
                   "shape": [
                     2
                   ]
@@ -53195,10 +53195,10 @@
                 "data/blob_weights5": {
                   "dtype": "float64",
                   "head": [
-                    0.29976284342836595,
-                    0.700237156571634
+                    0.29976286511618605,
+                    0.700237134883814
                   ],
-                  "sha1": "66896aae6b529d94",
+                  "sha1": "1fcd634f0517bccb",
                   "shape": [
                     2
                   ]
@@ -53372,33 +53372,33 @@
                 "data/secondary_population5": {
                   "dtype": "float64",
                   "head": [
-                    0.29976284342836595
+                    0.29976286511618605
                   ],
-                  "sha1": "5566d3a960fa7f40",
+                  "sha1": "82f7fe0c406fa3b2",
                   "shape": []
                 },
                 "data/secondary_population_raw5": {
                   "dtype": "float64",
                   "head": [
-                    0.29976284342836595
+                    0.29976286511618605
                   ],
-                  "sha1": "5566d3a960fa7f40",
+                  "sha1": "82f7fe0c406fa3b2",
                   "shape": []
                 },
                 "data/separation_sigma5": {
                   "dtype": "float64",
                   "head": [
-                    5.591592440323843
+                    5.591593084087195
                   ],
-                  "sha1": "eb43a968db1b65a7",
+                  "sha1": "b8ae8de6b8138aef",
                   "shape": []
                 },
                 "data/separation_sigma_raw5": {
                   "dtype": "float64",
                   "head": [
-                    5.591592440323843
+                    5.591593084087195
                   ],
-                  "sha1": "eb43a968db1b65a7",
+                  "sha1": "b8ae8de6b8138aef",
                   "shape": []
                 },
                 "data/shot_average": {
@@ -53593,10 +53593,10 @@
                   "dtype": "int64",
                   "head": [
                     419693,
-                    194071,
+                    194073,
                     75121
                   ],
-                  "sha1": "ce3f15d67caa1342",
+                  "sha1": "0aca749afe75f5fe",
                   "shape": [
                     7
                   ]
@@ -53605,10 +53605,10 @@
                   "dtype": "float64",
                   "head": [
                     1331.0847383337336,
-                    615.5099193425407,
+                    615.5162624841677,
                     238.25204758434904
                   ],
-                  "sha1": "dbe5f23829a493fa",
+                  "sha1": "c10246407ab4d6f9",
                   "shape": [
                     7
                   ]
@@ -53674,9 +53674,9 @@
                 "data/ts_hmm_emission_snr5": {
                   "dtype": "float64",
                   "head": [
-                    5.5915922773124995
+                    5.5915929208272335
                   ],
-                  "sha1": "2bd05944692fabf6",
+                  "sha1": "cc5fce2aba35bba1",
                   "shape": []
                 },
                 "data/ts_hmm_gamma01_err_hz5": {
@@ -53816,9 +53816,9 @@
                 "data/ts_threshold5": {
                   "dtype": "float64",
                   "head": [
-                    -4.402162226887351
+                    -4.402161187408214
                   ],
-                  "sha1": "2e7aed38d9926d39",
+                  "sha1": "c15c35e3097d99ce",
                   "shape": []
                 },
                 "data/ts_time_in_state_us5": {
@@ -55553,16 +55553,16 @@
                     },
                     "axis_angle": 0.4640789432342639,
                     "bic_1": 6247634.2088092705,
-                    "bic_2": 5432363.761460343,
+                    "bic_2": 5432363.761460313,
                     "blob_centers_iq": {
                       "__ndarray__": {
                         "dtype": "float64",
                         "head": [
-                          -4.797840920364374,
-                          -2.900554709931966,
-                          5.199045571078446
+                          -4.797840381359945,
+                          -2.900554440139074,
+                          5.199045515382163
                         ],
-                        "sha1": "99376b59dee412c0",
+                        "sha1": "dc5d221064b72b43",
                         "shape": [
                           2,
                           2
@@ -55573,10 +55573,10 @@
                       "__ndarray__": {
                         "dtype": "float64",
                         "head": [
-                          -9.688916253711467,
-                          1.4903546663953082
+                          -9.688915650956144,
+                          1.4903546041115323
                         ],
-                        "sha1": "2e29f512faf3121b",
+                        "sha1": "3c0cc077fbe7ea82",
                         "shape": [
                           2
                         ]
@@ -55586,10 +55586,10 @@
                       "__ndarray__": {
                         "dtype": "float64",
                         "head": [
-                          2.001775817994217,
-                          1.9980021625483162
+                          2.001775799461454,
+                          1.9980022092764644
                         ],
-                        "sha1": "3b93ad77138a0604",
+                        "sha1": "14717caa563f2f57",
                         "shape": [
                           2
                         ]
@@ -55599,10 +55599,10 @@
                       "__ndarray__": {
                         "dtype": "float64",
                         "head": [
-                          0.30031103908729734,
-                          0.6996889609127026
+                          0.30031102230226137,
+                          0.6996889776977386
                         ],
-                        "sha1": "8b7363ac0cb1ee14",
+                        "sha1": "d7d4bacd8ad5f9c7",
                         "shape": [
                           2
                         ]
@@ -55667,8 +55667,8 @@
                       }
                     },
                     "rms_radius": 6.159996827947145,
-                    "secondary_population": 0.30031103908729734,
-                    "separation_sigma": 5.589945729232906,
+                    "secondary_population": 0.30031102230226137,
+                    "separation_sigma": 5.589945357290047,
                     "sigma_across_axis": 2.001055023187128,
                     "sigma_along_axis": 5.500449842005452
                   }
@@ -55794,7 +55794,7 @@
                     "gamma01_hz": 2216.1818088279997,
                     "gamma10_hz": 950.6608234768606,
                     "gamma_mean_hz": 1583.42131615243,
-                    "hmm_emission_snr": 5.589943241349496,
+                    "hmm_emission_snr": 5.589942869492885,
                     "hmm_gamma01_err_hz": NaN,
                     "hmm_gamma01_hz": NaN,
                     "hmm_gamma10_err_hz": NaN,
@@ -55847,7 +55847,7 @@
                         ]
                       }
                     },
-                    "threshold": -4.397270534923133,
+                    "threshold": -4.397270395729241,
                     "time_in_state_us": {
                       "__ndarray__": {
                         "dtype": "float64",
@@ -55866,7 +55866,7 @@
                       "shortest dwell is only 1.4 samples (< 5): switching is close to the sampling period, so transitions are being missed and the rate is a LOWER bound. Shorten relax_delay to sample faster.",
                       "switch rate falls from 1330.6 Hz to 0.0 Hz across the bin-size sweep: crossings at small bin sizes are dominated by readout noise. Read the rate off a plateau at larger averaging and set shot_average there; if the sweep never flattens, the record has no resolvable telegraph",
                       "HMM fitted on the first 100000 of 1000000 samples",
-                      "HMM rate withheld: 2-state HMM improves on uncorrelated (i.i.d.) shots by only -0.0 log-likelihood (< 10): no statistical evidence for temporal switching; (gamma01 + gamma10) * dt = 450.35 > 1: switching unresolved at this cadence / indistinguishable from uncorrelated shots; fitted rate pinned to a fit bound; the likelihood does not constrain the rate inside the allowed range"
+                      "HMM rate withheld: 2-state HMM improves on uncorrelated (i.i.d.) shots by only -0.0 log-likelihood (< 10): no statistical evidence for temporal switching; (gamma01 + gamma10) * dt = 450.60 > 1: switching unresolved at this cadence / indistinguishable from uncorrelated shots; fitted rate pinned to a fit bound; the likelihood does not constrain the rate inside the allowed range"
                     ]
                   }
                 }
@@ -56334,7 +56334,7 @@
                 "data/bic_25": {
                   "dtype": "float64",
                   "head": [
-                    5432363.761460343
+                    5432363.761460313
                   ],
                   "sha1": "90d5a25474630692",
                   "shape": []
@@ -56342,11 +56342,11 @@
                 "data/blob_centers_iq5": {
                   "dtype": "float64",
                   "head": [
-                    -4.797840920364374,
-                    -2.900554709931966,
-                    5.199045571078446
+                    -4.797840381359945,
+                    -2.900554440139074,
+                    5.199045515382163
                   ],
-                  "sha1": "99376b59dee412c0",
+                  "sha1": "dc5d221064b72b43",
                   "shape": [
                     2,
                     2
@@ -56355,10 +56355,10 @@
                 "data/blob_means_proj5": {
                   "dtype": "float64",
                   "head": [
-                    -9.688916253711467,
-                    1.4903546663953082
+                    -9.688915650956144,
+                    1.4903546041115323
                   ],
-                  "sha1": "2e29f512faf3121b",
+                  "sha1": "3c0cc077fbe7ea82",
                   "shape": [
                     2
                   ]
@@ -56366,10 +56366,10 @@
                 "data/blob_sigmas_proj5": {
                   "dtype": "float64",
                   "head": [
-                    2.001775817994217,
-                    1.9980021625483162
+                    2.001775799461454,
+                    1.9980022092764644
                   ],
-                  "sha1": "3b93ad77138a0604",
+                  "sha1": "14717caa563f2f57",
                   "shape": [
                     2
                   ]
@@ -56377,10 +56377,10 @@
                 "data/blob_weights5": {
                   "dtype": "float64",
                   "head": [
-                    0.30031103908729734,
-                    0.6996889609127026
+                    0.30031102230226137,
+                    0.6996889776977386
                   ],
-                  "sha1": "8b7363ac0cb1ee14",
+                  "sha1": "d7d4bacd8ad5f9c7",
                   "shape": [
                     2
                   ]
@@ -56554,33 +56554,33 @@
                 "data/secondary_population5": {
                   "dtype": "float64",
                   "head": [
-                    0.30031103908729734
+                    0.30031102230226137
                   ],
-                  "sha1": "26562be8dd591ae9",
+                  "sha1": "ce7eea13e50d9a9a",
                   "shape": []
                 },
                 "data/secondary_population_raw5": {
                   "dtype": "float64",
                   "head": [
-                    0.30031103908729734
+                    0.30031102230226137
                   ],
-                  "sha1": "26562be8dd591ae9",
+                  "sha1": "ce7eea13e50d9a9a",
                   "shape": []
                 },
                 "data/separation_sigma5": {
                   "dtype": "float64",
                   "head": [
-                    5.589945729232906
+                    5.589945357290047
                   ],
-                  "sha1": "911bdce9a4013281",
+                  "sha1": "533eaf11f6242ff2",
                   "shape": []
                 },
                 "data/separation_sigma_raw5": {
                   "dtype": "float64",
                   "head": [
-                    5.589945729232906
+                    5.589945357290047
                   ],
-                  "sha1": "911bdce9a4013281",
+                  "sha1": "533eaf11f6242ff2",
                   "shape": []
                 },
                 "data/shot_average": {
@@ -56856,9 +56856,9 @@
                 "data/ts_hmm_emission_snr5": {
                   "dtype": "float64",
                   "head": [
-                    5.589943241349496
+                    5.589942869492885
                   ],
-                  "sha1": "d73e41cf5e9d025b",
+                  "sha1": "7e21592902bc077d",
                   "shape": []
                 },
                 "data/ts_hmm_gamma01_err_hz5": {
@@ -56998,9 +56998,9 @@
                 "data/ts_threshold5": {
                   "dtype": "float64",
                   "head": [
-                    -4.397270534923133
+                    -4.397270395729241
                   ],
-                  "sha1": "cca38dc1f8ab986f",
+                  "sha1": "6aab3f8a45635e99",
                   "shape": []
                 },
                 "data/ts_time_in_state_us5": {
@@ -135090,16 +135090,16 @@
                     },
                     "axis_angle": 0.4634518651106883,
                     "bic_1": 6245754.938268999,
-                    "bic_2": 5431970.9500635825,
+                    "bic_2": 5431970.950063588,
                     "blob_centers_iq": {
                       "__ndarray__": {
                         "dtype": "float64",
                         "head": [
-                          -4.797658461391581,
-                          -2.906040709675624,
-                          5.200639434327895
+                          -4.797658433432341,
+                          -2.9060406957028437,
+                          5.200639462134828
                         ],
-                        "sha1": "fcb7d61c13dc62fd",
+                        "sha1": "6c3e126870318bcb",
                         "shape": [
                           2,
                           2
@@ -135110,10 +135110,10 @@
                       "__ndarray__": {
                         "dtype": "float64",
                         "head": [
-                          -9.687614847624944,
-                          1.4897282952626785
+                          -9.687614816368622,
+                          1.489728326348733
                         ],
-                        "sha1": "928659cc42de2aa2",
+                        "sha1": "934ecdd90c5f5797",
                         "shape": [
                           2
                         ]
@@ -135123,10 +135123,10 @@
                       "__ndarray__": {
                         "dtype": "float64",
                         "head": [
-                          1.9998686276184565,
-                          2.0007718354396857
+                          1.9998688137407037,
+                          2.0007719151947794
                         ],
-                        "sha1": "e1984ca8ccb1b6f6",
+                        "sha1": "a2ae8b47481f0d88",
                         "shape": [
                           2
                         ]
@@ -135136,10 +135136,10 @@
                       "__ndarray__": {
                         "dtype": "float64",
                         "head": [
-                          0.2992473127638578,
-                          0.7007526872361421
+                          0.2992473190014069,
+                          0.7007526809985931
                         ],
-                        "sha1": "f08a6cd973e09973",
+                        "sha1": "2f9365a990e2a47a",
                         "shape": [
                           2
                         ]
@@ -135204,8 +135204,8 @@
                       }
                     },
                     "rms_radius": 6.152143059652582,
-                    "secondary_population": 0.2992473127638578,
-                    "separation_sigma": 5.587776880276572,
+                    "secondary_population": 0.2992473190014069,
+                    "separation_sigma": 5.5877765088351214,
                     "sigma_across_axis": 2.001114161672224,
                     "sigma_along_axis": 5.495197495059617
                   }
@@ -135331,7 +135331,7 @@
                     "gamma01_hz": 2222.2206366353385,
                     "gamma10_hz": 948.647708814394,
                     "gamma_mean_hz": 1585.4341727248661,
-                    "hmm_emission_snr": 5.5877767378715255,
+                    "hmm_emission_snr": 5.587776366463643,
                     "hmm_gamma01_err_hz": NaN,
                     "hmm_gamma01_hz": NaN,
                     "hmm_gamma10_err_hz": NaN,
@@ -135384,7 +135384,7 @@
                         ]
                       }
                     },
-                    "threshold": -4.404647984103384,
+                    "threshold": -4.404647852691118,
                     "time_in_state_us": {
                       "__ndarray__": {
                         "dtype": "float64",
@@ -135403,7 +135403,7 @@
                       "shortest dwell is only 1.4 samples (< 5): switching is close to the sampling period, so transitions are being missed and the rate is a LOWER bound. Shorten relax_delay to sample faster.",
                       "switch rate falls from 1329.7 Hz to 0.0 Hz across the bin-size sweep: crossings at small bin sizes are dominated by readout noise. Read the rate off a plateau at larger averaging and set shot_average there; if the sweep never flattens, the record has no resolvable telegraph",
                       "HMM fitted on the first 100000 of 1000000 samples",
-                      "HMM rate withheld: 2-state HMM improves on uncorrelated (i.i.d.) shots by only -0.0 log-likelihood (< 10): no statistical evidence for temporal switching; (gamma01 + gamma10) * dt = 449.86 > 1: switching unresolved at this cadence / indistinguishable from uncorrelated shots; fitted rate pinned to a fit bound; the likelihood does not constrain the rate inside the allowed range"
+                      "HMM rate withheld: 2-state HMM improves on uncorrelated (i.i.d.) shots by only 0.0 log-likelihood (< 10): no statistical evidence for temporal switching; (gamma01 + gamma10) * dt = 449.93 > 1: switching unresolved at this cadence / indistinguishable from uncorrelated shots; fitted rate pinned to a fit bound; the likelihood does not constrain the rate inside the allowed range"
                     ]
                   }
                 }
@@ -135839,7 +135839,7 @@
                 "data/bic_25": {
                   "dtype": "float64",
                   "head": [
-                    5431970.9500635825
+                    5431970.950063588
                   ],
                   "sha1": "a2cc4d4673d995b9",
                   "shape": []
@@ -135847,11 +135847,11 @@
                 "data/blob_centers_iq5": {
                   "dtype": "float64",
                   "head": [
-                    -4.797658461391581,
-                    -2.906040709675624,
-                    5.200639434327895
+                    -4.797658433432341,
+                    -2.9060406957028437,
+                    5.200639462134828
                   ],
-                  "sha1": "fcb7d61c13dc62fd",
+                  "sha1": "6c3e126870318bcb",
                   "shape": [
                     2,
                     2
@@ -135860,10 +135860,10 @@
                 "data/blob_means_proj5": {
                   "dtype": "float64",
                   "head": [
-                    -9.687614847624944,
-                    1.4897282952626785
+                    -9.687614816368622,
+                    1.489728326348733
                   ],
-                  "sha1": "928659cc42de2aa2",
+                  "sha1": "934ecdd90c5f5797",
                   "shape": [
                     2
                   ]
@@ -135871,10 +135871,10 @@
                 "data/blob_sigmas_proj5": {
                   "dtype": "float64",
                   "head": [
-                    1.9998686276184565,
-                    2.0007718354396857
+                    1.9998688137407037,
+                    2.0007719151947794
                   ],
-                  "sha1": "e1984ca8ccb1b6f6",
+                  "sha1": "a2ae8b47481f0d88",
                   "shape": [
                     2
                   ]
@@ -135882,10 +135882,10 @@
                 "data/blob_weights5": {
                   "dtype": "float64",
                   "head": [
-                    0.2992473127638578,
-                    0.7007526872361421
+                    0.2992473190014069,
+                    0.7007526809985931
                   ],
-                  "sha1": "f08a6cd973e09973",
+                  "sha1": "2f9365a990e2a47a",
                   "shape": [
                     2
                   ]
@@ -136059,33 +136059,33 @@
                 "data/secondary_population5": {
                   "dtype": "float64",
                   "head": [
-                    0.2992473127638578
+                    0.2992473190014069
                   ],
-                  "sha1": "30f9b0c68af098d9",
+                  "sha1": "b5938329b3954471",
                   "shape": []
                 },
                 "data/secondary_population_raw5": {
                   "dtype": "float64",
                   "head": [
-                    0.2992473127638578
+                    0.2992473190014069
                   ],
-                  "sha1": "30f9b0c68af098d9",
+                  "sha1": "b5938329b3954471",
                   "shape": []
                 },
                 "data/separation_sigma5": {
                   "dtype": "float64",
                   "head": [
-                    5.587776880276572
+                    5.5877765088351214
                   ],
-                  "sha1": "34c11a4c01a68664",
+                  "sha1": "fde57833558889ef",
                   "shape": []
                 },
                 "data/separation_sigma_raw5": {
                   "dtype": "float64",
                   "head": [
-                    5.587776880276572
+                    5.5877765088351214
                   ],
-                  "sha1": "34c11a4c01a68664",
+                  "sha1": "fde57833558889ef",
                   "shape": []
                 },
                 "data/shot_average": {
@@ -136361,9 +136361,9 @@
                 "data/ts_hmm_emission_snr5": {
                   "dtype": "float64",
                   "head": [
-                    5.5877767378715255
+                    5.587776366463643
                   ],
-                  "sha1": "f834aeaedfae598f",
+                  "sha1": "7f89bc38b3789c09",
                   "shape": []
                 },
                 "data/ts_hmm_gamma01_err_hz5": {
@@ -136503,9 +136503,9 @@
                 "data/ts_threshold5": {
                   "dtype": "float64",
                   "head": [
-                    -4.404647984103384
+                    -4.404647852691118
                   ],
-                  "sha1": "2249850da44bc0dd",
+                  "sha1": "559a99068f66580f",
                   "shape": []
                 },
                 "data/ts_time_in_state_us5": {
@@ -136664,16 +136664,16 @@
                     },
                     "axis_angle": 0.46342039246087813,
                     "bic_1": 6248658.531086353,
-                    "bic_2": 5434649.9889284065,
+                    "bic_2": 5434649.988928389,
                     "blob_centers_iq": {
                       "__ndarray__": {
                         "dtype": "float64",
                         "head": [
-                          -4.804157388424466,
-                          -2.903630951283493,
-                          5.201553978406538
+                          -4.804156942376686,
+                          -2.903630728386276,
+                          5.2015540255566854
                         ],
-                        "sha1": "6247265592240742",
+                        "sha1": "775556ed768efc3a",
                         "shape": [
                           2,
                           2
@@ -136684,10 +136684,10 @@
                       "__ndarray__": {
                         "dtype": "float64",
                         "head": [
-                          -9.693514671330469,
-                          1.4919402469743954
+                          -9.693514172690527,
+                          1.4919402996838766
                         ],
-                        "sha1": "4f8b90a9cbac4653",
+                        "sha1": "99f990e89ecd8dd3",
                         "shape": [
                           2
                         ]
@@ -136697,10 +136697,10 @@
                       "__ndarray__": {
                         "dtype": "float64",
                         "head": [
-                          2.0072328594708253,
-                          1.9996294282193818
+                          2.007232843652781,
+                          1.9996293508458283
                         ],
-                        "sha1": "2e950fc76514b336",
+                        "sha1": "109080cb177fdb6c",
                         "shape": [
                           2
                         ]
@@ -136710,10 +136710,10 @@
                       "__ndarray__": {
                         "dtype": "float64",
                         "head": [
-                          0.30012765527663915,
-                          0.6998723447233609
+                          0.30012767674474805,
+                          0.699872323255252
                         ],
-                        "sha1": "d90af739df8b58e8",
+                        "sha1": "4f0a55e8a1a5410a",
                         "shape": [
                           2
                         ]
@@ -136778,8 +136778,8 @@
                       }
                     },
                     "rms_radius": 6.162723328795899,
-                    "secondary_population": 0.30012765527663915,
-                    "separation_sigma": 5.583149165205188,
+                    "secondary_population": 0.30012767674474805,
+                    "separation_sigma": 5.58314907247469,
                     "sigma_across_axis": 2.002914090457465,
                     "sigma_along_axis": 5.5031642749709455
                   }
@@ -136905,7 +136905,7 @@
                     "gamma01_hz": 2222.2475499733778,
                     "gamma10_hz": 952.4054083748578,
                     "gamma_mean_hz": 1587.3264791741178,
-                    "hmm_emission_snr": 5.5831391130663865,
+                    "hmm_emission_snr": 5.583139020172828,
                     "hmm_gamma01_err_hz": NaN,
                     "hmm_gamma01_hz": NaN,
                     "hmm_gamma10_err_hz": NaN,
@@ -136958,7 +136958,7 @@
                         ]
                       }
                     },
-                    "threshold": -4.3953259007577,
+                    "threshold": -4.395325511424449,
                     "time_in_state_us": {
                       "__ndarray__": {
                         "dtype": "float64",
@@ -136977,7 +136977,7 @@
                       "shortest dwell is only 1.4 samples (< 5): switching is close to the sampling period, so transitions are being missed and the rate is a LOWER bound. Shorten relax_delay to sample faster.",
                       "switch rate falls from 1333.4 Hz to 0.0 Hz across the bin-size sweep: crossings at small bin sizes are dominated by readout noise. Read the rate off a plateau at larger averaging and set shot_average there; if the sweep never flattens, the record has no resolvable telegraph",
                       "HMM fitted on the first 100000 of 1000000 samples",
-                      "HMM rate withheld: 2-state HMM improves on uncorrelated (i.i.d.) shots by only 0.0 log-likelihood (< 10): no statistical evidence for temporal switching; (gamma01 + gamma10) * dt = 449.74 > 1: switching unresolved at this cadence / indistinguishable from uncorrelated shots; fitted rate pinned to a fit bound; the likelihood does not constrain the rate inside the allowed range"
+                      "HMM rate withheld: 2-state HMM improves on uncorrelated (i.i.d.) shots by only -0.0 log-likelihood (< 10): no statistical evidence for temporal switching; (gamma01 + gamma10) * dt = 448.83 > 1: switching unresolved at this cadence / indistinguishable from uncorrelated shots"
                     ]
                   }
                 }
@@ -137413,7 +137413,7 @@
                 "data/bic_25": {
                   "dtype": "float64",
                   "head": [
-                    5434649.9889284065
+                    5434649.988928389
                   ],
                   "sha1": "a5e62e6d22e2aebe",
                   "shape": []
@@ -137421,11 +137421,11 @@
                 "data/blob_centers_iq5": {
                   "dtype": "float64",
                   "head": [
-                    -4.804157388424466,
-                    -2.903630951283493,
-                    5.201553978406538
+                    -4.804156942376686,
+                    -2.903630728386276,
+                    5.2015540255566854
                   ],
-                  "sha1": "6247265592240742",
+                  "sha1": "775556ed768efc3a",
                   "shape": [
                     2,
                     2
@@ -137434,10 +137434,10 @@
                 "data/blob_means_proj5": {
                   "dtype": "float64",
                   "head": [
-                    -9.693514671330469,
-                    1.4919402469743954
+                    -9.693514172690527,
+                    1.4919402996838766
                   ],
-                  "sha1": "4f8b90a9cbac4653",
+                  "sha1": "99f990e89ecd8dd3",
                   "shape": [
                     2
                   ]
@@ -137445,10 +137445,10 @@
                 "data/blob_sigmas_proj5": {
                   "dtype": "float64",
                   "head": [
-                    2.0072328594708253,
-                    1.9996294282193818
+                    2.007232843652781,
+                    1.9996293508458283
                   ],
-                  "sha1": "2e950fc76514b336",
+                  "sha1": "109080cb177fdb6c",
                   "shape": [
                     2
                   ]
@@ -137456,10 +137456,10 @@
                 "data/blob_weights5": {
                   "dtype": "float64",
                   "head": [
-                    0.30012765527663915,
-                    0.6998723447233609
+                    0.30012767674474805,
+                    0.699872323255252
                   ],
-                  "sha1": "d90af739df8b58e8",
+                  "sha1": "4f0a55e8a1a5410a",
                   "shape": [
                     2
                   ]
@@ -137633,33 +137633,33 @@
                 "data/secondary_population5": {
                   "dtype": "float64",
                   "head": [
-                    0.30012765527663915
+                    0.30012767674474805
                   ],
-                  "sha1": "ba9738bbe3b815ae",
+                  "sha1": "58829266ed21e693",
                   "shape": []
                 },
                 "data/secondary_population_raw5": {
                   "dtype": "float64",
                   "head": [
-                    0.30012765527663915
+                    0.30012767674474805
                   ],
-                  "sha1": "ba9738bbe3b815ae",
+                  "sha1": "58829266ed21e693",
                   "shape": []
                 },
                 "data/separation_sigma5": {
                   "dtype": "float64",
                   "head": [
-                    5.583149165205188
+                    5.58314907247469
                   ],
-                  "sha1": "c968b22dca2f8f07",
+                  "sha1": "629949217c04d959",
                   "shape": []
                 },
                 "data/separation_sigma_raw5": {
                   "dtype": "float64",
                   "head": [
-                    5.583149165205188
+                    5.58314907247469
                   ],
-                  "sha1": "c968b22dca2f8f07",
+                  "sha1": "629949217c04d959",
                   "shape": []
                 },
                 "data/shot_average": {
@@ -137935,9 +137935,9 @@
                 "data/ts_hmm_emission_snr5": {
                   "dtype": "float64",
                   "head": [
-                    5.5831391130663865
+                    5.583139020172828
                   ],
-                  "sha1": "fca7ffdd255e32cb",
+                  "sha1": "0b3f998b6620eaf7",
                   "shape": []
                 },
                 "data/ts_hmm_gamma01_err_hz5": {
@@ -138077,9 +138077,9 @@
                 "data/ts_threshold5": {
                   "dtype": "float64",
                   "head": [
-                    -4.3953259007577
+                    -4.395325511424449
                   ],
-                  "sha1": "f5a9ced4476d9eca",
+                  "sha1": "391e6bcab6c5dc6b",
                   "shape": []
                 },
                 "data/ts_time_in_state_us5": {
@@ -138238,16 +138238,16 @@
                     },
                     "axis_angle": 0.4632333337825322,
                     "bic_1": 6247800.06445591,
-                    "bic_2": 5431855.685610548,
+                    "bic_2": 5431855.68561063,
                     "blob_centers_iq": {
                       "__ndarray__": {
                         "dtype": "float64",
                         "head": [
-                          -4.809386510138459,
-                          -2.900634426963436,
-                          5.199318486469354
+                          -4.809386650383242,
+                          -2.900634497013217,
+                          5.199318644527004
                         ],
-                        "sha1": "3d51f2845fa9e1bb",
+                        "sha1": "b0fcfa7fbe71c8fa",
                         "shape": [
                           2,
                           2
@@ -138258,10 +138258,10 @@
                       "__ndarray__": {
                         "dtype": "float64",
                         "head": [
-                          -9.700151988817089,
-                          1.4876039358572448
+                          -9.700152145583063,
+                          1.4876041125344883
                         ],
-                        "sha1": "c922d3d0c2a56772",
+                        "sha1": "c4175976362e3474",
                         "shape": [
                           2
                         ]
@@ -138271,10 +138271,10 @@
                       "__ndarray__": {
                         "dtype": "float64",
                         "head": [
-                          2.0003860601174788,
-                          1.9996101591385258
+                          2.0003861852995,
+                          1.9996096573724846
                         ],
-                        "sha1": "a814da0da6e9caed",
+                        "sha1": "8e63c02b28e20afb",
                         "shape": [
                           2
                         ]
@@ -138284,10 +138284,10 @@
                       "__ndarray__": {
                         "dtype": "float64",
                         "head": [
-                          0.2995585445802942,
-                          0.7004414554197058
+                          0.29955854633092693,
+                          0.700441453669073
                         ],
-                        "sha1": "be3afe1c9e7a7b79",
+                        "sha1": "de9ac9f30ca44312",
                         "shape": [
                           2
                         ]
@@ -138352,8 +138352,8 @@
                       }
                     },
                     "rms_radius": 6.159491106871039,
-                    "secondary_population": 0.2995585445802942,
-                    "separation_sigma": 5.593883249597293,
+                    "secondary_population": 0.29955854633092693,
+                    "separation_sigma": 5.593883942961383,
                     "sigma_across_axis": 2.0014626704570597,
                     "sigma_along_axis": 5.500760422315416
                   }
@@ -138479,7 +138479,7 @@
                     "gamma01_hz": 2220.408629590703,
                     "gamma10_hz": 949.1269356456166,
                     "gamma_mean_hz": 1584.7677826181598,
-                    "hmm_emission_snr": 5.593883144358266,
+                    "hmm_emission_snr": 5.593883837552181,
                     "hmm_gamma01_err_hz": NaN,
                     "hmm_gamma01_hz": NaN,
                     "hmm_gamma10_err_hz": NaN,
@@ -138532,7 +138532,7 @@
                         ]
                       }
                     },
-                    "threshold": -4.409013339392078,
+                    "threshold": -4.4090124927728525,
                     "time_in_state_us": {
                       "__ndarray__": {
                         "dtype": "float64",
@@ -138551,7 +138551,7 @@
                       "shortest dwell is only 1.4 samples (< 5): switching is close to the sampling period, so transitions are being missed and the rate is a LOWER bound. Shorten relax_delay to sample faster.",
                       "switch rate falls from 1329.8 Hz to 0.0 Hz across the bin-size sweep: crossings at small bin sizes are dominated by readout noise. Read the rate off a plateau at larger averaging and set shot_average there; if the sweep never flattens, the record has no resolvable telegraph",
                       "HMM fitted on the first 100000 of 1000000 samples",
-                      "HMM rate withheld: 2-state HMM improves on uncorrelated (i.i.d.) shots by only -0.0 log-likelihood (< 10): no statistical evidence for temporal switching; (gamma01 + gamma10) * dt = 450.08 > 1: switching unresolved at this cadence / indistinguishable from uncorrelated shots"
+                      "HMM rate withheld: 2-state HMM improves on uncorrelated (i.i.d.) shots by only -0.0 log-likelihood (< 10): no statistical evidence for temporal switching; (gamma01 + gamma10) * dt = 450.65 > 1: switching unresolved at this cadence / indistinguishable from uncorrelated shots; fitted rate pinned to a fit bound; the likelihood does not constrain the rate inside the allowed range"
                     ]
                   }
                 }
@@ -138987,7 +138987,7 @@
                 "data/bic_25": {
                   "dtype": "float64",
                   "head": [
-                    5431855.685610548
+                    5431855.68561063
                   ],
                   "sha1": "a26af443e1e84c87",
                   "shape": []
@@ -138995,11 +138995,11 @@
                 "data/blob_centers_iq5": {
                   "dtype": "float64",
                   "head": [
-                    -4.809386510138459,
-                    -2.900634426963436,
-                    5.199318486469354
+                    -4.809386650383242,
+                    -2.900634497013217,
+                    5.199318644527004
                   ],
-                  "sha1": "3d51f2845fa9e1bb",
+                  "sha1": "b0fcfa7fbe71c8fa",
                   "shape": [
                     2,
                     2
@@ -139008,10 +139008,10 @@
                 "data/blob_means_proj5": {
                   "dtype": "float64",
                   "head": [
-                    -9.700151988817089,
-                    1.4876039358572448
+                    -9.700152145583063,
+                    1.4876041125344883
                   ],
-                  "sha1": "c922d3d0c2a56772",
+                  "sha1": "c4175976362e3474",
                   "shape": [
                     2
                   ]
@@ -139019,10 +139019,10 @@
                 "data/blob_sigmas_proj5": {
                   "dtype": "float64",
                   "head": [
-                    2.0003860601174788,
-                    1.9996101591385258
+                    2.0003861852995,
+                    1.9996096573724846
                   ],
-                  "sha1": "a814da0da6e9caed",
+                  "sha1": "8e63c02b28e20afb",
                   "shape": [
                     2
                   ]
@@ -139030,10 +139030,10 @@
                 "data/blob_weights5": {
                   "dtype": "float64",
                   "head": [
-                    0.2995585445802942,
-                    0.7004414554197058
+                    0.29955854633092693,
+                    0.700441453669073
                   ],
-                  "sha1": "be3afe1c9e7a7b79",
+                  "sha1": "de9ac9f30ca44312",
                   "shape": [
                     2
                   ]
@@ -139207,33 +139207,33 @@
                 "data/secondary_population5": {
                   "dtype": "float64",
                   "head": [
-                    0.2995585445802942
+                    0.29955854633092693
                   ],
-                  "sha1": "f0e4d07914797f43",
+                  "sha1": "e7b0ea79b491a890",
                   "shape": []
                 },
                 "data/secondary_population_raw5": {
                   "dtype": "float64",
                   "head": [
-                    0.2995585445802942
+                    0.29955854633092693
                   ],
-                  "sha1": "f0e4d07914797f43",
+                  "sha1": "e7b0ea79b491a890",
                   "shape": []
                 },
                 "data/separation_sigma5": {
                   "dtype": "float64",
                   "head": [
-                    5.593883249597293
+                    5.593883942961383
                   ],
-                  "sha1": "17fb588e07d839a9",
+                  "sha1": "a810875d0d11c2ea",
                   "shape": []
                 },
                 "data/separation_sigma_raw5": {
                   "dtype": "float64",
                   "head": [
-                    5.593883249597293
+                    5.593883942961383
                   ],
-                  "sha1": "17fb588e07d839a9",
+                  "sha1": "a810875d0d11c2ea",
                   "shape": []
                 },
                 "data/shot_average": {
@@ -139509,9 +139509,9 @@
                 "data/ts_hmm_emission_snr5": {
                   "dtype": "float64",
                   "head": [
-                    5.593883144358266
+                    5.593883837552181
                   ],
-                  "sha1": "81d8ba28f98c54a7",
+                  "sha1": "e0f91cf901ec5b99",
                   "shape": []
                 },
                 "data/ts_hmm_gamma01_err_hz5": {
@@ -139651,9 +139651,9 @@
                 "data/ts_threshold5": {
                   "dtype": "float64",
                   "head": [
-                    -4.409013339392078
+                    -4.4090124927728525
                   ],
-                  "sha1": "cb099db20a617c63",
+                  "sha1": "6401d535178419c3",
                   "shape": []
                 },
                 "data/ts_time_in_state_us5": {
@@ -139812,16 +139812,16 @@
                     },
                     "axis_angle": 0.4636616833325665,
                     "bic_1": 6247363.495702004,
-                    "bic_2": 5431684.60866213,
+                    "bic_2": 5431684.608662082,
                     "blob_centers_iq": {
                       "__ndarray__": {
                         "dtype": "float64",
                         "head": [
-                          -4.798080437288387,
-                          -2.9020137635977,
-                          5.197028593377523
+                          -4.798079736316312,
+                          -2.90201341309933,
+                          5.197028548158534
                         ],
-                        "sha1": "35fdc2a439516892",
+                        "sha1": "69f6456f082d7f4e",
                         "shape": [
                           2,
                           2
@@ -139832,10 +139832,10 @@
                       "__ndarray__": {
                         "dtype": "float64",
                         "head": [
-                          -9.68279438001857,
-                          1.4921558786124063
+                          -9.682793596302451,
+                          1.492155828055684
                         ],
-                        "sha1": "12f81b03020c4aa0",
+                        "sha1": "0545e3c316217938",
                         "shape": [
                           2
                         ]
@@ -139845,10 +139845,10 @@
                       "__ndarray__": {
                         "dtype": "float64",
                         "head": [
-                          2.000748320828643,
-                          1.9966862290355853
+                          2.0007483004701996,
+                          1.9966862874271212
                         ],
-                        "sha1": "cf290bd61d9f6e5d",
+                        "sha1": "fcf302636ef1af1a",
                         "shape": [
                           2
                         ]
@@ -139858,10 +139858,10 @@
                       "__ndarray__": {
                         "dtype": "float64",
                         "head": [
-                          0.30065245947107705,
-                          0.699347540528923
+                          0.300652435087551,
+                          0.699347564912449
                         ],
-                        "sha1": "1cd12da2f6e87f78",
+                        "sha1": "8f8eadfab9ebb2c9",
                         "shape": [
                           2
                         ]
@@ -139926,8 +139926,8 @@
                       }
                     },
                     "rms_radius": 6.159746284189651,
-                    "secondary_population": 0.30065245947107705,
-                    "separation_sigma": 5.591061026382799,
+                    "secondary_population": 0.300652435087551,
+                    "separation_sigma": 5.591060555783223,
                     "sigma_across_axis": 2.001178252916073,
                     "sigma_along_axis": 5.499600630332761
                   }
@@ -140053,7 +140053,7 @@
                     "gamma01_hz": 2217.6339995970175,
                     "gamma10_hz": 952.7470642050813,
                     "gamma_mean_hz": 1585.1905319010493,
-                    "hmm_emission_snr": 5.591058139689504,
+                    "hmm_emission_snr": 5.591057669202151,
                     "hmm_gamma01_err_hz": NaN,
                     "hmm_gamma01_hz": NaN,
                     "hmm_gamma10_err_hz": NaN,
@@ -140106,7 +140106,7 @@
                         ]
                       }
                     },
-                    "threshold": -4.392136776568624,
+                    "threshold": -4.392136576573986,
                     "time_in_state_us": {
                       "__ndarray__": {
                         "dtype": "float64",
@@ -140125,7 +140125,7 @@
                       "shortest dwell is only 1.4 samples (< 5): switching is close to the sampling period, so transitions are being missed and the rate is a LOWER bound. Shorten relax_delay to sample faster.",
                       "switch rate falls from 1332.9 Hz to 0.0 Hz across the bin-size sweep: crossings at small bin sizes are dominated by readout noise. Read the rate off a plateau at larger averaging and set shot_average there; if the sweep never flattens, the record has no resolvable telegraph",
                       "HMM fitted on the first 100000 of 1000000 samples",
-                      "HMM rate withheld: 2-state HMM improves on uncorrelated (i.i.d.) shots by only -0.0 log-likelihood (< 10): no statistical evidence for temporal switching; (gamma01 + gamma10) * dt = 450.47 > 1: switching unresolved at this cadence / indistinguishable from uncorrelated shots; fitted rate pinned to a fit bound; the likelihood does not constrain the rate inside the allowed range"
+                      "HMM rate withheld: 2-state HMM improves on uncorrelated (i.i.d.) shots by only -0.0 log-likelihood (< 10): no statistical evidence for temporal switching; (gamma01 + gamma10) * dt = 450.81 > 1: switching unresolved at this cadence / indistinguishable from uncorrelated shots; fitted rate pinned to a fit bound; the likelihood does not constrain the rate inside the allowed range"
                     ]
                   }
                 }
@@ -140561,7 +140561,7 @@
                 "data/bic_25": {
                   "dtype": "float64",
                   "head": [
-                    5431684.60866213
+                    5431684.608662082
                   ],
                   "sha1": "335531c3fe40357e",
                   "shape": []
@@ -140569,11 +140569,11 @@
                 "data/blob_centers_iq5": {
                   "dtype": "float64",
                   "head": [
-                    -4.798080437288387,
-                    -2.9020137635977,
-                    5.197028593377523
+                    -4.798079736316312,
+                    -2.90201341309933,
+                    5.197028548158534
                   ],
-                  "sha1": "35fdc2a439516892",
+                  "sha1": "69f6456f082d7f4e",
                   "shape": [
                     2,
                     2
@@ -140582,10 +140582,10 @@
                 "data/blob_means_proj5": {
                   "dtype": "float64",
                   "head": [
-                    -9.68279438001857,
-                    1.4921558786124063
+                    -9.682793596302451,
+                    1.492155828055684
                   ],
-                  "sha1": "12f81b03020c4aa0",
+                  "sha1": "0545e3c316217938",
                   "shape": [
                     2
                   ]
@@ -140593,10 +140593,10 @@
                 "data/blob_sigmas_proj5": {
                   "dtype": "float64",
                   "head": [
-                    2.000748320828643,
-                    1.9966862290355853
+                    2.0007483004701996,
+                    1.9966862874271212
                   ],
-                  "sha1": "cf290bd61d9f6e5d",
+                  "sha1": "fcf302636ef1af1a",
                   "shape": [
                     2
                   ]
@@ -140604,10 +140604,10 @@
                 "data/blob_weights5": {
                   "dtype": "float64",
                   "head": [
-                    0.30065245947107705,
-                    0.699347540528923
+                    0.300652435087551,
+                    0.699347564912449
                   ],
-                  "sha1": "1cd12da2f6e87f78",
+                  "sha1": "8f8eadfab9ebb2c9",
                   "shape": [
                     2
                   ]
@@ -140781,33 +140781,33 @@
                 "data/secondary_population5": {
                   "dtype": "float64",
                   "head": [
-                    0.30065245947107705
+                    0.300652435087551
                   ],
-                  "sha1": "5894039c60b4fa76",
+                  "sha1": "1d2e87bf9d2dbcee",
                   "shape": []
                 },
                 "data/secondary_population_raw5": {
                   "dtype": "float64",
                   "head": [
-                    0.30065245947107705
+                    0.300652435087551
                   ],
-                  "sha1": "5894039c60b4fa76",
+                  "sha1": "1d2e87bf9d2dbcee",
                   "shape": []
                 },
                 "data/separation_sigma5": {
                   "dtype": "float64",
                   "head": [
-                    5.591061026382799
+                    5.591060555783223
                   ],
-                  "sha1": "0802612d8d6723c0",
+                  "sha1": "88536c3f22afcaee",
                   "shape": []
                 },
                 "data/separation_sigma_raw5": {
                   "dtype": "float64",
                   "head": [
-                    5.591061026382799
+                    5.591060555783223
                   ],
-                  "sha1": "0802612d8d6723c0",
+                  "sha1": "88536c3f22afcaee",
                   "shape": []
                 },
                 "data/shot_average": {
@@ -141083,9 +141083,9 @@
                 "data/ts_hmm_emission_snr5": {
                   "dtype": "float64",
                   "head": [
-                    5.591058139689504
+                    5.591057669202151
                   ],
-                  "sha1": "3a07f64468b412c5",
+                  "sha1": "8c2ee99cb4dac121",
                   "shape": []
                 },
                 "data/ts_hmm_gamma01_err_hz5": {
@@ -141225,9 +141225,9 @@
                 "data/ts_threshold5": {
                   "dtype": "float64",
                   "head": [
-                    -4.392136776568624
+                    -4.392136576573986
                   ],
-                  "sha1": "1caa5f8da3a12979",
+                  "sha1": "1d9b97c50a74f017",
                   "shape": []
                 },
                 "data/ts_time_in_state_us5": {
@@ -195217,16 +195217,16 @@
                     },
                     "axis_angle": 0.46334333633017427,
                     "bic_1": 6248079.253930744,
-                    "bic_2": 5434683.691711906,
+                    "bic_2": 5434683.6917119315,
                     "blob_centers_iq": {
                       "__ndarray__": {
                         "dtype": "float64",
                         "head": [
-                          -4.79977803925841,
-                          -2.9049482372638638,
-                          5.201644003087249
+                          -4.799777113376711,
+                          -2.9049477746751116,
+                          5.201644096171933
                         ],
-                        "sha1": "6ef8ae479d558a63",
+                        "sha1": "2196c7975c7da096",
                         "shape": [
                           2,
                           2
@@ -195237,10 +195237,10 @@
                       "__ndarray__": {
                         "dtype": "float64",
                         "head": [
-                          -9.688245937579216,
-                          1.4919834400395635
+                          -9.688244902569423,
+                          1.491983544095578
                         ],
-                        "sha1": "35f2258fb4208c55",
+                        "sha1": "8fa6ee8d5190bbbd",
                         "shape": [
                           2
                         ]
@@ -195250,10 +195250,10 @@
                       "__ndarray__": {
                         "dtype": "float64",
                         "head": [
-                          2.005162110509458,
-                          2.0004332713782356
+                          2.005161980853486,
+                          2.000433692801926
                         ],
-                        "sha1": "1229aa7b3b651c52",
+                        "sha1": "457597460a0b7eda",
                         "shape": [
                           2
                         ]
@@ -195263,10 +195263,10 @@
                       "__ndarray__": {
                         "dtype": "float64",
                         "head": [
-                          0.3002727953458164,
-                          0.6997272046541836
+                          0.30027278168080646,
+                          0.6997272183191935
                         ],
-                        "sha1": "cfd0ee788cc4200b",
+                        "sha1": "fb4814c96282be1e",
                         "shape": [
                           2
                         ]
@@ -195331,8 +195331,8 @@
                       }
                     },
                     "rms_radius": 6.160456075747872,
-                    "secondary_population": 0.3002727953458164,
-                    "separation_sigma": 5.582305905470631,
+                    "secondary_population": 0.30027278168080646,
+                    "separation_sigma": 5.5823050340286535,
                     "sigma_across_axis": 1.9996332389080236,
                     "sigma_along_axis": 5.501600049022233
                   }
@@ -195458,7 +195458,7 @@
                     "gamma01_hz": 2222.47219097716,
                     "gamma10_hz": 953.1095942737911,
                     "gamma_mean_hz": 1587.7908926254756,
-                    "hmm_emission_snr": 5.582302015394444,
+                    "hmm_emission_snr": 5.582301144860253,
                     "hmm_gamma01_err_hz": NaN,
                     "hmm_gamma01_hz": NaN,
                     "hmm_gamma10_err_hz": NaN,
@@ -195511,7 +195511,7 @@
                         ]
                       }
                     },
-                    "threshold": -4.395883163816383,
+                    "threshold": -4.395883361004202,
                     "time_in_state_us": {
                       "__ndarray__": {
                         "dtype": "float64",
@@ -195530,7 +195530,7 @@
                       "shortest dwell is only 1.4 samples (< 5): switching is close to the sampling period, so transitions are being missed and the rate is a LOWER bound. Shorten relax_delay to sample faster.",
                       "switch rate falls from 1334.1 Hz to 0.0 Hz across the bin-size sweep: crossings at small bin sizes are dominated by readout noise. Read the rate off a plateau at larger averaging and set shot_average there; if the sweep never flattens, the record has no resolvable telegraph",
                       "HMM fitted on the first 100000 of 1000000 samples",
-                      "HMM rate withheld: 2-state HMM improves on uncorrelated (i.i.d.) shots by only -0.0 log-likelihood (< 10): no statistical evidence for temporal switching; (gamma01 + gamma10) * dt = 450.03 > 1: switching unresolved at this cadence / indistinguishable from uncorrelated shots; fitted rate pinned to a fit bound; the likelihood does not constrain the rate inside the allowed range"
+                      "HMM rate withheld: 2-state HMM improves on uncorrelated (i.i.d.) shots by only -0.0 log-likelihood (< 10): no statistical evidence for temporal switching; (gamma01 + gamma10) * dt = 447.93 > 1: switching unresolved at this cadence / indistinguishable from uncorrelated shots"
                     ]
                   }
                 }
@@ -195998,7 +195998,7 @@
                 "data/bic_25": {
                   "dtype": "float64",
                   "head": [
-                    5434683.691711906
+                    5434683.6917119315
                   ],
                   "sha1": "0db57fcbc69a8714",
                   "shape": []
@@ -196006,11 +196006,11 @@
                 "data/blob_centers_iq5": {
                   "dtype": "float64",
                   "head": [
-                    -4.79977803925841,
-                    -2.9049482372638638,
-                    5.201644003087249
+                    -4.799777113376711,
+                    -2.9049477746751116,
+                    5.201644096171933
                   ],
-                  "sha1": "6ef8ae479d558a63",
+                  "sha1": "2196c7975c7da096",
                   "shape": [
                     2,
                     2
@@ -196019,10 +196019,10 @@
                 "data/blob_means_proj5": {
                   "dtype": "float64",
                   "head": [
-                    -9.688245937579216,
-                    1.4919834400395635
+                    -9.688244902569423,
+                    1.491983544095578
                   ],
-                  "sha1": "35f2258fb4208c55",
+                  "sha1": "8fa6ee8d5190bbbd",
                   "shape": [
                     2
                   ]
@@ -196030,10 +196030,10 @@
                 "data/blob_sigmas_proj5": {
                   "dtype": "float64",
                   "head": [
-                    2.005162110509458,
-                    2.0004332713782356
+                    2.005161980853486,
+                    2.000433692801926
                   ],
-                  "sha1": "1229aa7b3b651c52",
+                  "sha1": "457597460a0b7eda",
                   "shape": [
                     2
                   ]
@@ -196041,10 +196041,10 @@
                 "data/blob_weights5": {
                   "dtype": "float64",
                   "head": [
-                    0.3002727953458164,
-                    0.6997272046541836
+                    0.30027278168080646,
+                    0.6997272183191935
                   ],
-                  "sha1": "cfd0ee788cc4200b",
+                  "sha1": "fb4814c96282be1e",
                   "shape": [
                     2
                   ]
@@ -196218,33 +196218,33 @@
                 "data/secondary_population5": {
                   "dtype": "float64",
                   "head": [
-                    0.3002727953458164
+                    0.30027278168080646
                   ],
-                  "sha1": "4f3a9f89ba2ffb60",
+                  "sha1": "354dd63a0440ab2c",
                   "shape": []
                 },
                 "data/secondary_population_raw5": {
                   "dtype": "float64",
                   "head": [
-                    0.3002727953458164
+                    0.30027278168080646
                   ],
-                  "sha1": "4f3a9f89ba2ffb60",
+                  "sha1": "354dd63a0440ab2c",
                   "shape": []
                 },
                 "data/separation_sigma5": {
                   "dtype": "float64",
                   "head": [
-                    5.582305905470631
+                    5.5823050340286535
                   ],
-                  "sha1": "fd2cbd577074cc35",
+                  "sha1": "0b1646696975f4d4",
                   "shape": []
                 },
                 "data/separation_sigma_raw5": {
                   "dtype": "float64",
                   "head": [
-                    5.582305905470631
+                    5.5823050340286535
                   ],
-                  "sha1": "fd2cbd577074cc35",
+                  "sha1": "0b1646696975f4d4",
                   "shape": []
                 },
                 "data/shot_average": {
@@ -196520,9 +196520,9 @@
                 "data/ts_hmm_emission_snr5": {
                   "dtype": "float64",
                   "head": [
-                    5.582302015394444
+                    5.582301144860253
                   ],
-                  "sha1": "e105e35552fa3c17",
+                  "sha1": "1c82c147b6ff2a17",
                   "shape": []
                 },
                 "data/ts_hmm_gamma01_err_hz5": {
@@ -196662,9 +196662,9 @@
                 "data/ts_threshold5": {
                   "dtype": "float64",
                   "head": [
-                    -4.395883163816383
+                    -4.395883361004202
                   ],
-                  "sha1": "6dbf499c0eb307aa",
+                  "sha1": "58691137238c4884",
                   "shape": []
                 },
                 "data/ts_time_in_state_us5": {
@@ -198397,16 +198397,16 @@
                     },
                     "axis_angle": 0.4643854227074568,
                     "bic_1": 6249193.641233304,
-                    "bic_2": 5434626.329656591,
+                    "bic_2": 5434626.329656577,
                     "blob_centers_iq": {
                       "__ndarray__": {
                         "dtype": "float64",
                         "head": [
-                          -4.800739990290069,
-                          -2.913471122399094,
-                          5.20365844426852
+                          -4.80073911680668,
+                          -2.913470684851517,
+                          5.20365865268974
                         ],
-                        "sha1": "d72e9ab3e4411bef",
+                        "sha1": "1a02c9e1cf50be10",
                         "shape": [
                           2,
                           2
@@ -198417,10 +198417,10 @@
                       "__ndarray__": {
                         "dtype": "float64",
                         "head": [
-                          -9.69971368378436,
-                          1.4896746903079037
+                          -9.699712706839575,
+                          1.4896749234159703
                         ],
-                        "sha1": "5f061e2e683b7ec9",
+                        "sha1": "6a9f467fa21cb6e8",
                         "shape": [
                           2
                         ]
@@ -198430,10 +198430,10 @@
                       "__ndarray__": {
                         "dtype": "float64",
                         "head": [
-                          1.999568244970931,
-                          2.0028986436024643
+                          1.999567959185052,
+                          2.0028986267203535
                         ],
-                        "sha1": "b1f8dd880bceceb6",
+                        "sha1": "c3139d66e72a64a8",
                         "shape": [
                           2
                         ]
@@ -198443,10 +198443,10 @@
                       "__ndarray__": {
                         "dtype": "float64",
                         "head": [
-                          0.3000833822665199,
-                          0.69991661773348
+                          0.3000833620781572,
+                          0.6999166379218428
                         ],
-                        "sha1": "d7ee3a7e1cf668df",
+                        "sha1": "921b605b45028c6a",
                         "shape": [
                           2
                         ]
@@ -198511,8 +198511,8 @@
                       }
                     },
                     "rms_radius": 6.163757079146482,
-                    "secondary_population": 0.3000833822665199,
-                    "separation_sigma": 5.591245941864875,
+                    "secondary_population": 0.3000833620781572,
+                    "separation_sigma": 5.591245992987783,
                     "sigma_across_axis": 1.9995370030932953,
                     "sigma_along_axis": 5.504573922995645
                   }
@@ -198638,7 +198638,7 @@
                     "gamma01_hz": 2221.2735415409174,
                     "gamma10_hz": 951.7613283191313,
                     "gamma_mean_hz": 1586.5174349300244,
-                    "hmm_emission_snr": 5.591244006266191,
+                    "hmm_emission_snr": 5.591244057076208,
                     "hmm_gamma01_err_hz": NaN,
                     "hmm_gamma01_hz": NaN,
                     "hmm_gamma10_err_hz": NaN,
@@ -198691,7 +198691,7 @@
                         ]
                       }
                     },
-                    "threshold": -4.412217497238043,
+                    "threshold": -4.412217229816237,
                     "time_in_state_us": {
                       "__ndarray__": {
                         "dtype": "float64",
@@ -198710,7 +198710,7 @@
                       "shortest dwell is only 1.4 samples (< 5): switching is close to the sampling period, so transitions are being missed and the rate is a LOWER bound. Shorten relax_delay to sample faster.",
                       "switch rate falls from 1332.6 Hz to 0.0 Hz across the bin-size sweep: crossings at small bin sizes are dominated by readout noise. Read the rate off a plateau at larger averaging and set shot_average there; if the sweep never flattens, the record has no resolvable telegraph",
                       "HMM fitted on the first 100000 of 1000000 samples",
-                      "HMM rate withheld: 2-state HMM improves on uncorrelated (i.i.d.) shots by only -0.0 log-likelihood (< 10): no statistical evidence for temporal switching; (gamma01 + gamma10) * dt = 451.56 > 1: switching unresolved at this cadence / indistinguishable from uncorrelated shots; fitted rate pinned to a fit bound; the likelihood does not constrain the rate inside the allowed range"
+                      "HMM rate withheld: 2-state HMM improves on uncorrelated (i.i.d.) shots by only 1.5 log-likelihood (< 10): no statistical evidence for temporal switching; (gamma01 + gamma10) * dt = 5.21 > 1: switching unresolved at this cadence / indistinguishable from uncorrelated shots"
                     ]
                   }
                 }
@@ -199178,7 +199178,7 @@
                 "data/bic_25": {
                   "dtype": "float64",
                   "head": [
-                    5434626.329656591
+                    5434626.329656577
                   ],
                   "sha1": "e18e0121a8c966e9",
                   "shape": []
@@ -199186,11 +199186,11 @@
                 "data/blob_centers_iq5": {
                   "dtype": "float64",
                   "head": [
-                    -4.800739990290069,
-                    -2.913471122399094,
-                    5.20365844426852
+                    -4.80073911680668,
+                    -2.913470684851517,
+                    5.20365865268974
                   ],
-                  "sha1": "d72e9ab3e4411bef",
+                  "sha1": "1a02c9e1cf50be10",
                   "shape": [
                     2,
                     2
@@ -199199,10 +199199,10 @@
                 "data/blob_means_proj5": {
                   "dtype": "float64",
                   "head": [
-                    -9.69971368378436,
-                    1.4896746903079037
+                    -9.699712706839575,
+                    1.4896749234159703
                   ],
-                  "sha1": "5f061e2e683b7ec9",
+                  "sha1": "6a9f467fa21cb6e8",
                   "shape": [
                     2
                   ]
@@ -199210,10 +199210,10 @@
                 "data/blob_sigmas_proj5": {
                   "dtype": "float64",
                   "head": [
-                    1.999568244970931,
-                    2.0028986436024643
+                    1.999567959185052,
+                    2.0028986267203535
                   ],
-                  "sha1": "b1f8dd880bceceb6",
+                  "sha1": "c3139d66e72a64a8",
                   "shape": [
                     2
                   ]
@@ -199221,10 +199221,10 @@
                 "data/blob_weights5": {
                   "dtype": "float64",
                   "head": [
-                    0.3000833822665199,
-                    0.69991661773348
+                    0.3000833620781572,
+                    0.6999166379218428
                   ],
-                  "sha1": "d7ee3a7e1cf668df",
+                  "sha1": "921b605b45028c6a",
                   "shape": [
                     2
                   ]
@@ -199398,33 +199398,33 @@
                 "data/secondary_population5": {
                   "dtype": "float64",
                   "head": [
-                    0.3000833822665199
+                    0.3000833620781572
                   ],
-                  "sha1": "5cbf94b32b779c4d",
+                  "sha1": "f9b3501abacc33d3",
                   "shape": []
                 },
                 "data/secondary_population_raw5": {
                   "dtype": "float64",
                   "head": [
-                    0.3000833822665199
+                    0.3000833620781572
                   ],
-                  "sha1": "5cbf94b32b779c4d",
+                  "sha1": "f9b3501abacc33d3",
                   "shape": []
                 },
                 "data/separation_sigma5": {
                   "dtype": "float64",
                   "head": [
-                    5.591245941864875
+                    5.591245992987783
                   ],
-                  "sha1": "2c91c95f4828772f",
+                  "sha1": "06efe47ae4d15ba7",
                   "shape": []
                 },
                 "data/separation_sigma_raw5": {
                   "dtype": "float64",
                   "head": [
-                    5.591245941864875
+                    5.591245992987783
                   ],
-                  "sha1": "2c91c95f4828772f",
+                  "sha1": "06efe47ae4d15ba7",
                   "shape": []
                 },
                 "data/shot_average": {
@@ -199700,9 +199700,9 @@
                 "data/ts_hmm_emission_snr5": {
                   "dtype": "float64",
                   "head": [
-                    5.591244006266191
+                    5.591244057076208
                   ],
-                  "sha1": "0615a9bc2c42dd8b",
+                  "sha1": "c28a8c5c172022ec",
                   "shape": []
                 },
                 "data/ts_hmm_gamma01_err_hz5": {
@@ -199842,9 +199842,9 @@
                 "data/ts_threshold5": {
                   "dtype": "float64",
                   "head": [
-                    -4.412217497238043
+                    -4.412217229816237
                   ],
-                  "sha1": "290e8068d1f7749b",
+                  "sha1": "932d15e89c586af0",
                   "shape": []
                 },
                 "data/ts_time_in_state_us5": {
@@ -201575,16 +201575,16 @@
                     },
                     "axis_angle": 0.46335280718730837,
                     "bic_1": 6246762.635759967,
-                    "bic_2": 5431483.677028564,
+                    "bic_2": 5431483.67702866,
                     "blob_centers_iq": {
                       "__ndarray__": {
                         "dtype": "float64",
                         "head": [
-                          -4.803660194380187,
-                          -2.899395929045778,
-                          5.19704793517777
+                          -4.803660397963656,
+                          -2.8993960307625017,
+                          5.19704822330781
                         ],
-                        "sha1": "45a2b561a8db55ba",
+                        "sha1": "da11de16850086e4",
                         "shape": [
                           2,
                           2
@@ -201595,10 +201595,10 @@
                       "__ndarray__": {
                         "dtype": "float64",
                         "head": [
-                          -9.689720405345632,
-                          1.489763814774304
+                          -9.689720632925333,
+                          1.4897641368660182
                         ],
-                        "sha1": "bf0834a044f9fb94",
+                        "sha1": "3b6a7c7f1bed20ee",
                         "shape": [
                           2
                         ]
@@ -201608,10 +201608,10 @@
                       "__ndarray__": {
                         "dtype": "float64",
                         "head": [
-                          1.9998209465208876,
-                          1.9988554017404543
+                          1.999821182589367,
+                          1.9988549019084225
                         ],
-                        "sha1": "5509272528253974",
+                        "sha1": "2a4abc95a3b48850",
                         "shape": [
                           2
                         ]
@@ -201621,10 +201621,10 @@
                       "__ndarray__": {
                         "dtype": "float64",
                         "head": [
-                          0.29976284342836595,
-                          0.700237156571634
+                          0.29976286511618605,
+                          0.700237134883814
                         ],
-                        "sha1": "66896aae6b529d94",
+                        "sha1": "1fcd634f0517bccb",
                         "shape": [
                           2
                         ]
@@ -201689,8 +201689,8 @@
                       }
                     },
                     "rms_radius": 6.155575357659018,
-                    "secondary_population": 0.29976284342836595,
-                    "separation_sigma": 5.591592440323843,
+                    "secondary_population": 0.29976286511618605,
+                    "separation_sigma": 5.591593084087195,
                     "sigma_across_axis": 1.9995211040464207,
                     "sigma_along_axis": 5.498024648672062
                   }
@@ -201749,10 +201749,10 @@
                         "dtype": "int64",
                         "head": [
                           419693,
-                          194071,
+                          194073,
                           75121
                         ],
-                        "sha1": "ce3f15d67caa1342",
+                        "sha1": "0aca749afe75f5fe",
                         "shape": [
                           7
                         ]
@@ -201763,10 +201763,10 @@
                         "dtype": "float64",
                         "head": [
                           1331.094554303309,
-                          615.5144583673432,
+                          615.5208015557472,
                           238.25380455352092
                         ],
-                        "sha1": "ebf78f6aeb157441",
+                        "sha1": "d6b09fb269db4445",
                         "shape": [
                           7
                         ]
@@ -201816,7 +201816,7 @@
                     "gamma01_hz": 2221.0037255375473,
                     "gamma10_hz": 950.3183826838832,
                     "gamma_mean_hz": 1585.6610541107152,
-                    "hmm_emission_snr": 5.5915922773124995,
+                    "hmm_emission_snr": 5.5915929208272335,
                     "hmm_gamma01_err_hz": NaN,
                     "hmm_gamma01_hz": NaN,
                     "hmm_gamma10_err_hz": NaN,
@@ -201869,7 +201869,7 @@
                         ]
                       }
                     },
-                    "threshold": -4.402162226887351,
+                    "threshold": -4.402161187408214,
                     "time_in_state_us": {
                       "__ndarray__": {
                         "dtype": "float64",
@@ -201888,7 +201888,7 @@
                       "shortest dwell is only 1.4 samples (< 5): switching is close to the sampling period, so transitions are being missed and the rate is a LOWER bound. Shorten relax_delay to sample faster.",
                       "switch rate falls from 1331.1 Hz to 0.0 Hz across the bin-size sweep: crossings at small bin sizes are dominated by readout noise. Read the rate off a plateau at larger averaging and set shot_average there; if the sweep never flattens, the record has no resolvable telegraph",
                       "HMM fitted on the first 100000 of 1000000 samples",
-                      "HMM rate withheld: 2-state HMM improves on uncorrelated (i.i.d.) shots by only -0.1 log-likelihood (< 10): no statistical evidence for temporal switching; (gamma01 + gamma10) * dt = 447.21 > 1: switching unresolved at this cadence / indistinguishable from uncorrelated shots; fitted rate pinned to a fit bound; the likelihood does not constrain the rate inside the allowed range"
+                      "HMM rate withheld: 2-state HMM improves on uncorrelated (i.i.d.) shots by only -0.0 log-likelihood (< 10): no statistical evidence for temporal switching; (gamma01 + gamma10) * dt = 447.59 > 1: switching unresolved at this cadence / indistinguishable from uncorrelated shots; fitted rate pinned to a fit bound; the likelihood does not constrain the rate inside the allowed range"
                     ]
                   }
                 }
@@ -202356,7 +202356,7 @@
                 "data/bic_25": {
                   "dtype": "float64",
                   "head": [
-                    5431483.677028564
+                    5431483.67702866
                   ],
                   "sha1": "351b098c7dc52feb",
                   "shape": []
@@ -202364,11 +202364,11 @@
                 "data/blob_centers_iq5": {
                   "dtype": "float64",
                   "head": [
-                    -4.803660194380187,
-                    -2.899395929045778,
-                    5.19704793517777
+                    -4.803660397963656,
+                    -2.8993960307625017,
+                    5.19704822330781
                   ],
-                  "sha1": "45a2b561a8db55ba",
+                  "sha1": "da11de16850086e4",
                   "shape": [
                     2,
                     2
@@ -202377,10 +202377,10 @@
                 "data/blob_means_proj5": {
                   "dtype": "float64",
                   "head": [
-                    -9.689720405345632,
-                    1.489763814774304
+                    -9.689720632925333,
+                    1.4897641368660182
                   ],
-                  "sha1": "bf0834a044f9fb94",
+                  "sha1": "3b6a7c7f1bed20ee",
                   "shape": [
                     2
                   ]
@@ -202388,10 +202388,10 @@
                 "data/blob_sigmas_proj5": {
                   "dtype": "float64",
                   "head": [
-                    1.9998209465208876,
-                    1.9988554017404543
+                    1.999821182589367,
+                    1.9988549019084225
                   ],
-                  "sha1": "5509272528253974",
+                  "sha1": "2a4abc95a3b48850",
                   "shape": [
                     2
                   ]
@@ -202399,10 +202399,10 @@
                 "data/blob_weights5": {
                   "dtype": "float64",
                   "head": [
-                    0.29976284342836595,
-                    0.700237156571634
+                    0.29976286511618605,
+                    0.700237134883814
                   ],
-                  "sha1": "66896aae6b529d94",
+                  "sha1": "1fcd634f0517bccb",
                   "shape": [
                     2
                   ]
@@ -202576,33 +202576,33 @@
                 "data/secondary_population5": {
                   "dtype": "float64",
                   "head": [
-                    0.29976284342836595
+                    0.29976286511618605
                   ],
-                  "sha1": "5566d3a960fa7f40",
+                  "sha1": "82f7fe0c406fa3b2",
                   "shape": []
                 },
                 "data/secondary_population_raw5": {
                   "dtype": "float64",
                   "head": [
-                    0.29976284342836595
+                    0.29976286511618605
                   ],
-                  "sha1": "5566d3a960fa7f40",
+                  "sha1": "82f7fe0c406fa3b2",
                   "shape": []
                 },
                 "data/separation_sigma5": {
                   "dtype": "float64",
                   "head": [
-                    5.591592440323843
+                    5.591593084087195
                   ],
-                  "sha1": "eb43a968db1b65a7",
+                  "sha1": "b8ae8de6b8138aef",
                   "shape": []
                 },
                 "data/separation_sigma_raw5": {
                   "dtype": "float64",
                   "head": [
-                    5.591592440323843
+                    5.591593084087195
                   ],
-                  "sha1": "eb43a968db1b65a7",
+                  "sha1": "b8ae8de6b8138aef",
                   "shape": []
                 },
                 "data/shot_average": {
@@ -202797,10 +202797,10 @@
                   "dtype": "int64",
                   "head": [
                     419693,
-                    194071,
+                    194073,
                     75121
                   ],
-                  "sha1": "ce3f15d67caa1342",
+                  "sha1": "0aca749afe75f5fe",
                   "shape": [
                     7
                   ]
@@ -202809,10 +202809,10 @@
                   "dtype": "float64",
                   "head": [
                     1331.094554303309,
-                    615.5144583673432,
+                    615.5208015557472,
                     238.25380455352092
                   ],
-                  "sha1": "ebf78f6aeb157441",
+                  "sha1": "d6b09fb269db4445",
                   "shape": [
                     7
                   ]
@@ -202878,9 +202878,9 @@
                 "data/ts_hmm_emission_snr5": {
                   "dtype": "float64",
                   "head": [
-                    5.5915922773124995
+                    5.5915929208272335
                   ],
-                  "sha1": "2bd05944692fabf6",
+                  "sha1": "cc5fce2aba35bba1",
                   "shape": []
                 },
                 "data/ts_hmm_gamma01_err_hz5": {
@@ -203020,9 +203020,9 @@
                 "data/ts_threshold5": {
                   "dtype": "float64",
                   "head": [
-                    -4.402162226887351
+                    -4.402161187408214
                   ],
-                  "sha1": "2e7aed38d9926d39",
+                  "sha1": "c15c35e3097d99ce",
                   "shape": []
                 },
                 "data/ts_time_in_state_us5": {
@@ -204757,16 +204757,16 @@
                     },
                     "axis_angle": 0.4640789432342639,
                     "bic_1": 6247634.2088092705,
-                    "bic_2": 5432363.761460343,
+                    "bic_2": 5432363.761460313,
                     "blob_centers_iq": {
                       "__ndarray__": {
                         "dtype": "float64",
                         "head": [
-                          -4.797840920364374,
-                          -2.900554709931966,
-                          5.199045571078446
+                          -4.797840381359945,
+                          -2.900554440139074,
+                          5.199045515382163
                         ],
-                        "sha1": "99376b59dee412c0",
+                        "sha1": "dc5d221064b72b43",
                         "shape": [
                           2,
                           2
@@ -204777,10 +204777,10 @@
                       "__ndarray__": {
                         "dtype": "float64",
                         "head": [
-                          -9.688916253711467,
-                          1.4903546663953082
+                          -9.688915650956144,
+                          1.4903546041115323
                         ],
-                        "sha1": "2e29f512faf3121b",
+                        "sha1": "3c0cc077fbe7ea82",
                         "shape": [
                           2
                         ]
@@ -204790,10 +204790,10 @@
                       "__ndarray__": {
                         "dtype": "float64",
                         "head": [
-                          2.001775817994217,
-                          1.9980021625483162
+                          2.001775799461454,
+                          1.9980022092764644
                         ],
-                        "sha1": "3b93ad77138a0604",
+                        "sha1": "14717caa563f2f57",
                         "shape": [
                           2
                         ]
@@ -204803,10 +204803,10 @@
                       "__ndarray__": {
                         "dtype": "float64",
                         "head": [
-                          0.30031103908729734,
-                          0.6996889609127026
+                          0.30031102230226137,
+                          0.6996889776977386
                         ],
-                        "sha1": "8b7363ac0cb1ee14",
+                        "sha1": "d7d4bacd8ad5f9c7",
                         "shape": [
                           2
                         ]
@@ -204871,8 +204871,8 @@
                       }
                     },
                     "rms_radius": 6.159996827947145,
-                    "secondary_population": 0.30031103908729734,
-                    "separation_sigma": 5.589945729232906,
+                    "secondary_population": 0.30031102230226137,
+                    "separation_sigma": 5.589945357290047,
                     "sigma_across_axis": 2.001055023187128,
                     "sigma_along_axis": 5.500449842005452
                   }
@@ -204998,7 +204998,7 @@
                     "gamma01_hz": 2216.198151869568,
                     "gamma10_hz": 950.6678340430936,
                     "gamma_mean_hz": 1583.4329929563307,
-                    "hmm_emission_snr": 5.589943241349496,
+                    "hmm_emission_snr": 5.589942869492885,
                     "hmm_gamma01_err_hz": NaN,
                     "hmm_gamma01_hz": NaN,
                     "hmm_gamma10_err_hz": NaN,
@@ -205051,7 +205051,7 @@
                         ]
                       }
                     },
-                    "threshold": -4.397270534923133,
+                    "threshold": -4.397270395729241,
                     "time_in_state_us": {
                       "__ndarray__": {
                         "dtype": "float64",
@@ -205070,7 +205070,7 @@
                       "shortest dwell is only 1.4 samples (< 5): switching is close to the sampling period, so transitions are being missed and the rate is a LOWER bound. Shorten relax_delay to sample faster.",
                       "switch rate falls from 1330.6 Hz to 0.0 Hz across the bin-size sweep: crossings at small bin sizes are dominated by readout noise. Read the rate off a plateau at larger averaging and set shot_average there; if the sweep never flattens, the record has no resolvable telegraph",
                       "HMM fitted on the first 100000 of 1000000 samples",
-                      "HMM rate withheld: 2-state HMM improves on uncorrelated (i.i.d.) shots by only -0.0 log-likelihood (< 10): no statistical evidence for temporal switching; (gamma01 + gamma10) * dt = 450.46 > 1: switching unresolved at this cadence / indistinguishable from uncorrelated shots; fitted rate pinned to a fit bound; the likelihood does not constrain the rate inside the allowed range"
+                      "HMM rate withheld: 2-state HMM improves on uncorrelated (i.i.d.) shots by only -0.0 log-likelihood (< 10): no statistical evidence for temporal switching; (gamma01 + gamma10) * dt = 450.57 > 1: switching unresolved at this cadence / indistinguishable from uncorrelated shots; fitted rate pinned to a fit bound; the likelihood does not constrain the rate inside the allowed range"
                     ]
                   }
                 }
@@ -205538,7 +205538,7 @@
                 "data/bic_25": {
                   "dtype": "float64",
                   "head": [
-                    5432363.761460343
+                    5432363.761460313
                   ],
                   "sha1": "90d5a25474630692",
                   "shape": []
@@ -205546,11 +205546,11 @@
                 "data/blob_centers_iq5": {
                   "dtype": "float64",
                   "head": [
-                    -4.797840920364374,
-                    -2.900554709931966,
-                    5.199045571078446
+                    -4.797840381359945,
+                    -2.900554440139074,
+                    5.199045515382163
                   ],
-                  "sha1": "99376b59dee412c0",
+                  "sha1": "dc5d221064b72b43",
                   "shape": [
                     2,
                     2
@@ -205559,10 +205559,10 @@
                 "data/blob_means_proj5": {
                   "dtype": "float64",
                   "head": [
-                    -9.688916253711467,
-                    1.4903546663953082
+                    -9.688915650956144,
+                    1.4903546041115323
                   ],
-                  "sha1": "2e29f512faf3121b",
+                  "sha1": "3c0cc077fbe7ea82",
                   "shape": [
                     2
                   ]
@@ -205570,10 +205570,10 @@
                 "data/blob_sigmas_proj5": {
                   "dtype": "float64",
                   "head": [
-                    2.001775817994217,
-                    1.9980021625483162
+                    2.001775799461454,
+                    1.9980022092764644
                   ],
-                  "sha1": "3b93ad77138a0604",
+                  "sha1": "14717caa563f2f57",
                   "shape": [
                     2
                   ]
@@ -205581,10 +205581,10 @@
                 "data/blob_weights5": {
                   "dtype": "float64",
                   "head": [
-                    0.30031103908729734,
-                    0.6996889609127026
+                    0.30031102230226137,
+                    0.6996889776977386
                   ],
-                  "sha1": "8b7363ac0cb1ee14",
+                  "sha1": "d7d4bacd8ad5f9c7",
                   "shape": [
                     2
                   ]
@@ -205758,33 +205758,33 @@
                 "data/secondary_population5": {
                   "dtype": "float64",
                   "head": [
-                    0.30031103908729734
+                    0.30031102230226137
                   ],
-                  "sha1": "26562be8dd591ae9",
+                  "sha1": "ce7eea13e50d9a9a",
                   "shape": []
                 },
                 "data/secondary_population_raw5": {
                   "dtype": "float64",
                   "head": [
-                    0.30031103908729734
+                    0.30031102230226137
                   ],
-                  "sha1": "26562be8dd591ae9",
+                  "sha1": "ce7eea13e50d9a9a",
                   "shape": []
                 },
                 "data/separation_sigma5": {
                   "dtype": "float64",
                   "head": [
-                    5.589945729232906
+                    5.589945357290047
                   ],
-                  "sha1": "911bdce9a4013281",
+                  "sha1": "533eaf11f6242ff2",
                   "shape": []
                 },
                 "data/separation_sigma_raw5": {
                   "dtype": "float64",
                   "head": [
-                    5.589945729232906
+                    5.589945357290047
                   ],
-                  "sha1": "911bdce9a4013281",
+                  "sha1": "533eaf11f6242ff2",
                   "shape": []
                 },
                 "data/shot_average": {
@@ -206060,9 +206060,9 @@
                 "data/ts_hmm_emission_snr5": {
                   "dtype": "float64",
                   "head": [
-                    5.589943241349496
+                    5.589942869492885
                   ],
-                  "sha1": "d73e41cf5e9d025b",
+                  "sha1": "7e21592902bc077d",
                   "shape": []
                 },
                 "data/ts_hmm_gamma01_err_hz5": {
@@ -206202,9 +206202,9 @@
                 "data/ts_threshold5": {
                   "dtype": "float64",
                   "head": [
-                    -4.397270534923133
+                    -4.397270395729241
                   ],
-                  "sha1": "cca38dc1f8ab986f",
+                  "sha1": "6aab3f8a45635e99",
                   "shape": []
                 },
                 "data/ts_time_in_state_us5": {
@@ -284294,16 +284294,16 @@
                     },
                     "axis_angle": 0.4634518651106883,
                     "bic_1": 6245754.938268999,
-                    "bic_2": 5431970.9500635825,
+                    "bic_2": 5431970.950063588,
                     "blob_centers_iq": {
                       "__ndarray__": {
                         "dtype": "float64",
                         "head": [
-                          -4.797658461391581,
-                          -2.906040709675624,
-                          5.200639434327895
+                          -4.797658433432341,
+                          -2.9060406957028437,
+                          5.200639462134828
                         ],
-                        "sha1": "fcb7d61c13dc62fd",
+                        "sha1": "6c3e126870318bcb",
                         "shape": [
                           2,
                           2
@@ -284314,10 +284314,10 @@
                       "__ndarray__": {
                         "dtype": "float64",
                         "head": [
-                          -9.687614847624944,
-                          1.4897282952626785
+                          -9.687614816368622,
+                          1.489728326348733
                         ],
-                        "sha1": "928659cc42de2aa2",
+                        "sha1": "934ecdd90c5f5797",
                         "shape": [
                           2
                         ]
@@ -284327,10 +284327,10 @@
                       "__ndarray__": {
                         "dtype": "float64",
                         "head": [
-                          1.9998686276184565,
-                          2.0007718354396857
+                          1.9998688137407037,
+                          2.0007719151947794
                         ],
-                        "sha1": "e1984ca8ccb1b6f6",
+                        "sha1": "a2ae8b47481f0d88",
                         "shape": [
                           2
                         ]
@@ -284340,10 +284340,10 @@
                       "__ndarray__": {
                         "dtype": "float64",
                         "head": [
-                          0.2992473127638578,
-                          0.7007526872361421
+                          0.2992473190014069,
+                          0.7007526809985931
                         ],
-                        "sha1": "f08a6cd973e09973",
+                        "sha1": "2f9365a990e2a47a",
                         "shape": [
                           2
                         ]
@@ -284408,8 +284408,8 @@
                       }
                     },
                     "rms_radius": 6.152143059652582,
-                    "secondary_population": 0.2992473127638578,
-                    "separation_sigma": 5.587776880276572,
+                    "secondary_population": 0.2992473190014069,
+                    "separation_sigma": 5.5877765088351214,
                     "sigma_across_axis": 2.001114161672224,
                     "sigma_along_axis": 5.495197495059617
                   }
@@ -284535,7 +284535,7 @@
                     "gamma01_hz": 2222.2370242097218,
                     "gamma10_hz": 948.6547045350867,
                     "gamma_mean_hz": 1585.4458643724042,
-                    "hmm_emission_snr": 5.5877767378715255,
+                    "hmm_emission_snr": 5.587776366463643,
                     "hmm_gamma01_err_hz": NaN,
                     "hmm_gamma01_hz": NaN,
                     "hmm_gamma10_err_hz": NaN,
@@ -284588,7 +284588,7 @@
                         ]
                       }
                     },
-                    "threshold": -4.404647984103384,
+                    "threshold": -4.404647852691118,
                     "time_in_state_us": {
                       "__ndarray__": {
                         "dtype": "float64",
@@ -284607,7 +284607,7 @@
                       "shortest dwell is only 1.4 samples (< 5): switching is close to the sampling period, so transitions are being missed and the rate is a LOWER bound. Shorten relax_delay to sample faster.",
                       "switch rate falls from 1329.7 Hz to 0.0 Hz across the bin-size sweep: crossings at small bin sizes are dominated by readout noise. Read the rate off a plateau at larger averaging and set shot_average there; if the sweep never flattens, the record has no resolvable telegraph",
                       "HMM fitted on the first 100000 of 1000000 samples",
-                      "HMM rate withheld: 2-state HMM improves on uncorrelated (i.i.d.) shots by only -0.0 log-likelihood (< 10): no statistical evidence for temporal switching; (gamma01 + gamma10) * dt = 449.93 > 1: switching unresolved at this cadence / indistinguishable from uncorrelated shots; fitted rate pinned to a fit bound; the likelihood does not constrain the rate inside the allowed range"
+                      "HMM rate withheld: 2-state HMM improves on uncorrelated (i.i.d.) shots by only -0.0 log-likelihood (< 10): no statistical evidence for temporal switching; (gamma01 + gamma10) * dt = 449.68 > 1: switching unresolved at this cadence / indistinguishable from uncorrelated shots; fitted rate pinned to a fit bound; the likelihood does not constrain the rate inside the allowed range"
                     ]
                   }
                 }
@@ -285043,7 +285043,7 @@
                 "data/bic_25": {
                   "dtype": "float64",
                   "head": [
-                    5431970.9500635825
+                    5431970.950063588
                   ],
                   "sha1": "a2cc4d4673d995b9",
                   "shape": []
@@ -285051,11 +285051,11 @@
                 "data/blob_centers_iq5": {
                   "dtype": "float64",
                   "head": [
-                    -4.797658461391581,
-                    -2.906040709675624,
-                    5.200639434327895
+                    -4.797658433432341,
+                    -2.9060406957028437,
+                    5.200639462134828
                   ],
-                  "sha1": "fcb7d61c13dc62fd",
+                  "sha1": "6c3e126870318bcb",
                   "shape": [
                     2,
                     2
@@ -285064,10 +285064,10 @@
                 "data/blob_means_proj5": {
                   "dtype": "float64",
                   "head": [
-                    -9.687614847624944,
-                    1.4897282952626785
+                    -9.687614816368622,
+                    1.489728326348733
                   ],
-                  "sha1": "928659cc42de2aa2",
+                  "sha1": "934ecdd90c5f5797",
                   "shape": [
                     2
                   ]
@@ -285075,10 +285075,10 @@
                 "data/blob_sigmas_proj5": {
                   "dtype": "float64",
                   "head": [
-                    1.9998686276184565,
-                    2.0007718354396857
+                    1.9998688137407037,
+                    2.0007719151947794
                   ],
-                  "sha1": "e1984ca8ccb1b6f6",
+                  "sha1": "a2ae8b47481f0d88",
                   "shape": [
                     2
                   ]
@@ -285086,10 +285086,10 @@
                 "data/blob_weights5": {
                   "dtype": "float64",
                   "head": [
-                    0.2992473127638578,
-                    0.7007526872361421
+                    0.2992473190014069,
+                    0.7007526809985931
                   ],
-                  "sha1": "f08a6cd973e09973",
+                  "sha1": "2f9365a990e2a47a",
                   "shape": [
                     2
                   ]
@@ -285263,33 +285263,33 @@
                 "data/secondary_population5": {
                   "dtype": "float64",
                   "head": [
-                    0.2992473127638578
+                    0.2992473190014069
                   ],
-                  "sha1": "30f9b0c68af098d9",
+                  "sha1": "b5938329b3954471",
                   "shape": []
                 },
                 "data/secondary_population_raw5": {
                   "dtype": "float64",
                   "head": [
-                    0.2992473127638578
+                    0.2992473190014069
                   ],
-                  "sha1": "30f9b0c68af098d9",
+                  "sha1": "b5938329b3954471",
                   "shape": []
                 },
                 "data/separation_sigma5": {
                   "dtype": "float64",
                   "head": [
-                    5.587776880276572
+                    5.5877765088351214
                   ],
-                  "sha1": "34c11a4c01a68664",
+                  "sha1": "fde57833558889ef",
                   "shape": []
                 },
                 "data/separation_sigma_raw5": {
                   "dtype": "float64",
                   "head": [
-                    5.587776880276572
+                    5.5877765088351214
                   ],
-                  "sha1": "34c11a4c01a68664",
+                  "sha1": "fde57833558889ef",
                   "shape": []
                 },
                 "data/shot_average": {
@@ -285565,9 +285565,9 @@
                 "data/ts_hmm_emission_snr5": {
                   "dtype": "float64",
                   "head": [
-                    5.5877767378715255
+                    5.587776366463643
                   ],
-                  "sha1": "f834aeaedfae598f",
+                  "sha1": "7f89bc38b3789c09",
                   "shape": []
                 },
                 "data/ts_hmm_gamma01_err_hz5": {
@@ -285707,9 +285707,9 @@
                 "data/ts_threshold5": {
                   "dtype": "float64",
                   "head": [
-                    -4.404647984103384
+                    -4.404647852691118
                   ],
-                  "sha1": "2249850da44bc0dd",
+                  "sha1": "559a99068f66580f",
                   "shape": []
                 },
                 "data/ts_time_in_state_us5": {
@@ -285868,16 +285868,16 @@
                     },
                     "axis_angle": 0.46342039246087813,
                     "bic_1": 6248658.531086353,
-                    "bic_2": 5434649.9889284065,
+                    "bic_2": 5434649.988928389,
                     "blob_centers_iq": {
                       "__ndarray__": {
                         "dtype": "float64",
                         "head": [
-                          -4.804157388424466,
-                          -2.903630951283493,
-                          5.201553978406538
+                          -4.804156942376686,
+                          -2.903630728386276,
+                          5.2015540255566854
                         ],
-                        "sha1": "6247265592240742",
+                        "sha1": "775556ed768efc3a",
                         "shape": [
                           2,
                           2
@@ -285888,10 +285888,10 @@
                       "__ndarray__": {
                         "dtype": "float64",
                         "head": [
-                          -9.693514671330469,
-                          1.4919402469743954
+                          -9.693514172690527,
+                          1.4919402996838766
                         ],
-                        "sha1": "4f8b90a9cbac4653",
+                        "sha1": "99f990e89ecd8dd3",
                         "shape": [
                           2
                         ]
@@ -285901,10 +285901,10 @@
                       "__ndarray__": {
                         "dtype": "float64",
                         "head": [
-                          2.0072328594708253,
-                          1.9996294282193818
+                          2.007232843652781,
+                          1.9996293508458283
                         ],
-                        "sha1": "2e950fc76514b336",
+                        "sha1": "109080cb177fdb6c",
                         "shape": [
                           2
                         ]
@@ -285914,10 +285914,10 @@
                       "__ndarray__": {
                         "dtype": "float64",
                         "head": [
-                          0.30012765527663915,
-                          0.6998723447233609
+                          0.30012767674474805,
+                          0.699872323255252
                         ],
-                        "sha1": "d90af739df8b58e8",
+                        "sha1": "4f0a55e8a1a5410a",
                         "shape": [
                           2
                         ]
@@ -285982,8 +285982,8 @@
                       }
                     },
                     "rms_radius": 6.162723328795899,
-                    "secondary_population": 0.30012765527663915,
-                    "separation_sigma": 5.583149165205188,
+                    "secondary_population": 0.30012767674474805,
+                    "separation_sigma": 5.58314907247469,
                     "sigma_across_axis": 2.002914090457465,
                     "sigma_along_axis": 5.5031642749709455
                   }
@@ -286109,7 +286109,7 @@
                     "gamma01_hz": 2222.263937746231,
                     "gamma10_hz": 952.4124318063816,
                     "gamma_mean_hz": 1587.3381847763062,
-                    "hmm_emission_snr": 5.5831391130663865,
+                    "hmm_emission_snr": 5.583139020172828,
                     "hmm_gamma01_err_hz": NaN,
                     "hmm_gamma01_hz": NaN,
                     "hmm_gamma10_err_hz": NaN,
@@ -286162,7 +286162,7 @@
                         ]
                       }
                     },
-                    "threshold": -4.3953259007577,
+                    "threshold": -4.395325511424449,
                     "time_in_state_us": {
                       "__ndarray__": {
                         "dtype": "float64",
@@ -286181,7 +286181,7 @@
                       "shortest dwell is only 1.4 samples (< 5): switching is close to the sampling period, so transitions are being missed and the rate is a LOWER bound. Shorten relax_delay to sample faster.",
                       "switch rate falls from 1333.4 Hz to 0.0 Hz across the bin-size sweep: crossings at small bin sizes are dominated by readout noise. Read the rate off a plateau at larger averaging and set shot_average there; if the sweep never flattens, the record has no resolvable telegraph",
                       "HMM fitted on the first 100000 of 1000000 samples",
-                      "HMM rate withheld: 2-state HMM improves on uncorrelated (i.i.d.) shots by only -0.0 log-likelihood (< 10): no statistical evidence for temporal switching; (gamma01 + gamma10) * dt = 449.96 > 1: switching unresolved at this cadence / indistinguishable from uncorrelated shots; fitted rate pinned to a fit bound; the likelihood does not constrain the rate inside the allowed range"
+                      "HMM rate withheld: 2-state HMM improves on uncorrelated (i.i.d.) shots by only -0.0 log-likelihood (< 10): no statistical evidence for temporal switching; (gamma01 + gamma10) * dt = 449.77 > 1: switching unresolved at this cadence / indistinguishable from uncorrelated shots; fitted rate pinned to a fit bound; the likelihood does not constrain the rate inside the allowed range"
                     ]
                   }
                 }
@@ -286617,7 +286617,7 @@
                 "data/bic_25": {
                   "dtype": "float64",
                   "head": [
-                    5434649.9889284065
+                    5434649.988928389
                   ],
                   "sha1": "a5e62e6d22e2aebe",
                   "shape": []
@@ -286625,11 +286625,11 @@
                 "data/blob_centers_iq5": {
                   "dtype": "float64",
                   "head": [
-                    -4.804157388424466,
-                    -2.903630951283493,
-                    5.201553978406538
+                    -4.804156942376686,
+                    -2.903630728386276,
+                    5.2015540255566854
                   ],
-                  "sha1": "6247265592240742",
+                  "sha1": "775556ed768efc3a",
                   "shape": [
                     2,
                     2
@@ -286638,10 +286638,10 @@
                 "data/blob_means_proj5": {
                   "dtype": "float64",
                   "head": [
-                    -9.693514671330469,
-                    1.4919402469743954
+                    -9.693514172690527,
+                    1.4919402996838766
                   ],
-                  "sha1": "4f8b90a9cbac4653",
+                  "sha1": "99f990e89ecd8dd3",
                   "shape": [
                     2
                   ]
@@ -286649,10 +286649,10 @@
                 "data/blob_sigmas_proj5": {
                   "dtype": "float64",
                   "head": [
-                    2.0072328594708253,
-                    1.9996294282193818
+                    2.007232843652781,
+                    1.9996293508458283
                   ],
-                  "sha1": "2e950fc76514b336",
+                  "sha1": "109080cb177fdb6c",
                   "shape": [
                     2
                   ]
@@ -286660,10 +286660,10 @@
                 "data/blob_weights5": {
                   "dtype": "float64",
                   "head": [
-                    0.30012765527663915,
-                    0.6998723447233609
+                    0.30012767674474805,
+                    0.699872323255252
                   ],
-                  "sha1": "d90af739df8b58e8",
+                  "sha1": "4f0a55e8a1a5410a",
                   "shape": [
                     2
                   ]
@@ -286837,33 +286837,33 @@
                 "data/secondary_population5": {
                   "dtype": "float64",
                   "head": [
-                    0.30012765527663915
+                    0.30012767674474805
                   ],
-                  "sha1": "ba9738bbe3b815ae",
+                  "sha1": "58829266ed21e693",
                   "shape": []
                 },
                 "data/secondary_population_raw5": {
                   "dtype": "float64",
                   "head": [
-                    0.30012765527663915
+                    0.30012767674474805
                   ],
-                  "sha1": "ba9738bbe3b815ae",
+                  "sha1": "58829266ed21e693",
                   "shape": []
                 },
                 "data/separation_sigma5": {
                   "dtype": "float64",
                   "head": [
-                    5.583149165205188
+                    5.58314907247469
                   ],
-                  "sha1": "c968b22dca2f8f07",
+                  "sha1": "629949217c04d959",
                   "shape": []
                 },
                 "data/separation_sigma_raw5": {
                   "dtype": "float64",
                   "head": [
-                    5.583149165205188
+                    5.58314907247469
                   ],
-                  "sha1": "c968b22dca2f8f07",
+                  "sha1": "629949217c04d959",
                   "shape": []
                 },
                 "data/shot_average": {
@@ -287139,9 +287139,9 @@
                 "data/ts_hmm_emission_snr5": {
                   "dtype": "float64",
                   "head": [
-                    5.5831391130663865
+                    5.583139020172828
                   ],
-                  "sha1": "fca7ffdd255e32cb",
+                  "sha1": "0b3f998b6620eaf7",
                   "shape": []
                 },
                 "data/ts_hmm_gamma01_err_hz5": {
@@ -287281,9 +287281,9 @@
                 "data/ts_threshold5": {
                   "dtype": "float64",
                   "head": [
-                    -4.3953259007577
+                    -4.395325511424449
                   ],
-                  "sha1": "f5a9ced4476d9eca",
+                  "sha1": "391e6bcab6c5dc6b",
                   "shape": []
                 },
                 "data/ts_time_in_state_us5": {
@@ -287442,16 +287442,16 @@
                     },
                     "axis_angle": 0.4632333337825322,
                     "bic_1": 6247800.06445591,
-                    "bic_2": 5431855.685610548,
+                    "bic_2": 5431855.68561063,
                     "blob_centers_iq": {
                       "__ndarray__": {
                         "dtype": "float64",
                         "head": [
-                          -4.809386510138459,
-                          -2.900634426963436,
-                          5.199318486469354
+                          -4.809386650383242,
+                          -2.900634497013217,
+                          5.199318644527004
                         ],
-                        "sha1": "3d51f2845fa9e1bb",
+                        "sha1": "b0fcfa7fbe71c8fa",
                         "shape": [
                           2,
                           2
@@ -287462,10 +287462,10 @@
                       "__ndarray__": {
                         "dtype": "float64",
                         "head": [
-                          -9.700151988817089,
-                          1.4876039358572448
+                          -9.700152145583063,
+                          1.4876041125344883
                         ],
-                        "sha1": "c922d3d0c2a56772",
+                        "sha1": "c4175976362e3474",
                         "shape": [
                           2
                         ]
@@ -287475,10 +287475,10 @@
                       "__ndarray__": {
                         "dtype": "float64",
                         "head": [
-                          2.0003860601174788,
-                          1.9996101591385258
+                          2.0003861852995,
+                          1.9996096573724846
                         ],
-                        "sha1": "a814da0da6e9caed",
+                        "sha1": "8e63c02b28e20afb",
                         "shape": [
                           2
                         ]
@@ -287488,10 +287488,10 @@
                       "__ndarray__": {
                         "dtype": "float64",
                         "head": [
-                          0.2995585445802942,
-                          0.7004414554197058
+                          0.29955854633092693,
+                          0.700441453669073
                         ],
-                        "sha1": "be3afe1c9e7a7b79",
+                        "sha1": "de9ac9f30ca44312",
                         "shape": [
                           2
                         ]
@@ -287556,8 +287556,8 @@
                       }
                     },
                     "rms_radius": 6.159491106871039,
-                    "secondary_population": 0.2995585445802942,
-                    "separation_sigma": 5.593883249597293,
+                    "secondary_population": 0.29955854633092693,
+                    "separation_sigma": 5.593883942961383,
                     "sigma_across_axis": 2.0014626704570597,
                     "sigma_along_axis": 5.500760422315416
                   }
@@ -287683,7 +287683,7 @@
                     "gamma01_hz": 2220.425003802596,
                     "gamma10_hz": 949.1339349003264,
                     "gamma_mean_hz": 1584.7794693514613,
-                    "hmm_emission_snr": 5.593883144358266,
+                    "hmm_emission_snr": 5.593883837552181,
                     "hmm_gamma01_err_hz": NaN,
                     "hmm_gamma01_hz": NaN,
                     "hmm_gamma10_err_hz": NaN,
@@ -287736,7 +287736,7 @@
                         ]
                       }
                     },
-                    "threshold": -4.409013339392078,
+                    "threshold": -4.4090124927728525,
                     "time_in_state_us": {
                       "__ndarray__": {
                         "dtype": "float64",
@@ -287755,7 +287755,7 @@
                       "shortest dwell is only 1.4 samples (< 5): switching is close to the sampling period, so transitions are being missed and the rate is a LOWER bound. Shorten relax_delay to sample faster.",
                       "switch rate falls from 1329.8 Hz to 0.0 Hz across the bin-size sweep: crossings at small bin sizes are dominated by readout noise. Read the rate off a plateau at larger averaging and set shot_average there; if the sweep never flattens, the record has no resolvable telegraph",
                       "HMM fitted on the first 100000 of 1000000 samples",
-                      "HMM rate withheld: 2-state HMM improves on uncorrelated (i.i.d.) shots by only -0.0 log-likelihood (< 10): no statistical evidence for temporal switching; (gamma01 + gamma10) * dt = 450.67 > 1: switching unresolved at this cadence / indistinguishable from uncorrelated shots; fitted rate pinned to a fit bound; the likelihood does not constrain the rate inside the allowed range"
+                      "HMM rate withheld: 2-state HMM improves on uncorrelated (i.i.d.) shots by only -0.0 log-likelihood (< 10): no statistical evidence for temporal switching; (gamma01 + gamma10) * dt = 450.66 > 1: switching unresolved at this cadence / indistinguishable from uncorrelated shots; fitted rate pinned to a fit bound; the likelihood does not constrain the rate inside the allowed range"
                     ]
                   }
                 }
@@ -288191,7 +288191,7 @@
                 "data/bic_25": {
                   "dtype": "float64",
                   "head": [
-                    5431855.685610548
+                    5431855.68561063
                   ],
                   "sha1": "a26af443e1e84c87",
                   "shape": []
@@ -288199,11 +288199,11 @@
                 "data/blob_centers_iq5": {
                   "dtype": "float64",
                   "head": [
-                    -4.809386510138459,
-                    -2.900634426963436,
-                    5.199318486469354
+                    -4.809386650383242,
+                    -2.900634497013217,
+                    5.199318644527004
                   ],
-                  "sha1": "3d51f2845fa9e1bb",
+                  "sha1": "b0fcfa7fbe71c8fa",
                   "shape": [
                     2,
                     2
@@ -288212,10 +288212,10 @@
                 "data/blob_means_proj5": {
                   "dtype": "float64",
                   "head": [
-                    -9.700151988817089,
-                    1.4876039358572448
+                    -9.700152145583063,
+                    1.4876041125344883
                   ],
-                  "sha1": "c922d3d0c2a56772",
+                  "sha1": "c4175976362e3474",
                   "shape": [
                     2
                   ]
@@ -288223,10 +288223,10 @@
                 "data/blob_sigmas_proj5": {
                   "dtype": "float64",
                   "head": [
-                    2.0003860601174788,
-                    1.9996101591385258
+                    2.0003861852995,
+                    1.9996096573724846
                   ],
-                  "sha1": "a814da0da6e9caed",
+                  "sha1": "8e63c02b28e20afb",
                   "shape": [
                     2
                   ]
@@ -288234,10 +288234,10 @@
                 "data/blob_weights5": {
                   "dtype": "float64",
                   "head": [
-                    0.2995585445802942,
-                    0.7004414554197058
+                    0.29955854633092693,
+                    0.700441453669073
                   ],
-                  "sha1": "be3afe1c9e7a7b79",
+                  "sha1": "de9ac9f30ca44312",
                   "shape": [
                     2
                   ]
@@ -288411,33 +288411,33 @@
                 "data/secondary_population5": {
                   "dtype": "float64",
                   "head": [
-                    0.2995585445802942
+                    0.29955854633092693
                   ],
-                  "sha1": "f0e4d07914797f43",
+                  "sha1": "e7b0ea79b491a890",
                   "shape": []
                 },
                 "data/secondary_population_raw5": {
                   "dtype": "float64",
                   "head": [
-                    0.2995585445802942
+                    0.29955854633092693
                   ],
-                  "sha1": "f0e4d07914797f43",
+                  "sha1": "e7b0ea79b491a890",
                   "shape": []
                 },
                 "data/separation_sigma5": {
                   "dtype": "float64",
                   "head": [
-                    5.593883249597293
+                    5.593883942961383
                   ],
-                  "sha1": "17fb588e07d839a9",
+                  "sha1": "a810875d0d11c2ea",
                   "shape": []
                 },
                 "data/separation_sigma_raw5": {
                   "dtype": "float64",
                   "head": [
-                    5.593883249597293
+                    5.593883942961383
                   ],
-                  "sha1": "17fb588e07d839a9",
+                  "sha1": "a810875d0d11c2ea",
                   "shape": []
                 },
                 "data/shot_average": {
@@ -288713,9 +288713,9 @@
                 "data/ts_hmm_emission_snr5": {
                   "dtype": "float64",
                   "head": [
-                    5.593883144358266
+                    5.593883837552181
                   ],
-                  "sha1": "81d8ba28f98c54a7",
+                  "sha1": "e0f91cf901ec5b99",
                   "shape": []
                 },
                 "data/ts_hmm_gamma01_err_hz5": {
@@ -288855,9 +288855,9 @@
                 "data/ts_threshold5": {
                   "dtype": "float64",
                   "head": [
-                    -4.409013339392078
+                    -4.4090124927728525
                   ],
-                  "sha1": "cb099db20a617c63",
+                  "sha1": "6401d535178419c3",
                   "shape": []
                 },
                 "data/ts_time_in_state_us5": {
@@ -289016,16 +289016,16 @@
                     },
                     "axis_angle": 0.4636616833325665,
                     "bic_1": 6247363.495702004,
-                    "bic_2": 5431684.60866213,
+                    "bic_2": 5431684.608662082,
                     "blob_centers_iq": {
                       "__ndarray__": {
                         "dtype": "float64",
                         "head": [
-                          -4.798080437288387,
-                          -2.9020137635977,
-                          5.197028593377523
+                          -4.798079736316312,
+                          -2.90201341309933,
+                          5.197028548158534
                         ],
-                        "sha1": "35fdc2a439516892",
+                        "sha1": "69f6456f082d7f4e",
                         "shape": [
                           2,
                           2
@@ -289036,10 +289036,10 @@
                       "__ndarray__": {
                         "dtype": "float64",
                         "head": [
-                          -9.68279438001857,
-                          1.4921558786124063
+                          -9.682793596302451,
+                          1.492155828055684
                         ],
-                        "sha1": "12f81b03020c4aa0",
+                        "sha1": "0545e3c316217938",
                         "shape": [
                           2
                         ]
@@ -289049,10 +289049,10 @@
                       "__ndarray__": {
                         "dtype": "float64",
                         "head": [
-                          2.000748320828643,
-                          1.9966862290355853
+                          2.0007483004701996,
+                          1.9966862874271212
                         ],
-                        "sha1": "cf290bd61d9f6e5d",
+                        "sha1": "fcf302636ef1af1a",
                         "shape": [
                           2
                         ]
@@ -289062,10 +289062,10 @@
                       "__ndarray__": {
                         "dtype": "float64",
                         "head": [
-                          0.30065245947107705,
-                          0.699347540528923
+                          0.300652435087551,
+                          0.699347564912449
                         ],
-                        "sha1": "1cd12da2f6e87f78",
+                        "sha1": "8f8eadfab9ebb2c9",
                         "shape": [
                           2
                         ]
@@ -289130,8 +289130,8 @@
                       }
                     },
                     "rms_radius": 6.159746284189651,
-                    "secondary_population": 0.30065245947107705,
-                    "separation_sigma": 5.591061026382799,
+                    "secondary_population": 0.300652435087551,
+                    "separation_sigma": 5.591060555783223,
                     "sigma_across_axis": 2.001178252916073,
                     "sigma_along_axis": 5.499600630332761
                   }
@@ -289257,7 +289257,7 @@
                     "gamma01_hz": 2217.6503533476416,
                     "gamma10_hz": 952.7540901561166,
                     "gamma_mean_hz": 1585.202221751879,
-                    "hmm_emission_snr": 5.591058139689504,
+                    "hmm_emission_snr": 5.591057669202151,
                     "hmm_gamma01_err_hz": NaN,
                     "hmm_gamma01_hz": NaN,
                     "hmm_gamma10_err_hz": NaN,
@@ -289310,7 +289310,7 @@
                         ]
                       }
                     },
-                    "threshold": -4.392136776568624,
+                    "threshold": -4.392136576573986,
                     "time_in_state_us": {
                       "__ndarray__": {
                         "dtype": "float64",
@@ -289329,7 +289329,7 @@
                       "shortest dwell is only 1.4 samples (< 5): switching is close to the sampling period, so transitions are being missed and the rate is a LOWER bound. Shorten relax_delay to sample faster.",
                       "switch rate falls from 1332.9 Hz to 0.0 Hz across the bin-size sweep: crossings at small bin sizes are dominated by readout noise. Read the rate off a plateau at larger averaging and set shot_average there; if the sweep never flattens, the record has no resolvable telegraph",
                       "HMM fitted on the first 100000 of 1000000 samples",
-                      "HMM rate withheld: 2-state HMM improves on uncorrelated (i.i.d.) shots by only -0.0 log-likelihood (< 10): no statistical evidence for temporal switching; (gamma01 + gamma10) * dt = 450.71 > 1: switching unresolved at this cadence / indistinguishable from uncorrelated shots; fitted rate pinned to a fit bound; the likelihood does not constrain the rate inside the allowed range"
+                      "HMM rate withheld: 2-state HMM improves on uncorrelated (i.i.d.) shots by only 0.0 log-likelihood (< 10): no statistical evidence for temporal switching; (gamma01 + gamma10) * dt = 450.68 > 1: switching unresolved at this cadence / indistinguishable from uncorrelated shots; fitted rate pinned to a fit bound; the likelihood does not constrain the rate inside the allowed range"
                     ]
                   }
                 }
@@ -289765,7 +289765,7 @@
                 "data/bic_25": {
                   "dtype": "float64",
                   "head": [
-                    5431684.60866213
+                    5431684.608662082
                   ],
                   "sha1": "335531c3fe40357e",
                   "shape": []
@@ -289773,11 +289773,11 @@
                 "data/blob_centers_iq5": {
                   "dtype": "float64",
                   "head": [
-                    -4.798080437288387,
-                    -2.9020137635977,
-                    5.197028593377523
+                    -4.798079736316312,
+                    -2.90201341309933,
+                    5.197028548158534
                   ],
-                  "sha1": "35fdc2a439516892",
+                  "sha1": "69f6456f082d7f4e",
                   "shape": [
                     2,
                     2
@@ -289786,10 +289786,10 @@
                 "data/blob_means_proj5": {
                   "dtype": "float64",
                   "head": [
-                    -9.68279438001857,
-                    1.4921558786124063
+                    -9.682793596302451,
+                    1.492155828055684
                   ],
-                  "sha1": "12f81b03020c4aa0",
+                  "sha1": "0545e3c316217938",
                   "shape": [
                     2
                   ]
@@ -289797,10 +289797,10 @@
                 "data/blob_sigmas_proj5": {
                   "dtype": "float64",
                   "head": [
-                    2.000748320828643,
-                    1.9966862290355853
+                    2.0007483004701996,
+                    1.9966862874271212
                   ],
-                  "sha1": "cf290bd61d9f6e5d",
+                  "sha1": "fcf302636ef1af1a",
                   "shape": [
                     2
                   ]
@@ -289808,10 +289808,10 @@
                 "data/blob_weights5": {
                   "dtype": "float64",
                   "head": [
-                    0.30065245947107705,
-                    0.699347540528923
+                    0.300652435087551,
+                    0.699347564912449
                   ],
-                  "sha1": "1cd12da2f6e87f78",
+                  "sha1": "8f8eadfab9ebb2c9",
                   "shape": [
                     2
                   ]
@@ -289985,33 +289985,33 @@
                 "data/secondary_population5": {
                   "dtype": "float64",
                   "head": [
-                    0.30065245947107705
+                    0.300652435087551
                   ],
-                  "sha1": "5894039c60b4fa76",
+                  "sha1": "1d2e87bf9d2dbcee",
                   "shape": []
                 },
                 "data/secondary_population_raw5": {
                   "dtype": "float64",
                   "head": [
-                    0.30065245947107705
+                    0.300652435087551
                   ],
-                  "sha1": "5894039c60b4fa76",
+                  "sha1": "1d2e87bf9d2dbcee",
                   "shape": []
                 },
                 "data/separation_sigma5": {
                   "dtype": "float64",
                   "head": [
-                    5.591061026382799
+                    5.591060555783223
                   ],
-                  "sha1": "0802612d8d6723c0",
+                  "sha1": "88536c3f22afcaee",
                   "shape": []
                 },
                 "data/separation_sigma_raw5": {
                   "dtype": "float64",
                   "head": [
-                    5.591061026382799
+                    5.591060555783223
                   ],
-                  "sha1": "0802612d8d6723c0",
+                  "sha1": "88536c3f22afcaee",
                   "shape": []
                 },
                 "data/shot_average": {
@@ -290287,9 +290287,9 @@
                 "data/ts_hmm_emission_snr5": {
                   "dtype": "float64",
                   "head": [
-                    5.591058139689504
+                    5.591057669202151
                   ],
-                  "sha1": "3a07f64468b412c5",
+                  "sha1": "8c2ee99cb4dac121",
                   "shape": []
                 },
                 "data/ts_hmm_gamma01_err_hz5": {
@@ -290429,9 +290429,9 @@
                 "data/ts_threshold5": {
                   "dtype": "float64",
                   "head": [
-                    -4.392136776568624
+                    -4.392136576573986
                   ],
-                  "sha1": "1caa5f8da3a12979",
+                  "sha1": "1d9b97c50a74f017",
                   "shape": []
                 },
                 "data/ts_time_in_state_us5": {
