@@ -313,6 +313,10 @@ The other calibrating steps (`amplitude_rabi`, `readout_optimize`, `qubit_optimi
 `auto_coherence`) do not call it yet: their run functions return nothing the session can record,
 and changing that is a separate change. Call it yourself with the value the step printed.
 
+Each line starts from the device file as it was loaded. A second calibration of the same qubit
+in one session therefore prints the *old* value of the first: merge the lines, or paste the first
+and restart before the second.
+
 Nothing rewrites the device file automatically. Review the printed line, paste it into
 `devices/<NAME>.py`, and commit. `calibrations.jsonl` is the audit trail of every calibration in
 the cooldown, including the ones you did not adopt.

@@ -147,8 +147,8 @@ Yokogawa GS200 source: `GPIB1::9` for the charge bias (voltage), `GPIB1::12` for
 (current).
 
 ### yoko_fixed
-Session flag: hold the bias during a "charge sweep", which then repeats two-tone spectroscopy over
-time.
+Session flag: `charge_sweep` and `charge_transmission_sweep` hold the bias and repeat their spectrum
+over time. It is not a lock: other steps that sweep or park the bias ignore it.
 
 ### cavity_min
 Device flag: the resonator appears as a transmission dip (True) or a peak (False);

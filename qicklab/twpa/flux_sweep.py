@@ -1,4 +1,4 @@
-"""TWPA flux-period sweep (pump OFF): ramp the bias over +-25 uA at <= 300 nA/s, read |S21|.
+"""TWPA flux-period sweep (pump OFF): ramp the bias over I_START..I_STOP at <= 300 nA/s, read |S21|.
 
 |S21| comes from the PNA-X or the RFSoC readout chain (TRANSMISSION_SOURCE; --pnax / --rfsoc).
 Reports the bias maximizing band-mean (or CW) |S21|; calibration only. Appends the end state (bias

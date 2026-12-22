@@ -148,8 +148,11 @@ Yokogawa GS200 at `GPIB1::9::INSTR` in voltage mode, connected to the charge lin
   measurement would silently run at that charge offset, while the cfg still records the session
   value. `undriven_single_shot` (charge sweep) and `charge_transmission_sweep` return to the start
   bias in `finally` (also on Ctrl-C). Other steps that move the bias do not; see Known issues.
-- `yoko_fixed=True` in the session holds the bias during a "charge sweep", which then just repeats
-  two-tone spectroscopy over time.
+- `yoko_fixed=True` in the session is not a lock on the bias: only `charge_sweep` and
+  `charge_transmission_sweep` honor it (they then repeat their spectrum over time). Steps that
+  move the bias for another reason still do: the `auto_coherence` and `modified_ramsey_control`
+  sweet-spot walks, `two_tone_charge_dispersion_quasicw`, `undriven_single_shot` with
+  `charge_sweep` or `charge_park_every`, and the charge scans of `undriven_readout_optimize`.
 - Read the actual level with `:SOUR:LEV?` (`yoko.read_voltage`) when in doubt.
 
 ## TWPA instruments
@@ -193,11 +196,11 @@ resistor value was unreliable.
 
 - Connecting (`SynthHD.__init__`) disables RF on **both** channels and locks to the external
   10 MHz reference; `SynthHD.close()` disables RF on both as well. The set-pump script therefore
-  deliberately leaves the port open to keep the pump on, and so does the gain-compare script
-  after a completed run (`LEAVE_PUMP_ON`). Nothing reads the pump state back, since connecting
+  deliberately leaves the port open to keep the pump on. The gain-compare script does so only
+  with `LEAVE_PUMP_ON = True`; as committed it ends with the pump off. Nothing reads the pump state back, since connecting
   would switch it off. Setting one channel switches the other
   off.
-- Pump power ceiling 0 dBm in the set-pump and gain-compare scripts (the pump-sweep script uses
+- Pump power ceiling 5 dBm in the set-pump and gain-compare scripts (the pump-sweep script uses
   20 dBm; inconsistent).
 
 ### PNA-X at `GPIB0::16::INSTR`

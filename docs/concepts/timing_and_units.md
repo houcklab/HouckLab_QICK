@@ -262,7 +262,5 @@ current firmware (`tproc_ch` = 0 for readout 0), but resolve it explicitly.
   every run function passes.
 - `T2R` ignores `flattop_length` and always plays a 4-sigma Gaussian at `pi2_gain`; if `pi2_gain`
   was calibrated for flat-top pulses the rotation is wrong.
-- The calibration code adds `deg2reg(+-phi)` to `res_phase` without wrapping, so `res_phase` can
-  leave the register range.
 - `charge_dispersion_ramsey` waits `1/df`; two branches split by `df` then differ in phase by 2 pi
   and are indistinguishable. `modified_ramsey` uses `tau = k/(2 df)`, odd k. Likely a physics bug.

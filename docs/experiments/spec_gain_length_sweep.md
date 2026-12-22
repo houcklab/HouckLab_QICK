@@ -144,7 +144,9 @@ to separate power broadening from a real doublet and to bound T2*:
    identical spectra).
 5. **T2* bound.** Status `ok` and T2* >= 1/(pi FWHM_0) (MHz in, us out) only when FWHM_0 is
    above 3 grid steps (`GAIN_SWEEP_RESOLUTION_STEPS`; 0.3 MHz on the 201-point, 10 MHz half-span
-   grid) and above the drive's Fourier width 1/T (T = `qubit_length`, or 4 sigma for a Gaussian).
+   grid) and above the drive's nominal Fourier width 1/T (T = `qubit_length`, or 4 sigma
+   for a Gaussian; the FWHM of the power spectrum is 0.89/T for the const pulse and 1.5/T for the
+   played Gaussian, so with a Gaussian drive treat FWHM_0 below 1.5/T as unresolved too).
    Otherwise `resolution-limited`: FWHM_0 is set by the grid or the pulse, not by the qubit, and
    no bound is quoted. FWHM_0 includes every zero-power width (T1, dephasing, inhomogeneous,
    residual drive), so it bounds T2* from below only.

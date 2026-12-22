@@ -1,8 +1,8 @@
 """TWPA gain: |S21| across the signal band, pump OFF vs ON, interleaved over N_REPEATS.
 
 |S21| comes from the PNA-X or the RFSoC readout chain (TRANSMISSION_SOURCE; --pnax / --rfsoc).
-gain(f) = |S21|_on - |S21|_off (dB). A run that completes leaves the pump ON at the ON point
-(LEAVE_PUMP_ON; ``--off`` overrides); Ctrl-C or an error switches it off. Reads the TWPA bias
+gain(f) = |S21|_on - |S21|_off (dB). The run ends with the pump off; with LEAVE_PUMP_ON a run
+that completes leaves it ON at the ON point (``--off`` overrides). Reads the TWPA bias
 read-only into the npz and appends the end state to the TWPA state log. See docs/experiments/twpa.md.
 """
 
@@ -32,9 +32,9 @@ PUMP_CHANNELS = [0]  # SynthHD channels to drive identically
 PUMP_ON_FREQ_GHz = 10.6883
 PUMP_ON_POWER_dBm = -5  # per channel, identical
 PUMP_POWER_MAX_dBm = 5.0  # hard ceiling — script refuses ON power above this
-# After a run that completes, leave the pump ON at the ON point and the SynthHD port open (as
-# set_pump does; closing switches RF off). Ctrl-C or an error always switches the pump off.
-# Pass '--off' to switch it off after a completed run too.
+# True: after a run that completes, leave the pump ON at the ON point and the SynthHD port open
+# (as set_pump does; closing switches RF off), unless '--off' is passed. Ctrl-C or an error always
+# switches the pump off. False: always off at the end; run set_pump --on before qubit data.
 LEAVE_PUMP_ON = False
 
 F_SIGNAL_START_GHz = 2.0

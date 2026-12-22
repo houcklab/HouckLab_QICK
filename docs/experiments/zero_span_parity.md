@@ -993,8 +993,9 @@ sidecar's `variants`; the evidence report renders them as a `variant | metric | 
   (strobe). The run does not set `rounds` today.
 - The strobe rep period is max(`us2cycles(sample_period_us)`, ADC trigger offset +
   readout window), so with rule 1 satisfied the tones set it and `t_us = index ·
-  sample_period_us` is exact for the default cfg (to under one tProc cycle where the
-  generator and tProc clocks differ). The rule-1 +1.0 µs margin is purely conservative.
+  sample_period_us` is right to the rounding of one period to tProc cycles (2.3 ns): a
+  scale error of 5 · 10⁻⁵ on every time and rate at the default 20 µs, or 47 µs per second
+  of record. The rule-1 +1.0 µs margin is purely conservative.
   Before 2026-10-15 the 1.4× window could set the period instead (10 µs window, 11.5 µs
   period: 14.50 µs per rep, +26 % on every rate and dwell). The program now raises at
   construction if the compiled period differs from `us2cycles(sample_period_us)` by more

@@ -124,7 +124,7 @@ steps, see [Dry run](#dry-run).
 | `qubit_readout` | index | qubit whose readout (freq, gain, window) is used; data goes under its folder `Q<qubit_readout>` |
 | `qubit_pulse` | index | qubit whose drive (freq, pi gain, pi/2 gain, sigma, flat-top) is used |
 | `bias_v` | V | charge-line yoko setpoint, ramped to once at connect |
-| `yoko_fixed` | bool | charge sweeps hold the bias instead of stepping it: a cheap way to repeat two-tone spec over time |
+| `yoko_fixed` | bool | `charge_sweep` and `charge_transmission_sweep` hold the bias instead of stepping it: a cheap way to repeat a spectrum over time. Not a lock: other steps still move the bias ([hardware](hardware.md#charge-bias-yoko)) |
 | `interactive_plots` | bool | `False` (default): Agg backend, `plt.show()` is a no-op and every figure is only saved as png (planned; see [Plots](#plots)) |
 | `transmission`, `spec`, `charge`, `tones`, `coherence`, `echo`, `single_shot` | | shared recipe groups (next section); left out = the library group `G.<group>()`, a given dict is copied |
 

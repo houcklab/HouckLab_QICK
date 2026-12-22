@@ -351,9 +351,12 @@ byte-identical to it; `python -m pytest tests` passes against it in a third
 process; a capture with `REGRESSION_RECORD_CFG=0` equals it apart from
 `cfg_access`.
 
-## Platform of the golden (regenerated 2026-10-13 on macOS)
+## Platform of the golden (Windows since 2026-10-14)
 
-The golden now in the tree was captured on an Apple Silicon Mac (arm64, Python
+The golden in the tree was regenerated on Windows on 2026-10-14 (commit `2b699295`: x86,
+scipy-openblas 0.3.30, numpy 2.4.1) and has been updated there since. The history below
+explains what to expect on another architecture. The capture of 2026-10-13 was made on an
+Apple Silicon Mac (arm64, Python
 3.13.2, qick 0.2.334, numpy 2.4.1 with Apple Accelerate, scipy 1.17.0,
 scikit-learn 1.8.0) on the untouched legacy tree. Against the original Windows
 golden (same package versions, x86 OpenBLAS/MKL) it differed in 804 leaves over

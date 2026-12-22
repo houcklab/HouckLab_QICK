@@ -204,6 +204,12 @@ passes when all three hold:
 0.10 is several standard errors at the default `shots`. The recommendation is the smoothed
 argmax over the points that are parity-like and pass; the contrast optimum ignores the screen.
 
+What it cannot see: the slow-correlation check passes any rate increase below ~400 Hz each
+way, however slow the reference (e^(−2Δγ · 500 µs) ≥ 2/3), so 20 → 400 Hz and 350 → 700 Hz both
+pass. The occupation check compares the *minority* weights, so an inverted occupation (0.35 → 0.65
+of the same state) passes too. Before relying on a new readout, compare its rate and occupation
+with the reference's directly.
+
 What it does not do: the reference is the readout the USS runs use now, so the screen asks
 whether a new setting changes what the rate measurement sees, not whether the reference
 itself is free of back-action. A low-duty check of the reference (a `relax_delay` series)

@@ -14,7 +14,7 @@ RFSoC readout chain ([RFSoC transmission](#rfsoc-transmission)).
 | `qicklab.twpa.set_pump` | Park the pump at one (frequency, power) and leave RF on, or switch it off. Measurement-free. |
 | `qicklab.twpa.flux_sweep` | Sweep the bias across the first flux period with the pump OFF; band-mean \|S21\| per point. Calibration only. |
 | `qicklab.twpa.pump_sweep` | 2-D pump (frequency × power) grid at fixed bias; band-mean gain per point against a pump-OFF reference taken at the start of each frequency row. |
-| `qicklab.twpa.gain_compare` | \|S21\| pump OFF vs ON across the signal band, interleaved; gain = ON − OFF (dB). A completed run leaves the pump ON at the ON point. |
+| `qicklab.twpa.gain_compare` | \|S21\| pump OFF vs ON across the signal band, interleaved; gain = ON − OFF (dB). Ends with the pump OFF, or with `LEAVE_PUMP_ON = True` parked ON after a completed run. |
 
 `set_bias` and `set_pump` are measurement-free: map |S21| vs bias with `flux_sweep` (or a
 separate transmission run, e.g. `CavitySpecFF`), and find the pump point with `pump_sweep`;
@@ -41,10 +41,10 @@ There is no pulse sequence. The bring-up order is:
 
 ```
 pump OFF ──▶ flux_sweep ──▶ set_bias ──▶ pump_sweep ──▶ gain_compare ──▶ set_pump --on
-             (once per      (0 → target,  (only if no    (pump left ON   (pump ON; needed
-              cooldown;      ≤ 300 nA/s)   operating      if it           after pump_sweep or
-              ends at 0 µA)                point; ends    completes)      an aborted
-                                           pump OFF)                      gain_compare)
+             (once per      (0 → target,  (only if no    (ends pump      (pump ON: always
+              cooldown;      ≤ 300 nA/s)   operating      OFF as          needed before
+              ends at 0 µA)                point; ends    committed)      qubit data)
+                                           pump OFF)
 ```
 
 Every script appends its end state to the [state log](#state-log); check its last line before
@@ -62,9 +62,10 @@ qubit measurements (bias at the operating point, pump ON).
    its output on), so it runs before `set_bias`, never after it.
 3. `pump_sweep` disables the pump RF on exit (success, exception or Ctrl-C); if that and
    `close()` both fail it warns and logs the pump state as unknown. `gain_compare`
-   does too on Ctrl-C or an exception; after a completed run it re-enables the ON point and
-   leaves the SynthHD port open, like `set_pump` (`LEAVE_PUMP_ON = True`; `--off`, or
-   `LEAVE_PUMP_ON = False`, switches the pump off instead).
+   does the same: `LEAVE_PUMP_ON = False` is committed (since 2026-11), so a completed run
+   ends with the pump **OFF** too, and `set_pump --on` must follow. With
+   `LEAVE_PUMP_ON = True` a completed run re-enables the ON point and leaves the SynthHD
+   port open, like `set_pump` (`--off` overrides).
 
 ## How to run
 
@@ -76,7 +77,7 @@ python -m qicklab.twpa.set_bias
 python -m qicklab.twpa.set_pump --on     # --on parks the pump ON; --off (the default) RF-disables
 python -m qicklab.twpa.flux_sweep
 python -m qicklab.twpa.pump_sweep
-python -m qicklab.twpa.gain_compare      # --off: switch the pump off after a completed run
+python -m qicklab.twpa.gain_compare      # ends pump OFF (LEAVE_PUMP_ON = False committed)
 python -m qicklab.twpa.pump_sweep --rfsoc  # any of the three: |S21| from the RFSoC (--pnax: PNA-X)
 ```
 
@@ -105,7 +106,9 @@ python -m qicklab.twpa.pump_sweep --rfsoc  # any of the three: |S21| from the RF
 - **gain_compare.** Set `PUMP_ON_FREQ_GHz` / `PUMP_ON_POWER_dBm` to the `pump_sweep` optimum for
   the signal band. "Pump OFF" disables RF on every listed channel; "pump ON" programs the ON
   point and enables RF. Bias must already be parked. On exit see step 3 of the bring-up order:
-  the pump stays ON at the ON point only after a completed run.
+  the pump stays ON at the ON point only with `LEAVE_PUMP_ON = True` and after a completed run.
+  If switching RF off before an OFF trace fails, the run stops: that trace would be taken with
+  the pump on and understate the gain (before 2026-12-21 it only printed a warning).
 - **pump_sweep, gain_compare bias readback.** Neither script writes to the YOKO. Each opens it
   once before the run, queries `:OUTP?`, `:SOUR:FUNC?` and `:SOUR:LEV?`, closes it, and stores
   `bias_uA`, `yoko_output_on`, `yoko_func` and `yoko_level` in the npz. A failed readback prints
@@ -157,8 +160,8 @@ differs. Each script's `TRANSMISSION_SOURCE` constant is `"pnax"` (committed) or
 | Bias hard limit in `set_bias` | 25 µA | Targets above it raise. |
 | Bias step period | 0.05 s | GPIB update interval while ramping (`STEP_PERIOD_S` in `set_bias`, passed as `dt` by `set_bias` and `flux_sweep`; `qicklab.hardware.yoko.STEP_PERIOD_S` is the library default of `ramp_current`); smaller = smoother, more bus traffic. |
 | YOKO current ranges | 1, 10, 100, 200 mA | Setpoints above the active range are **silently clipped**. The range is auto-picked from the target. |
-| Pump power ceiling | 0 dBm (`set_pump`, `gain_compare`); 20 dBm (`pump_sweep`) | Hard refusal above. |
-| Pump state after `gain_compare` | ON at the ON point after a completed run; OFF after Ctrl-C / an error | `LEAVE_PUMP_ON = True`; `--off` overrides. |
+| Pump power ceiling | 5 dBm (`set_pump`, `gain_compare`; 0 dBm until 2026-11); 20 dBm (`pump_sweep`) | Hard refusal above. |
+| Pump state after `gain_compare` | OFF | `LEAVE_PUMP_ON = False` committed. With True: ON at the ON point after a completed run, OFF after Ctrl-C / an error; `--off` overrides. |
 
 **Instruments.**
 
@@ -170,25 +173,26 @@ differs. Each script's `TRANSMISSION_SOURCE` constant is `"pnax"` (committed) or
 | RFSoC | `myqick` @ `192.168.0.103:8888` (Pyro4), used only with `TRANSMISSION_SOURCE = "rfsoc"` or `--rfsoc`; constants in `qicklab.twpa.rfsoc_s21`. |
 | Output | `<SAVE_DIR>/<%Y%m%d_%H%M%S>_<RUN_TAG>.npz/.png`. `flux_sweep` and `gain_compare` save the npz after each point; `pump_sweep` saves it once per pump-frequency row and once more on exit if a row was interrupted, atomically (`<npz>.tmp`, then rename); a failed write prints a warning and the sweep continues (the next row retries). If the rename fails after a complete write, the warning names `<npz>.tmp`, which is kept and holds the newest data. If the last save still fails on exit, the run ends with a `data NOT saved` warning instead of `Saved: <npz>`. Each save also (re)writes `<stem>_provenance.json` (code version, host, last bias ramp, start/end time; [architecture](../architecture.md#provenance)). Every script's `SAVE_DIR` is `TWPA_STATE_DIR` of `qicklab.twpa.common`, the one line to change per cooldown; 2026-10-29 cooldown: `V:/t1Team/Data/2026-10-29_BFC_cooldown/TWPA_calibration` (2026-10-01: `V:/t1Team/Data/2026-10-01_BFC_cooldown/TWPA_calibration`). |
 
-**Per-script settings** (legacy constants, CSTQ03 values).
+**Per-script settings.** The committed module constants on 2026-12-21 (the end of the
+2026-10-29 cooldown). They are edited at every bring-up, so check the module, which is what runs.
 
 | Script | Setting | Value |
 |---|---|---|
 | set_bias | `TARGET_CURRENT_uA` | 0 (committed). See findings for history. |
-| set_pump | `PUMP_SETTINGS` | ch1: 10.7165 GHz, −5.5 dBm |
+| set_pump | `PUMP_SETTINGS` | ch0: 10.6883 GHz, −5 dBm; ch1: 10.6693 GHz, −5 dBm (`--on` drives both; `gain_compare` and `pump_sweep` characterised ch0 alone, with ch1 off) |
 | set_pump | `DISABLE_PUMP` | True (committed): running it without `--on` only turns the pump off |
-| flux_sweep | bias grid | −25 → +25 µA, 51 points (1.0 µA spacing), 0.5 s settle |
-| flux_sweep | PNA-X | BAND 5–8 GHz, 201 points, IF BW 100 Hz, −25 dBm, 4 averages, 30 s timeout (CW mode: 7 GHz) |
-| pump_sweep | grid | 10.70–10.73 GHz × 401 points, −10 → 0 dBm × 21 points; settle 0.20 s (freq) / 0.05 s (power) |
-| pump_sweep | PNA-X | BAND 6–8 GHz, 21 points, IF BW 500 Hz, −25 dBm, 100 averages |
+| flux_sweep | bias grid | 0 → 25 µA, 26 points (1.0 µA spacing), 0.5 s settle |
+| flux_sweep | PNA-X | BAND 5–8 GHz, 201 points, IF BW 100 Hz, −25 dBm, 10 averages, 30 s timeout (CW mode: 7 GHz) |
+| pump_sweep | grid | 10.65–10.75 GHz × 10 points (11.1 MHz spacing: coarse), −10 → 5 dBm × 16 points; settle 0.20 s (freq) / 0.05 s (power) |
+| pump_sweep | PNA-X | BAND 6–8 GHz, 31 points, IF BW 500 Hz, −25 dBm, 20 averages |
 | pump_sweep | VISA timeout | 3 × (n_points / IF_BW × n_avg) + 5 s, floor 30 s |
-| gain_compare | pump ON | 10.7165 GHz, −5.5 dBm, channel [1] |
-| gain_compare | band | 2–10 GHz, 401 points, IF BW 1000 Hz, −25 dBm, 60 s timeout |
+| gain_compare | pump ON | 10.6883 GHz, −5 dBm, channel [0] |
+| gain_compare | band | 2–10 GHz, 1001 points, IF BW 1000 Hz, −25 dBm, 60 s timeout |
 | gain_compare | repeats | 10 OFF/ON pairs, 0.30 s settle after each pump toggle |
-| gain_compare | `LEAVE_PUMP_ON` | True: a completed run leaves the pump ON |
+| gain_compare | `LEAVE_PUMP_ON` | False: a completed run ends with the pump OFF |
 | flux_sweep, pump_sweep, gain_compare | `TRANSMISSION_SOURCE` | `"pnax"` (committed); `--rfsoc` / `--pnax` override |
 | flux_sweep | RFSoC | BAND 6.5–8 GHz, 31 points, gain 1000, 1000 reps × 1 round (CW mode: 7 GHz) |
-| pump_sweep | RFSoC | BAND 6.5–8 GHz, 16 points, gain 1000, 1000 reps × 1 round (CW mode: 7 GHz) |
+| pump_sweep | RFSoC | BAND 6–8 GHz, 31 points, gain 1000, 500 reps × 1 round (CW mode: 7 GHz) |
 | gain_compare | RFSoC | band 6.5–8 GHz, 61 points, gain 1000, 1000 reps × 1 round |
 | all | `TWPA_STATE_DIR` (`qicklab.twpa.common`), also every `SAVE_DIR` | `V:/t1Team/Data/2026-10-29_BFC_cooldown/TWPA_calibration` |
 
@@ -253,7 +257,7 @@ a script. QICK sessions do not read it yet (no `twpa_*` keys in the experiment c
   - The best point is the largest band-mean gain (`gain_band_dB`); the script also prints the
     band-min gain, the ripple and the ON / OFF band-mean |S21| there. CW mode: one signal
     point, so ripple = 0.
-  - The OFF reference is retaken every row (~90 s at the committed grid), so drift slower than a
+  - The OFF reference is retaken every row (~22 s at the committed grid), so drift slower than a
     row cancels in the gain. Drift within a row does not. Before this change the map was
     absolute ON |S21| with no reference, so a 10 h drift was indistinguishable from gain.
 - **gain_compare.**
@@ -284,7 +288,8 @@ a script. QICK sessions do not read it yet (no `twpa_*` keys in the experiment c
     above the ~11 µA guidance.
   - The committed target is 0.
 - **Pump operating-point history.**
-  - Current: ch1 10.7165 GHz / −5.5 dBm.
+  - Current (nucell, 2026-10-29 cooldown): ch0 10.6883 GHz / −5 dBm.
+  - Earlier: ch1 10.7165 GHz / −5.5 dBm.
   - Earlier: ch0 10.7831 GHz / −1.0 dBm.
   - Earlier ON point in gain_compare: 10.9187 GHz / −18 dBm.
 - **SynthHD behaviour** (verified against the installed `pywindfreak`):
@@ -299,10 +304,12 @@ a script. QICK sessions do not read it yet (no `twpa_*` keys in the experiment c
   power settle; per row add one pump-OFF reference (per measure + freq settle); total =
   n_total × per point + N_FREQ_POINTS × (per measure + 2 × freq settle). It excludes
   VISA/transfer/save overhead.
-- At the committed grid, `pump_sweep` is 401 × 21 = 8421 points at ~4.25 s each ≈ 10 h, plus
-  401 pump-OFF references (~4.4 s each, ≈ 29 min, ~5 %).
-- Saving once per row instead of after every point cuts the network-drive writes from
-  8421 × 2.8 MB ≈ 24 GB to 401 × ~3 MB ≈ 1.2 GB.
+- At the committed grid, `pump_sweep` is 10 × 16 = 160 points at ~1.3 s each ≈ 3.5 min, plus
+  10 pump-OFF references. The fine grid used earlier (10.70–10.73 GHz × 401, −10 → 0 dBm × 21,
+  21 signal points, 100 averages) was 8421 points at ~4.25 s ≈ 10 h, plus ≈ 29 min of
+  references.
+- Saving once per row instead of after every point cut the network-drive writes of that fine
+  grid from 8421 × 2.8 MB ≈ 24 GB to 401 × ~3 MB ≈ 1.2 GB.
 
 ## Known issues
 
@@ -319,11 +326,10 @@ a script. QICK sessions do not read it yet (no `twpa_*` keys in the experiment c
   **not enforced**.
 - Stale legacy text (removed from the code in the 2026-10 cleanup, kept here for the record):
   - the `flux_sweep` docstring referred to a "12 µA safety cap" that does not exist;
-  - it said "0 → ~25 µA, 0.5 µA spacing", but the configured grid is −25 → +25 µA at
-    1.0 µA;
+  - it said "0 → ~25 µA, 0.5 µA spacing"; the spacing is 1.0 µA;
   - `pump_sweep` comments described a 12.0–13.5 GHz, −25 → 0 dBm grid ("25 MHz spacing across
-    12.0–13.5 GHz (centered on ~12.7 GHz)", "0.5 dB spacing across -25 → 0 dBm"). The configured
-    grid is 10.70–10.73 GHz and −10 → 0 dBm.
+    12.0–13.5 GHz (centered on ~12.7 GHz)", "0.5 dB spacing across -25 → 0 dBm"), never the
+    configured one.
 - `flux_sweep`, `pump_sweep` and `gain_compare` open the PNA-X (and the YOKO) outside
   the `try` block. If the SynthHD connection fails, the PNA-X is left open.
 - `flux_sweep` uses a fixed VISA timeout. Raising the averages or points, or lowering
