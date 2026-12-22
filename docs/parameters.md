@@ -722,7 +722,7 @@ Recipe: `R.modified_ramsey(...)` (`qicklab.runs.recipes`, `help(R.modified_ramse
 | `use_pi_pulse` | `False` | flag | add an echo pi pulse in the middle of the Ramsey |  |
 | `flip_final_pi2` | `False` | flag | close with a +180 deg pi/2 (inverts the mapping) |  |
 | `symmetric_ramsey` | `True` | flag | drive at f_ge - df/2, midway between the branches | needs the upper branch f_ge |
-| `max_drive_bandwidth_ratio` | `1.4` | 1 | cap on branch detuning / pi/2 Rabi rate |  |
+| `max_drive_bandwidth_ratio` | `1.0` | 1 | cap on branch detuning / pi/2 Rabi rate |  |
 | `use_active_reset` | `True` | flag | measurement-based reset before each Ramsey |  |
 | `reset_cycles` | `1` | 1 | measure -> conditional pi rounds per reset |  |
 | `reset_ground_below_threshold` | `True` | flag | ground state lies below the I threshold | from the separator calibration |

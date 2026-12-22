@@ -31,7 +31,7 @@ Recipe: `R.modified_ramsey(...)` (`qicklab.runs.recipes`, `help(R.modified_ramse
 | `use_pi_pulse` | `False` | flag | add an echo pi pulse in the middle of the Ramsey |  |
 | `flip_final_pi2` | `False` | flag | close with a +180 deg pi/2 (inverts the mapping) |  |
 | `symmetric_ramsey` | `True` | flag | drive at f_ge - df/2, midway between the branches | needs the upper branch f_ge |
-| `max_drive_bandwidth_ratio` | `1.4` | 1 | cap on branch detuning / pi/2 Rabi rate |  |
+| `max_drive_bandwidth_ratio` | `1.0` | 1 | cap on branch detuning / pi/2 Rabi rate |  |
 | `use_active_reset` | `True` | flag | measurement-based reset before each Ramsey |  |
 | `reset_cycles` | `1` | 1 | measure -> conditional pi rounds per reset |  |
 | `reset_ground_below_threshold` | `True` | flag | ground state lies below the I threshold | from the separator calibration |
@@ -183,7 +183,8 @@ worst exactly when the doublet was best resolved.
   0.65 in the symmetric scheme, 0.94 / 0.86 / 0.68 in the standard one.
 - **Records saved before 2026-12-22 hold a ratio 1.42× larger.** The gate then assumed a std of σ
   (0.0997/σ), so its limits of 1.0 and 1.4 were 0.70 and 0.99 on the present scale. Multiply an
-  old `drive_bandwidth_ratio` by 0.704 to compare it.
+  old `drive_bandwidth_ratio` by 0.704 to compare it. `R.modified_ramsey`'s default limit was 1.4
+  until then and is 1.0 now: the same pulses pass (0.99 on the present scale).
 - Ratio > `max_drive_bandwidth_ratio` (default 1.0): the program raises, because the
   off-resonant branch is under-rotated and the mapping degrades.
 - Ratio between 0.2 and the limit: the program warns.
@@ -352,7 +353,7 @@ keys (`df`, `f_ge`, mapping probabilities) resolve from the device in qicklab.
 | `symmetric_ramsey` | True | bool | Drive at the midpoint, closing phase 90°. Code fallback False. |
 | `flip_final_pi2` | False | bool | +180° on the closing pi/2 (swaps the mapping). |
 | `use_pi_pulse` | False | bool | Hahn echo: null control only. |
-| `max_drive_bandwidth_ratio` | 1.4 | ratio | Ceiling on detuning / pi/2 Rabi. Code fallback 1.0. |
+| `max_drive_bandwidth_ratio` | 1.0 | ratio | Ceiling on detuning / pi/2 Rabi; above it the program raises (see [drive bandwidth](#drive-bandwidth-0142σ)). |
 | `mr_relax_delay` | 500.0 | µs | Wait after the final readout. ≥ 5·T1 (see findings). Code fallback 0. |
 | `mr_reps` → `reps` | 50000 | shots | Shots per record (one cycle). |
 | `num_cycles` | 1000 | count | Records per run. |

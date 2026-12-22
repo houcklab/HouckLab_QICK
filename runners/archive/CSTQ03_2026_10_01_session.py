@@ -34,6 +34,7 @@ _MODIFIED_RAMSEY = R.modified_ramsey(
     df=1,  # placeholder splitting [MHz]: CSTQ03 has no calibrated Qubit.parity
     f_ge=3754.5,  # Q2's centre, not a measured upper branch (device docstring)
     num_cycles=1000,
+    max_drive_bandwidth_ratio=1.4,  # the recipe default when this runner ran (1.0 since 2026-12-22)
     mapping_p_e_state0=0.1,
     mapping_p_e_state1=0.9,
     mapping_probabilities_calibrated=False,
