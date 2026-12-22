@@ -686,6 +686,7 @@ def _fake_zsp(recalibrated):
                 e_center=np.array([3.0, 4.0]),
                 normal=np.array([2.0, 2.0]),
                 midpoint=np.array([2.0, 3.0]),
+                probe_freq=6900.25,
             )
 
     return fn
@@ -758,6 +759,7 @@ def test_zero_span_step_writes_and_reuses_the_cache(fake_board, device, capsys):
     parity, separator = seen[-1]["ZSP_ParityFreqs_Cached"], seen[-1]["ZSP_Separator_Cached"]
     assert (parity["lower_peak_MHz"], parity["higher_peak_MHz"]) == (1.0, 2650.8)
     assert np.array_equal(separator["midpoint"], [2.0, 3.0])
+    assert separator["probe_freq"] == 6900.25  # the probe the axis holds at travels with it
     assert "[zsp cache]" in capsys.readouterr().out
 
     other = connect(Session(device, 4, 5))  # another readout qubit: not this cache

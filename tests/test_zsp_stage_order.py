@@ -402,6 +402,33 @@ def test_probe_move_re_derives_the_separator_there(monkeypatch, tmp_path):
     assert np.allclose(an["separator"]["normal"], SEP1["normal"])
 
 
+def test_cached_separator_is_refused_at_another_probe(monkeypatch, tmp_path):
+    """A run whose stage 1 moved the probe caches the axis it re-derived there. A later run
+    with recalibrate_separator=False reads out at the nominal probe, where that axis is
+    rotated: refuse before any acquisition instead of projecting on it."""
+    log = _install(monkeypatch, tmp_path)
+    first = _sep_params(recalibrate=True)
+    zs.run_zero_span_parity(_Ctx(tmp_path), first)
+    cache = first["ZSP_Separator_Cached"]
+    assert cache["probe_freq"] == pytest.approx(F_RES + 0.25)
+
+    log = _install(monkeypatch, tmp_path)
+    later = _params(ZSP_RecalibrateSeparator=False, ZSP_Separator_Cached=dict(cache))
+    with pytest.raises(RuntimeError, match="calibrated at probe"):
+        zs.run_zero_span_parity(_Ctx(tmp_path), later)
+    assert log == []
+
+    # a session whose readout sits at that probe may use it, and so may a cache without the
+    # key (written before it existed)
+    ctx = _Ctx(tmp_path)
+    ctx.resonator_frequency_center = F_RES + 0.25
+    zs.run_zero_span_parity(ctx, _params(**later | {"Validate_StaticContrast": False}))
+    assert _main(log)[2]["read_pulse_freq"] == pytest.approx(F_RES + 0.25)
+    cache.pop("probe_freq")
+    old = _params(ZSP_RecalibrateSeparator=False, ZSP_Separator_Cached=cache)
+    zs.run_zero_span_parity(_Ctx(tmp_path), old)
+
+
 def test_separator_is_calibrated_with_the_records_readout(monkeypatch, tmp_path):
     """drive={"pulse_gain", "res_phase"} apply to the record: both separator calibrations (the
     run's own, and the one at the stage-1 probe) must play them too, else the record is rotated

@@ -679,6 +679,8 @@ _ZSP_SUB = {
         "normal":   ("a.u.", "separator normal e - g", "None: measured when recalibrating"),
         "midpoint": ("a.u.", "separator midpoint (g + e) / 2",
                      "None: measured when recalibrating"),
+        "probe_freq": ("MHz", "readout frequency the separator was calibrated at; a cached run "
+                       "at another one raises", "None: unknown, not checked"),
     },
     "parity_spec": {
         "SpecSpan":        ("MHz", "half-width of the narrow spectroscopy", ""),

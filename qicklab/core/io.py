@@ -365,7 +365,7 @@ def zsp_cache_path(device, q):
 
 def read_zsp_cache(device, q):
     """The zero-span cache record of qubit q ({ZSP_ParityFreqs_Cached, ZSP_Separator_Cached,
-    qubit_readout, qubit_pulse, time, ...}), separator values as arrays; None if absent or unreadable.
+    qubit_readout, qubit_pulse, time, ...}), separator vectors as arrays; None if absent or unreadable.
     """
     path = zsp_cache_path(device, q)
     if not os.path.exists(path):
@@ -375,7 +375,7 @@ def read_zsp_cache(device, q):
             record = json.load(f)
         sep = record["ZSP_Separator_Cached"]
         record["ZSP_Separator_Cached"] = {
-            k: None if v is None else np.asarray(v, dtype=float) for k, v in sep.items()
+            k: np.asarray(v, dtype=float) if isinstance(v, list) else v for k, v in sep.items()
         }
         if not isinstance(record.get("ZSP_ParityFreqs_Cached"), dict):
             raise ValueError("no ZSP_ParityFreqs_Cached dict")

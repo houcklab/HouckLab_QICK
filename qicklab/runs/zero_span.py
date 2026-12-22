@@ -32,6 +32,11 @@ from qicklab.runs.zero_span_validation import (
 # the single-shot separation, not with the record length, so they are recipe-only heuristics.
 MODULATION_MIN_BLOCK_T = 5.0
 
+# A cached separator is used only if the record's nominal probe is this close to the probe it
+# was calibrated at. The g -> e axis turns by at most ~4 delta/kappa rad with probe detuning
+# delta: 0.08 rad (contrast x0.997) for 10 kHz at kappa = 0.5 MHz.
+SEPARATOR_PROBE_TOL_MHZ = 0.01
+
 
 def nearest_contrast_peak(
     s2,
@@ -299,6 +304,7 @@ def run_zero_span_parity(ctx, p):
         p["ZSP_Separator_Cached"]["e_center"] = sep["e_center"]
         p["ZSP_Separator_Cached"]["normal"] = sep["normal"]
         p["ZSP_Separator_Cached"]["midpoint"] = sep["midpoint"]
+        p["ZSP_Separator_Cached"]["probe_freq"] = float(ctx.resonator_frequency_center)
     elif p["ZSP_AnalysisParams"]["classifier_method"] in SEPARATOR_METHODS:
         # rule 7 (docs/experiments/zero_span_parity.md): cached fields must be shape (2,)
         for _k in ("g_center", "e_center", "normal", "midpoint"):
@@ -319,6 +325,18 @@ def run_zero_span_parity(ctx, p):
                     f"coordinate."
                 )
             p["ZSP_Separator_Cached"][_k] = _arr  # normalize to ndarray
+        # None: a hand-written cache, or one from before 2026-12-21
+        _cal_probe = p["ZSP_Separator_Cached"].get("probe_freq")
+        if (
+            _cal_probe is not None
+            and abs(float(_cal_probe) - ctx.resonator_frequency_center) > SEPARATOR_PROBE_TOL_MHZ
+        ):
+            raise RuntimeError(
+                f"[ZeroSpanParity §5.3 rule 7] the cached separator was calibrated at probe "
+                f"{float(_cal_probe):.4f} MHz, but this run reads out at "
+                f"{ctx.resonator_frequency_center:.4f} MHz, where the g -> e axis is rotated. "
+                f"Set ZSP_RecalibrateSeparator=True, or set the readout frequency to that probe."
+            )
 
     zsp_mode_params = (
         p["ZSP_StrobeParams"] if p["ZSP_RunMode"] == "strobe" else p["ZSP_DecimatedParams"]
@@ -443,6 +461,7 @@ def run_zero_span_parity(ctx, p):
                     )
                     for _k in ("g_center", "e_center", "normal", "midpoint"):
                         p["ZSP_Separator_Cached"][_k] = sep[_k]
+                    p["ZSP_Separator_Cached"]["probe_freq"] = _best
                     zsp_cfg["separator_probe_freq"] = _best
                 zsp_cfg["read_pulse_freq"] = _best
                 zsp_cfg["read_pulse_freq_source"] = "stage1_static_contrast"

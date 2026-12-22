@@ -1287,7 +1287,13 @@ ZSP_SUBDICTS = {  # legacy sub-dict -> defaults (legacy keys), the run's optiona
         "higher_peak_MHz": None,
         "which_to_park": "lower",
     },
-    "ZSP_Separator_Cached": {"g_center": None, "e_center": None, "normal": None, "midpoint": None},
+    "ZSP_Separator_Cached": {
+        "g_center": None,
+        "e_center": None,
+        "normal": None,
+        "midpoint": None,
+        "probe_freq": None,
+    },
     "ZSP_ParitySpec_params": {
         "SpecSpan": 1.0,
         "SpecNumPoints": 201,
