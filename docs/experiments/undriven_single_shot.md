@@ -283,12 +283,22 @@ ragged list) raises `TypeError` naming the key and nothing is written.
    - Centre = median.
    - Axis = the major principal axis, with its sign fixed so repeated runs project the
      same way.
-   - Fit 1- and 2-component Gaussian mixtures to the projection.
+   - Fit one and two Gaussians to the projection by maximum likelihood
+     (`qicklab.analysis.mixture.fit_two_gaussians`, within ~0.05 nat of the maximum),
+     with widths at most a factor 2 apart: both blobs carry the same readout noise, and without
+     the bound a record with more than two clouds is fitted by a narrow and a broad Gaussian.
    - `n_blobs = 2` only if BIC(2) < BIC(1) **and** the separation ≥
      `blob_min_separation_sigma` (in units of the mean component σ). The secondary
-     population is the weight of the minority component.
-   - A dead readout (zero spread) is caught before the fit, because sklearn's
-     `reg_covar` would otherwise return a plausible-looking fit.
+     population is the weight of the minority component. `separation_sigma` is 0 when BIC
+     prefers one Gaussian.
+   - A dead readout (zero spread) is caught before the fit.
+   - **Files written before 2026-12-21** used sklearn's `GaussianMixture`, whose default
+     tolerance stops before a minority blob below ~20 % has separated from the majority.
+     Their blob results are right for balanced blobs, but with an uneven occupation they can
+     read `n_blobs` 1 or a separation that is too small, and the rates in the file inherit it.
+     Example: Qcage Q1, 2026-11-24, 14:19:32 is stored as one blob (1.08 σ); its shots show two
+     blobs 4.6 σ apart with a 13 % minority. The raw shots are complete: refit with
+     `analyze_undriven_cloud(i_raw, q_raw)`, then `analyze_undriven_timeseries`.
 2. **Threshold.** The maximum-likelihood boundary between the two Gaussians. Even
    with equal widths, the ML boundary can lie outside [m0, m1] once the weight ratio
    w0/w1 > e^(sep²/2) (sep in σ).

@@ -251,6 +251,8 @@ in the CSTQ03 runner), not a key of its own.
 - **Parity analysis** (`qcw_parity_analysis`, when the blob gate passes):
   1. Readout self-calibrated from the record (`calibrate_readout_from_record`): a
      two-Gaussian mixture of the shots themselves, the more populated cloud taken as g.
+     Records analyzed before 2026-12-21 used an unconverged fit that overestimates `w_e`
+     and underestimates the separation when the e cloud holds less than ~20 % of the shots.
      The shots are raw accumulator sums, so a SingleShot calibration in normalised units
      does not apply, and no calibration acquisition is added. The mixture weight `w_e`
      is the record's mean P(e).

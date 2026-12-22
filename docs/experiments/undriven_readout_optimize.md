@@ -166,9 +166,12 @@ and compare `blob_sigma_iq` / `across_sigma_iq` with a file from before the drop
 
 Per acquisition, `score_uss_point` (`qicklab.analysis.uss_readout`):
 
-- **Separation** (`sep_sigma`): gated two-Gaussian fit as above. A fit to a single
-  unresolved blob still returns ~1.5 σ, so values below ~1.5 mean "not resolved", not
-  a small real split.
+- **Separation** (`sep_sigma`): gated two-Gaussian fit as above, 0 when one Gaussian
+  describes the shots (BIC). Below ~2 σ the fitted separation and minority weight trade off
+  against each other, so read such a point as "not resolved". Maps recorded before
+  2026-12-21 used an unconverged fit that returned ~1.5 σ for one blob and missed minority
+  blobs below ~20 %
+  ([undriven_single_shot](undriven_single_shot.md#analysis)).
 - **Standard error** (`sep_err`): the record is cut into 4 contiguous blocks and each is
   fitted on its own; the error is their standard deviation / 2. It includes the drift
   within the record.
@@ -193,7 +196,7 @@ passes when all three hold:
 
 | check | rule | catches |
 |---|---|---|
-| resolved | `sep_sigma` ≥ 2.0 | a fit to one blob (~1.5 σ) returns a weight near 0.5 whatever the occupation, so it cannot show one |
+| resolved | `sep_sigma` ≥ 2.0 | below it the fitted weight is not a measurement of the occupation |
 | occupation | \|`w_minor` − reference's\| ≤ 0.10 | a readout that pumps one parity state (the minority-blob weight) |
 | slow correlation | `slow_fraction` ≥ 2/3 × reference's | faster switching, or more readout-induced \|e⟩ (both shorten the correlation) |
 

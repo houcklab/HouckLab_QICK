@@ -22,7 +22,7 @@ import time
 
 import numpy as np
 
-from qicklab.analysis.telegraph_trace import fit_two_blobs_1d
+from qicklab.analysis.mixture import fit_two_gaussians
 
 RATE_GRID_HZ = np.geomspace(20.0, 20_000.0, 32)
 BURST_WINDOWS_BINS = (1, 3, 10, 30)
@@ -509,13 +509,18 @@ class LiveRateEstimator:
         prev = self.model or self.warm
         center, axis = cloud_axis(i, q, None if prev is None else prev["axis"])
         proj = (i - center[0]) * axis[0] + (q - center[1]) * axis[1]
-        blobs = fit_two_blobs_1d(proj)
-        if blobs is None or not np.all(blobs[1] > 0):
+        blobs = fit_two_gaussians(proj)
+        if blobs is None:
             self.status = f"calibration failed on reps {a}..{b}: no two-blob fit"
             if self.model is None:
                 self._failed_until = b
             return  # with a model: keep it, retry at the next schedule
-        mu, sd, _w = blobs
+        mu, sd = blobs["means"], blobs["sigmas"]
+        if not blobs["two_blobs"]:
+            # The histogram alone shows one blob, but the HMM also uses the correlation from shot to
+            # shot: start it from an even split of the cloud.
+            mu = np.mean(proj) + np.array([-0.75, 0.75]) * np.std(proj)
+            sd = np.full(2, np.sqrt(1 - 0.75**2) * np.std(proj))
         mid, sg = float(np.mean(mu)), float(np.mean(sd))
         z = (proj - mid) / sg
         init = dict(mu=(mu - mid) / sg, sig=sd / sg)

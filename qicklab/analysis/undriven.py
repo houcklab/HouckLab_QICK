@@ -5,14 +5,15 @@ import math
 import numpy as np
 
 from qicklab.analysis.hmm import fit_two_state_hmm
+from qicklab.analysis.mixture import fit_two_gaussians, upper_blob_probability
 from qicklab.analysis.rates import autocorrelation_rate_us, rate_vs_bin_size_us
 
 
-def analyze_undriven_cloud(i_shots, q_shots, min_separation_sigma=2.0, random_state=0):
+def analyze_undriven_cloud(i_shots, q_shots, min_separation_sigma=2.0):
     """Cloud stats + 1- vs 2-Gaussian BIC test on the principal-axis projection.
 
     n_blobs is 2 only if BIC prefers it AND separation >= min_separation_sigma;
-    0 if the fit failed.
+    0 if the fit failed. separation_sigma is 0 when BIC prefers one Gaussian.
     """
     iq = np.column_stack(
         [np.asarray(i_shots, dtype=float).ravel(), np.asarray(q_shots, dtype=float).ravel()]
@@ -65,8 +66,7 @@ def analyze_undriven_cloud(i_shots, q_shots, min_separation_sigma=2.0, random_st
     out["sigma_across_axis"] = float(np.sqrt(max(eigvals[1], 0.0)))
 
     if np.std(proj) <= 0:
-        # sklearn's reg_covar would floor the variance and return a
-        # plausible-looking fit on a dead readout, so bail out first.
+        # a dead readout: say so instead of reporting a failed fit
         print(
             "[UndrivenSingleShot] zero spread in the IQ cloud - check that the "
             "readout tone is actually reaching the ADC."
@@ -81,36 +81,21 @@ def analyze_undriven_cloud(i_shots, q_shots, min_separation_sigma=2.0, random_st
         return out
 
     try:
-        from sklearn.mixture import GaussianMixture
+        fit = fit_two_gaussians(proj)
+        if fit is None:
+            raise ValueError(f"{n_shots} shots are too few")
+        out["bic_1"] = fit["bic_1"]
+        out["bic_2"] = fit["bic_2"]
 
-        x = proj.reshape(-1, 1)
-        gm1 = GaussianMixture(n_components=1, random_state=random_state).fit(x)
-        gm2 = GaussianMixture(n_components=2, random_state=random_state, n_init=5).fit(x)
-        bic1 = float(gm1.bic(x))
-        bic2 = float(gm2.bic(x))
-        out["bic_1"] = bic1
-        out["bic_2"] = bic2
-
-        means2 = gm2.means_.ravel()
-        sigmas2 = np.sqrt(gm2.covariances_.ravel())
-        weights2 = gm2.weights_.ravel()
-        # order by projection so component 0 is always the same side
-        order2 = np.argsort(means2)
-        means2, sigmas2, weights2 = means2[order2], sigmas2[order2], weights2[order2]
-
-        mean_sigma = float(np.mean(sigmas2))
-        separation = float(abs(means2[1] - means2[0]))
-        separation_sigma = separation / mean_sigma if mean_sigma > 0 else np.inf
+        # sorted by projection, so component 0 is always the same side
+        means2, sigmas2, weights2 = fit["means"], fit["sigmas"], fit["weights"]
+        separation_sigma = (
+            float((means2[1] - means2[0]) / np.mean(sigmas2)) if fit["two_blobs"] else 0.0
+        )
         out["separation_sigma"] = separation_sigma
 
-        two_blobs = (bic2 < bic1) and (separation_sigma >= min_separation_sigma)
-
-        if two_blobs:
-            labels2 = gm2.predict(x)
-            # remap predict()'s component ids onto the sorted ordering
-            remap = np.empty(2, dtype=int)
-            remap[order2] = np.arange(2)
-            labels = remap[labels2]
+        if fit["two_blobs"] and separation_sigma >= min_separation_sigma:
+            labels = (upper_blob_probability(proj, means2, sigmas2, weights2) > 0.5).astype(int)
             minor = int(np.argmin(weights2))  # minority component = "secondary"
             out["n_blobs"] = 2
             out["blob_weights"] = weights2
@@ -120,8 +105,8 @@ def analyze_undriven_cloud(i_shots, q_shots, min_separation_sigma=2.0, random_st
             out["secondary_population"] = float(weights2[minor])
             out["labels"] = labels
         else:
-            mean1 = float(gm1.means_.ravel()[0])
-            sigma1 = float(np.sqrt(gm1.covariances_.ravel()[0]))
+            mean1 = float(np.mean(proj))
+            sigma1 = float(np.std(proj))
             out["n_blobs"] = 1
             out["blob_weights"] = np.array([1.0, 0.0])
             out["blob_means_proj"] = np.array([mean1, np.nan])

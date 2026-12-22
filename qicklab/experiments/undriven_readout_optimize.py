@@ -336,10 +336,12 @@ class UndrivenReadoutOptimize(ExperimentClass):
         ref_err = interpolate_reference(
             g["t_s"], g["segment"], d["ref_t_s"], d["ref_sep_err"], d["ref_segment"]
         )
+        ref = np.where(ref > 0, ref, np.nan)  # 0: the reference showed one blob
         with np.errstate(divide="ignore", invalid="ignore"):
             ratio = g["sep_sigma"] / ref
             rel = np.hypot(
-                np.nan_to_num(g["sep_err"] / g["sep_sigma"]), np.nan_to_num(ref_err / ref)
+                np.nan_to_num(g["sep_err"] / g["sep_sigma"], posinf=0.0),
+                np.nan_to_num(ref_err / ref),
             )
         relative = bool(np.any(np.isfinite(ratio)))
         objective = ratio if relative else g["sep_sigma"]

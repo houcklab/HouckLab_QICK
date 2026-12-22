@@ -6,6 +6,7 @@ from scipy import stats
 
 from qicklab.analysis.dwell import dwell_time_statistics
 from qicklab.analysis.fitting import estimate_noise_floor
+from qicklab.analysis.mixture import fit_two_gaussians
 from qicklab.analysis.zero_span import _bin_iq_time, classify_parity_trace
 
 
@@ -231,8 +232,10 @@ def contrast_from_sweeps(
 def projected_histogram_snr(scores, bins="auto"):
     """Two-Gaussian fit of V(t) with conservative, BIC-based bimodality.
 
-    A 2-component GMM almost always 'finds' two peaks, so is_bimodal requires
-    delta_bic>0 AND separation_snr>1.5 AND both weights in (0.1, 0.9).
+    A two-Gaussian fit almost always 'finds' two peaks, so is_bimodal requires
+    delta_bic>0 AND separation_snr>1.5 AND both weights in (0.1, 0.9). With delta_bic<0
+    one Gaussian describes the scores and the fitted centers, weights and separation_snr
+    are arbitrary.
     """
     scores = np.asarray(scores, dtype=float).ravel()
     out = {
@@ -248,20 +251,11 @@ def projected_histogram_snr(scores, bins="auto"):
         "hist": np.zeros(0),
         "bin_edges": np.zeros(0),
     }
-    if scores.size < 10:
+    fit = fit_two_gaussians(scores)
+    if fit is None:
         return out
-    from sklearn.mixture import GaussianMixture
-
-    x = scores.reshape(-1, 1)
-    g1 = GaussianMixture(n_components=1, random_state=0).fit(x)
-    g2 = GaussianMixture(n_components=2, random_state=0).fit(x)
-    bic_1 = float(g1.bic(x))
-    bic_2 = float(g2.bic(x))
-    means = g2.means_.ravel()
-    sigmas = np.sqrt(g2.covariances_.ravel())
-    weights = g2.weights_.ravel()
-    order = np.argsort(means)
-    centers, sig, w = means[order], sigmas[order], weights[order]
+    bic_1, bic_2 = fit["bic_1"], fit["bic_2"]
+    centers, sig, w = fit["means"], fit["sigmas"], fit["weights"]
     denom = np.sqrt(0.5 * (sig[0] ** 2 + sig[1] ** 2))
     sep = float(abs(centers[1] - centers[0]) / denom) if denom > 0 else 0.0
     # Bhattacharyya coefficient (two gaussians) as overlap

@@ -17,6 +17,8 @@ from matplotlib import font_manager, patheffects
 from matplotlib.colors import LinearSegmentedColormap
 from scipy.signal import welch
 
+from qicklab.analysis.mixture import fit_two_gaussians
+
 N_PHASE = 40
 
 
@@ -106,26 +108,28 @@ def readout_dropout_gate(
     return out
 
 
-def fit_two_blobs_1d(x, max_points=100_000, random_state=0):
-    """Two-Gaussian fit of a projection: (means, sigmas, weights) sorted by mean, or None."""
-    x = np.asarray(x, dtype=float).ravel()
-    x = x[np.isfinite(x)]
-    if x.size < 20 or np.std(x) <= 0:
-        return None
-    from sklearn.mixture import GaussianMixture
+def fit_two_blobs_1d(x):
+    """Two-blob description of a projection: (means, sigmas, weights) sorted by mean, or None.
 
-    sub = x[:: max(1, x.size // max_points)].reshape(-1, 1)
-    g = GaussianMixture(2, random_state=random_state).fit(sub)
-    mu, sd, w = g.means_.ravel(), np.sqrt(g.covariances_.ravel()), g.weights_.ravel()
-    o = np.argsort(mu)
-    return mu[o], sd[o], w[o]
+    When one Gaussian describes x (BIC, fit_two_gaussians) both blobs are that Gaussian and the
+    weights are (1, 0), so the separation reads 0. None: too few samples or zero spread.
+    """
+    fit = fit_two_gaussians(x)
+    if fit is None:
+        return None
+    if fit["two_blobs"]:
+        return fit["means"], fit["sigmas"], fit["weights"]
+    x = np.asarray(x, dtype=float)
+    x = x[np.isfinite(x)]
+    return np.full(2, np.mean(x)), np.full(2, np.std(x)), np.array([1.0, 0.0])
 
 
 def trace_point_quality(i_shots, q_shots, t_us, max_shots=1_000_000, **gate_kw):
     """Gate, re-fit the IQ axis on the kept shots and score the point for a showcase trace.
 
     Uses the first `max_shots` shots. score = separation_sigma * 4 * w0 * w1 (separation in
-    units of the mean blob sigma, as analyze_undriven_cloud; weighted by population balance).
+    units of the mean blob sigma, as analyze_undriven_cloud; weighted by population balance);
+    both are 0 when one Gaussian describes the projection.
     Returns a dict with the arrays the figure needs (i, q, t_us, keep, center, axis, z) and the
     scalars (separation_sigma, weights, means_z, sigmas_z, score, gate diagnostics);
     z = (projection - proj_mid) / proj_sigma, the projection measured from `center` along `axis`.
@@ -214,7 +218,7 @@ def pick_trace_window(
     Ramsey record, whose average hops between two mixtures of g and e, not between the blobs).
     Returns dict(start, n_shots, smooth_shots, smoothed, levels, levels_separation) with start
     None if no window fits; levels_separation is the level gap over the mean level width (NaN
-    when the levels are the blob means).
+    when the levels are the blob means, which they stay when the average shows one level).
     """
     t = np.asarray(t_us, dtype=float)
     z = np.asarray(z, dtype=float)
@@ -236,11 +240,14 @@ def pick_trace_window(
     zs = np.convolve(zf, np.ones(k) / k, mode="same")
     out.update(n_shots=w, smooth_shots=k, smoothed=zs)
     if fit_levels:
-        fit = fit_two_blobs_1d(zs[keep][k:-k] if keep.sum() > 2 * k + 20 else zs[keep])
-        if fit is not None and np.mean(fit[1]) > 0:
+        # one sample per averaging length: neighbors share shots, and the one- vs two-level
+        # test counts its samples as independent
+        fit = fit_two_gaussians((zs[keep][k:-k] if keep.sum() > 2 * k + 20 else zs[keep])[::k])
+        if fit is not None and fit["two_blobs"]:
+            lo, hi = fit["means"]
             out.update(
-                levels=(float(fit[0][0]), float(fit[0][1])),
-                levels_separation=float((fit[0][1] - fit[0][0]) / np.mean(fit[1])),
+                levels=(float(lo), float(hi)),
+                levels_separation=float((hi - lo) / np.mean(fit["sigmas"])),
             )
     if w < 2 or z.size <= w:
         return out

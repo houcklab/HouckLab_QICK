@@ -13,6 +13,7 @@ slow correlation, resolved blobs.
 
 import numpy as np
 
+from qicklab.analysis.mixture import RESOLVED_SIGMA
 from qicklab.analysis.telegraph_trace import fit_two_blobs_1d, trace_point_quality
 
 # slow_fraction lag: long against the qubit's thermal |e> excursions (T1 ~0.2 ms on nucell, so
@@ -31,9 +32,9 @@ N_BLOCKS = 4
 # Statistical scatter of w_minor is ~0.03 at 20k shots and ~0.015 at 100k (350 Hz telegraph).
 BACKACTION_W_MINOR_TOL = 0.10
 BACKACTION_SLOW_RATIO_MIN = 2.0 / 3.0
-# The blob weights mean something only for resolved blobs: a two-blob fit to one blob returns ~1.5
-# sigma and a weight near 0.5 whatever the occupation, so such a point cannot pass the screen.
-BACKACTION_MIN_SEP_SIGMA = 2.0
+# The blob weights mean something only for resolved blobs: below ~2 sigma the fitted weight and
+# separation trade off against each other, so such a point cannot pass the screen.
+BACKACTION_MIN_SEP_SIGMA = RESOLVED_SIGMA
 
 # the float entries of score_uss_point's dict, in a fixed order (the optimizer's map names)
 POINT_SCALARS = (
@@ -103,7 +104,7 @@ def score_uss_point(i_shots, q_shots, t_us, n_blocks=N_BLOCKS, lag_us=PARITY_LAG
     """Readout quality of one undriven record (all shots used); never raises.
 
     Returns a dict of floats (NaN where undefined): sep_sigma (gated two-blob separation in mean
-    blob sigma, trace_point_quality's), sep_err (block standard error), balance (4 w0 w1), score
+    blob sigma, trace_point_quality's; 0 when one Gaussian describes the cloud), sep_err (block standard error), balance (4 w0 w1), score
     (sep_sigma x balance, the charge-tracking score), w_minor (smaller blob weight), spacing_iq
     and blob_sigma_iq (blob spacing and mean blob width along the blob axis, IQ units),
     across_sigma_iq (spread across the axis: the noise floor), center_i / center_q (median IQ of

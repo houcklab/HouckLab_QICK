@@ -1193,7 +1193,7 @@ class UndrivenSingleShot(ExperimentClass):
         elif res["n_blobs"] == 1:
             print(
                 f"    single blob (BIC 1-comp={res['bic_1']:.1f} vs "
-                f"2-comp={res['bic_2']:.1f}, best 2-comp separation="
+                f"2-comp={res['bic_2']:.1f}, separation="
                 f"{res['separation_sigma']:.2f} sigma < "
                 f"{min_sep} sigma threshold)"
             )

@@ -12,6 +12,7 @@ import scipy.special
 from sklearn.cluster import KMeans
 
 from qicklab.analysis.iq import rotate_data
+from qicklab.analysis.mixture import fit_two_gaussians, upper_blob_probability
 
 # labelled_overlap_error keeps the minority (prep-error) components only when they raise the
 # joint log-likelihood by at least this much (2 Delta lnL) over the same fit with w_g = w_e = 0.
@@ -653,9 +654,27 @@ def calibrate_readout_from_record(I, Q, random_state=0):
     if pts.shape[0] < 10:
         raise ValueError(f"need >= 10 finite shots to self-calibrate, got {pts.shape[0]}")
 
-    gm = GaussianMixture(
-        n_components=2, covariance_type="full", random_state=random_state, n_init=5
-    ).fit(pts)
+    # The default tolerance (1e-3 nats of mean log-likelihood per iteration) ends the fit while a
+    # small e cloud is still merged into g (analysis/mixture.py), so start from the converged fit
+    # along the long axis of the cloud and iterate until the gain per iteration is ~0.01 nat in total.
+    # One blob has nothing to converge to: sklearn's defaults, or it would take minutes.
+    centered = pts - pts.mean(axis=0)
+    along = centered @ np.linalg.eigh(np.cov(pts, rowvar=False))[1][:, -1]
+    start = {"random_state": random_state, "n_init": 5}
+    fit = fit_two_gaussians(along)
+    if fit is not None and fit["two_blobs"]:
+        p_upper = upper_blob_probability(along, fit["means"], fit["sigmas"], fit["weights"])
+        resp = np.column_stack([1.0 - p_upper, p_upper])
+        start = {
+            "weights_init": resp.mean(axis=0),
+            "means_init": np.array([np.average(pts, axis=0, weights=r) for r in resp.T]),
+            "precisions_init": np.array(
+                [np.linalg.inv(np.cov(pts, rowvar=False, aweights=r)) for r in resp.T]
+            ),
+            "tol": 0.01 / pts.shape[0],
+            "max_iter": 500,
+        }
+    gm = GaussianMixture(n_components=2, covariance_type="full", **start).fit(pts)
     g_idx = int(np.argmax(gm.weights_))
     e_idx = 1 - g_idx
     g_center, e_center = gm.means_[g_idx], gm.means_[e_idx]

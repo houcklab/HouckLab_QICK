@@ -47,7 +47,6 @@ _TRACE_SMOOTH_US = 250.0
 _TRACE_MIN_SMOOTH_SHOTS = 12
 _TRACE_MAX_SHOTS = 1_000_000
 # the moving average's two fitted levels are drawn only this many level widths apart or more
-# (a two-Gaussian fit of one level still finds ~1.5)
 _TRACE_LEVELS_MIN_SEPARATION = 2.5
 
 
