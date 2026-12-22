@@ -79,6 +79,7 @@ recommendation = argmax of the 3x3-smoothed relative map over the points that ar
                  parity-like AND pass the back-action screen (none: no recommendation)
 [charge scan at the recommendation]             -> park
 recommendation, reference, recommendation       # confirm_shots each (A/B/A)
+    screen and switching rate as the reference's? # no: no device-file line
 yoko back to the bias the step started at (also on error or Ctrl-C)
 ```
 
@@ -101,8 +102,9 @@ PLAN = [R.undriven_readout_optimize(freq_span=1.2, freq_pts=25, gain_start=500,
 
 - **Time.** Each acquisition takes `shots` × shot period plus ~1 s (compile, load and
   scoring). With the defaults (6 gains × 21 frequencies, references every 8 points, a
-  16-bias charge grid with 1 s settles, 1M-shot confirm) it is about 16 minutes. After the
-  first point the step prints its own estimate.
+  16-bias charge grid with 1 s settles, 1M-shot confirm) it is about 16 minutes, plus 1 to 2
+  minutes for the rate fits of the confirm. After the first point the step prints its own
+  estimate (acquisitions only).
 - **The charge grid must cover at least one 2e period** (7.8 mV on nucell), so it always
   contains the best bias however far the offset charge has moved.
 - **relax_delay** sets the shot period, as in USS. Use the USS value (20 µs): the separation
@@ -128,6 +130,8 @@ confirm at 3.000 mV: recommendation 3.85 / 3.87 sigma vs reference 2.54 sigma (x
 blob spacing x1.54, blob width x1.01
 confirm back-action: minority weight 0.49 / 0.48 vs reference 0.50, slow fraction
     0.74 / 0.75 vs 0.74: passes the screen
+confirm switching rate (parity x blob HMM): 385 +/- 7 / 392 +/- 3 Hz vs reference
+    372 +/- 7 Hz (x1.04 +/- 0.02): passes (within x1.3 either way)
 ```
 
 Two answers, for two uses. The **recommendation** is the readout to put in the device file
@@ -141,7 +145,10 @@ line; nothing falls back to the unscreened points.
 
 The confirm is the number to trust. It compares the two settings back to back at the same
 charge park, so the drift is not in it, and its back-action line repeats the screen on those
-three records. The figure (`.png`) has six panels:
+three records. Its last line compares the [switching rates](#switching-rate-check) themselves.
+The device-file line is printed only when both pass and the separation improved; otherwise the
+summary says REJECTED or NOT CONFIRMED and why, and the sweep optimum stays in the saved data.
+The figure (`.png`) has six panels:
 
 | Panel | Shows |
 |---|---|
@@ -208,14 +215,40 @@ argmax over the points that are parity-like and pass; the contrast optimum ignor
 
 What it cannot see: the slow-correlation check passes any rate increase below ~400 Hz each
 way, however slow the reference (e^(−2Δγ · 500 µs) ≥ 2/3), so 20 → 400 Hz and 350 → 700 Hz both
-pass. The occupation check compares the *minority* weights, so an inverted occupation (0.35 → 0.65
-of the same state) passes too. Before relying on a new readout, compare its rate and occupation
-with the reference's directly.
+pass. It is a quick test for a map of 100k-shot points; the confirm compares the rates (next
+section). The occupation check compares the *minority* weights, so an inverted occupation
+(0.35 → 0.65 of the same state) passes both: the blobs do not say which parity state is which at
+another readout setting.
 
 What it does not do: the reference is the readout the USS runs use now, so the screen asks
 whether a new setting changes what the rate measurement sees, not whether the reference
 itself is free of back-action. A low-duty check of the reference (a `relax_delay` series)
 is a separate measurement.
+
+### Switching-rate check
+
+The confirm fits the parity switching rate of each of its three records and compares them
+(`uss_readout.parity_rate`, `rate_change`):
+
+- **Rate**: the parity × blob HMM of the [live-rate monitor](undriven_single_shot.md): a slow
+  parity state and, within each, fast blob flips from thermal |e⟩. The two-state `hmm_*` rate of a
+  USS record counts those flips as switches (1.4-2.1 kHz against ~400 Hz on the nucell records), so
+  it is not used here. The rate is the mean of the two directions, fitted separately in 4 stretches
+  of the record (up to 100k shots each); their scatter gives the standard error.
+- **Rule**: mean rate at the recommendation / rate at the reference between 1/1.3 and 1.3
+  (`RATE_RATIO_MAX`), with that ratio known to 15 % (`RATE_RATIO_ERR_MAX`). A slower rate fails too:
+  either way the new readout does not measure what the reference measures.
+- **Verdict** `same`, `changed` or `unknown`. `unknown` (one blob, a failed fit, too few shots, or a
+  reference above 1 kHz, `RATE_MAX_HZ`: fast |e⟩ flips, not parity) withholds the device-file line as
+  well: a comparison that could not be made is not a pass. On a qubit whose present readout does not
+  show the parity blobs (Qcage Q2 and Q4 to Q6 in 2026-11), the step therefore gives no device-file
+  line; put a readout that shows them in the device file first and run it again.
+
+The 1.3 is a choice, not a fitted level. In simulated A/B/A runs at 1M shots (20 to 350 Hz, with and
+without 5 % |e⟩, reference 1.5 to 2.5 σ, new setting 4 σ) equal rates gave ratios of 0.93 to 1.09, and
+changes of ×0.6, ×1.5 and ×2 were all caught, while the screen above passed every one of them. On the
+recorded optimizer runs of 2026-11, all four of nucell Q1 give ×0.91 to ×1.09; Qcage Q1 gives ×1.11
+and ×1.40, Qcage Q3 ×1.55 and ×1.15, at a new gain of 3500 against 1500.
 
 Map summary: the relative map (or the raw separation when no reference fit succeeded) is
 smoothed with the 3 × 3 NaN-aware box filter of [readout_optimize](readout_optimize.md#analysis)
@@ -245,7 +278,8 @@ The saved cfg is the reference's (`pulse_freq`, `pulse_gain` of the device).
 | `best_freq`, `best_gain`, `best_objective`, `best_objective_err`, `best_objective_smooth`, `best_sep_sigma`, `median_objective_err` | scalars | the recommendation (NaN: none) |
 | `contrast_best_freq`, `contrast_best_gain`, `contrast_best_objective`, `contrast_best_objective_err`, `contrast_best_sep_sigma` | scalars | the contrast optimum (parity-like, not screened) |
 | `n_charge_scans`, `chg<n>_<x>` | scalar, (V,) | per charge scan: `label`, `freq`, `gain`, `voltages`, `best_index`, `best_v` and `sep_sigma sep_err score w_minor slow_fraction spacing_iq blob_sigma_iq t_s` per bias |
-| `confirm_done`, `confirm_new_<x>`, `confirm_ref_<x>`, `confirm_gain_factor` | flag, (2,), scalar, scalar | the A/B/A confirm, x in `sep_sigma sep_err spacing_iq blob_sigma_iq across_sigma_iq voltage w_minor slow_fraction` |
+| `confirm_done`, `confirm_new_<x>`, `confirm_ref_<x>`, `confirm_gain_factor` | flag, (2,), scalar, scalar | the A/B/A confirm, x in `sep_sigma sep_err spacing_iq blob_sigma_iq across_sigma_iq voltage w_minor slow_fraction rate_hz rate_err_hz rate_lo_hz rate_hi_hz` (rates in Hz: mean, its standard error, slower and faster direction; NaN: no fit) |
+| `confirm_rate_ratio`, `confirm_rate_ratio_err`, `confirm_rate_ratio_max`, `confirm_rate_verdict` | scalars, text | the [switching-rate check](#switching-rate-check): new / reference rate, its standard error, the limit used, `same` / `changed` / `unknown` |
 | `point_order`, `n_points_done` | (G·F,), scalar | flat index `g * F + f` in measured order; points finished |
 | `shots_<tag>_i`, `shots_<tag>_q` | (shots,) float32 | raw shots (`save_shots`); tag `g<r>_f<c>`, `ref<n>`, `chg<n>_v<k>`, `confirm_new_1`, `confirm_ref`, `confirm_new_2` |
 
@@ -269,3 +303,5 @@ re-raises; the yoko returns to the start bias either way.
   tolerances (0.10 in weight, 2/3 in slow fraction) are fixed module constants, not fitted
   significance levels. Files saved before 2026-11-29 have no screen and may carry a
   `parity_mask_used` flag instead (False: the recommendation then used every point).
+- Files saved before 2026-12-22 have no switching-rate check (no `confirm_*rate*` keys): their
+  printed device-file line only means that the screen passed.

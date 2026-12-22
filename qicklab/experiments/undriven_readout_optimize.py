@@ -10,8 +10,10 @@ park, the charge scan runs again. The recommendation is the argmax of the 3x3-sm
 map over the points that are parity-like (slow_fraction) and pass the back-action screen (minority
 weight and slow fraction as the reference sees them, uss_readout.backaction_ok); with none, there
 is no recommendation, and the unscreened contrast optimum is reported beside it for information.
-A charge scan at the recommendation and an A/B/A comparison with the reference close the run.
-Nothing is written back. docs/experiments/undriven_readout_optimize.md
+A charge scan at the recommendation and an A/B/A comparison with the reference close the run; the
+comparison repeats the screen and also compares the fitted switching rates (uss_readout.parity_rate,
+rate_change); unless both pass, no device-file line is printed. Nothing is written back.
+docs/experiments/undriven_readout_optimize.md
 """
 
 import time
@@ -26,11 +28,16 @@ from qicklab.analysis.uss_readout import (
     BACKACTION_W_MINOR_TOL,
     PARITY_LIKE_MIN,
     POINT_SCALARS,
+    RATE_MAX_HZ,
+    RATE_RATIO_MAX,
+    RATE_SCALARS,
     backaction_ok,
     interpolate_reference,
     interpolate_reference_separation,
+    parity_rate,
     parity_split_lost,
     park_rank,
+    rate_change,
     score_uss_point,
 )
 from qicklab.core.acquisition import acquire_with_retry
@@ -164,6 +171,7 @@ class UndrivenReadoutOptimize(ExperimentClass):
         )
         if self.plan["save_shots"]:
             self._shots[tag] = (i.astype(np.float32), q.astype(np.float32))
+        self._last_iq = (i, q)
         return res
 
     def _charge_scan(self, freq, gain, label):
@@ -300,7 +308,8 @@ class UndrivenReadoutOptimize(ExperimentClass):
         return self.data
 
     def _confirm_stage(self, payload):
-        """Charge scan at the recommendation, then new / reference / new with confirm_shots."""
+        """Charge scan at the recommendation, then new / reference / new with confirm_shots; the
+        switching rates are fitted after the third record, so the three stay back to back."""
         p = self.plan
         f_best, g_best = payload["best_freq"], payload["best_gain"]
         if not (p["confirm_shots"] > 0 and np.isfinite(f_best) and np.isfinite(g_best)):
@@ -310,10 +319,17 @@ class UndrivenReadoutOptimize(ExperimentClass):
             self._charge_scan(f_best, g_best, "confirm")
         cs = p["confirm_shots"]
         print(f"\n{_LOG} confirm: recommendation, reference, recommendation ({cs} shots each)")
-        new_1 = self._acquire_point(f_best, g_best, cs, "confirm_new_1")
-        ref = self._acquire_point(p["ref_freq"], p["ref_gain"], cs, "confirm_ref")
-        new_2 = self._acquire_point(f_best, g_best, cs, "confirm_new_2")
-        self._confirm = {"new_1": new_1, "ref": ref, "new_2": new_2}
+        best, reference = (f_best, g_best), (p["ref_freq"], p["ref_gain"])
+        records, iq = {}, {}
+        for name, point in (("new_1", best), ("ref", reference), ("new_2", best)):
+            records[name] = self._acquire_point(*point, cs, f"confirm_{name}")
+            iq[name] = self._last_iq
+        print(
+            f"{_LOG} confirm: fitting the switching rates of the three records (1-2 min for 1M shots)"
+        )
+        for name, (i, q) in iq.items():
+            records[name].update(parity_rate(i, q, records[name]["period_us"]))
+        self._confirm = records
 
     # -- results ----------------------------------------------------------------------------
 
@@ -423,11 +439,18 @@ class UndrivenReadoutOptimize(ExperimentClass):
             return {"confirm_done": False}
         out = {"confirm_done": True}
         for key in ("sep_sigma", "sep_err", "spacing_iq", "blob_sigma_iq", "across_sigma_iq",
-                    "voltage", "w_minor", "slow_fraction"):  # fmt: skip
+                    "voltage", "w_minor", "slow_fraction", *RATE_SCALARS):  # fmt: skip
             out[f"confirm_new_{key}"] = np.array([c["new_1"][key], c["new_2"][key]])
             out[f"confirm_ref_{key}"] = c["ref"][key]
         out["confirm_gain_factor"] = float(
             np.nanmean(out["confirm_new_sep_sigma"]) / out["confirm_ref_sep_sigma"]
+        )
+        ratio, err, verdict = rate_change([c["new_1"], c["new_2"]], c["ref"])
+        out.update(
+            confirm_rate_ratio=ratio,
+            confirm_rate_ratio_err=err,
+            confirm_rate_ratio_max=RATE_RATIO_MAX,
+            confirm_rate_verdict=verdict,
         )
         return out
 
@@ -510,8 +533,9 @@ class UndrivenReadoutOptimize(ExperimentClass):
                 f"{s_ref:.2f}: {'passes' if same else 'FAILS'} the screen"
                 + ("" if same else " (do not use this readout for rate measurements)")
             )
-            rejected = not same
-            if same and d["confirm_gain_factor"] <= 1.0:
+            rate_ok = self._report_rates(d)
+            rejected = not (same and rate_ok)
+            if not rejected and d["confirm_gain_factor"] <= 1.0:
                 # the recommendation is the maximum of a noisy map, so it reads high there
                 print(
                     f"  NOT CONFIRMED: back to back the recommendation separates the blobs no "
@@ -530,6 +554,26 @@ class UndrivenReadoutOptimize(ExperimentClass):
         print(
             f"  device file: readout=Readout(freq={d['best_freq']:.4f}, gain={int(d['best_gain'])})"
         )
+
+    @staticmethod
+    def _report_rates(d):
+        """Print the confirm records' switching rates; True when they are the reference's."""
+        new, new_err = d["confirm_new_rate_hz"], d["confirm_new_rate_err_hz"]
+        verdict = d["confirm_rate_verdict"]
+        text = {
+            "same": f"passes (within x{RATE_RATIO_MAX:g} either way)",
+            "changed": f"FAILS: more than x{RATE_RATIO_MAX:g} apart, this readout changes the rate "
+            "it is meant to measure",
+            "unknown": "FAILS: the rates cannot be compared (one blob, a reference that shows only "
+            f"fast |e> flips, > {RATE_MAX_HZ:.0f} Hz, or too few shots: raise confirm_shots)",
+        }[verdict]
+        print(
+            f"  confirm switching rate (parity x blob HMM): {new[0]:.0f} +/- {new_err[0]:.0f} / "
+            f"{new[1]:.0f} +/- {new_err[1]:.0f} Hz vs reference {d['confirm_ref_rate_hz']:.0f} +/- "
+            f"{d['confirm_ref_rate_err_hz']:.0f} Hz (x{d['confirm_rate_ratio']:.2f} +/- "
+            f"{d['confirm_rate_ratio_err']:.2f}): {text}"
+        )
+        return verdict == "same"
 
     def _save_partial(self, err):
         """Save what was measured before `err` (h5 + json, no png), marked aborted; never raises."""
@@ -642,7 +686,9 @@ class UndrivenReadoutOptimize(ExperimentClass):
             title += (
                 f"\nconfirm: recommendation {new[0]:.2f} / {new[1]:.2f} vs reference "
                 f"{float(d['confirm_ref_sep_sigma']):.2f} sigma "
-                f"(x{float(d['confirm_gain_factor']):.2f})"
+                f"(x{float(d['confirm_gain_factor']):.2f})\nswitching rate "
+                f"x{float(d['confirm_rate_ratio']):.2f} +/- {float(d['confirm_rate_ratio_err']):.2f}: "
+                f"{d['confirm_rate_verdict']}"
             )
         ax.set_title(title, fontsize=10)
         ax.legend(fontsize=8)

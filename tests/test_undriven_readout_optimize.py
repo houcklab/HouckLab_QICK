@@ -18,12 +18,15 @@ import pytest
 
 import qicklab.experiments.undriven_readout_optimize as uro
 import qicklab.hardware.yoko as yoko_mod
+from qicklab.analysis.undriven import analyze_undriven_cloud, analyze_undriven_timeseries
 from qicklab.analysis.uss_readout import (
     BACKACTION_W_MINOR_TOL,
     PARITY_LIKE_MIN,
     backaction_ok,
     interpolate_reference,
     interpolate_reference_separation,
+    parity_rate,
+    rate_change,
     score_uss_point,
     slow_fraction,
 )
@@ -111,6 +114,60 @@ def test_reference_is_interpolated_within_its_own_park():
     assert np.isnan(interpolate_reference([1.0], [2], [0.0], [3.0], [0])[0])
 
 
+# ---------------------------------------------------------------- the switching rate of a record
+
+
+def test_parity_rate_does_not_count_e_excursions():
+    """350 Hz parity, 5 % thermal |e> (T1 180 us) that swaps the blobs: every excursion looks like
+    two fast switches to a two-state HMM; parity_rate must still read the parity rate."""
+    n, rng = 200_000, np.random.default_rng(5)
+    s = _states(n, 350.0, 350.0, rng)
+    e = _states(n, 1e6 / 180 * 0.05 / 0.95, 1e6 / 180, rng)
+    i = 3.0 * SIGMA * np.where(e == 1, 1 - s, s) + rng.normal(0, SIGMA, n)
+    out = parity_rate(i, rng.normal(0, SIGMA, n), DT_US)
+    assert out["rate_hz"] == pytest.approx(350.0, rel=0.15)
+    assert 0 < out["rate_err_hz"] < 50
+    assert out["rate_lo_hz"] <= out["rate_hz"] <= out["rate_hi_hz"]
+    cloud = analyze_undriven_cloud(i, np.zeros(n))
+    two_state = analyze_undriven_timeseries(cloud, DT_US, hmm_max_samples=50_000)
+    assert two_state["hmm_gamma_mean_hz"] > 1.5 * out["rate_hz"]
+
+
+def test_parity_rate_is_nan_without_two_blobs():
+    rng = np.random.default_rng(0)
+    for n in (50_000, 100, 0):  # one blob; too short; empty
+        out = parity_rate(rng.normal(size=n), rng.normal(size=n), DT_US)
+        assert all(np.isnan(v) for v in out.values())
+    i, q, _ = _record(4_000, 4.0)  # two blobs, but blocks too short to fit
+    assert np.isnan(parity_rate(i, q, DT_US)["rate_hz"])
+
+
+def _rate(hz, err=10.0):
+    return {"rate_hz": hz, "rate_err_hz": err}
+
+
+@pytest.mark.parametrize(
+    ("new", "ref", "verdict"),
+    [
+        ((350.0, 370.0), _rate(355.0), "same"),
+        ((400.0, 420.0), _rate(350.0), "same"),  # x1.17
+        ((700.0, 700.0), _rate(350.0), "changed"),  # passes backaction_ok
+        ((240.0, 250.0), _rate(350.0), "changed"),  # slower counts too
+        ((350.0, 350.0), _rate(350.0, err=80.0), "unknown"),  # not known to 15 %
+        ((350.0, np.nan), _rate(350.0), "unknown"),
+        ((3200.0, 2640.0), _rate(2610.0), "unknown"),  # both see only the |e> cloud (Qcage Q2)
+        ((300.0, 310.0), _rate(3010.0), "unknown"),  # the reference does
+        ((1500.0, 1500.0), _rate(350.0), "changed"),
+        ((350.0, 350.0), _rate(np.nan, np.nan), "unknown"),
+    ],
+)
+def test_rate_change_verdicts(new, ref, verdict):
+    ratio, _, got = rate_change([_rate(v) for v in new], ref)
+    assert got == verdict
+    if verdict != "unknown":
+        assert ratio == pytest.approx(np.mean(new) / ref["rate_hz"])
+
+
 # ---------------------------------------------------------------- the optimizer on a fake board
 
 F_REF, G_REF = 6842.1, 1500
@@ -142,6 +199,7 @@ class _Board:
     n = 0
     yoko = None
     perturb_from_gain = None  # readout back-action: from this gain on, P(minority) 0.26, not 0.5
+    double_from_gain = None  # readout back-action: from this gain on, both rates 700, not 350 Hz
     p_e = 0.0  # thermal |e> population (T1 180 us), 7 B(f, g) sigma across the parity axis
 
 
@@ -178,6 +236,11 @@ class _Prog:
             and self.cfg["pulse_gain"] >= _Board.perturb_from_gain
         ):
             rates = (350.0, 1000.0)  # the readout drives the odd state out: occupation 0.26
+        if (
+            _Board.double_from_gain is not None
+            and self.cfg["pulse_gain"] >= _Board.double_from_gain
+        ):
+            rates = (700.0, 700.0)
         i, q, _ = _record(int(self.cfg["shots"]), sep, *rates, seed=_Board.n)
         if _Board.p_e:
             down = 1e6 / 180.0
@@ -193,7 +256,7 @@ class _Prog:
 @pytest.fixture
 def board(monkeypatch):
     _Board.v0, _Board.jump_after, _Board.n, _Board.yoko = V_OPT, None, 0, _Yoko()
-    _Board.perturb_from_gain, _Board.p_e = None, 0.0
+    _Board.perturb_from_gain, _Board.double_from_gain, _Board.p_e = None, None, 0.0
     monkeypatch.setattr(uro, "UndrivenReadoutOptimizeProgram", _Prog)
     monkeypatch.setattr(yoko_mod.time, "sleep", lambda s: None)
     return _Board
@@ -245,7 +308,10 @@ def test_finds_the_optimum_parks_at_the_best_charge_and_restores(board, tmp_path
     assert data["config"]["pulse_freq"] == F_REF and data["config"]["pulse_gain"] == G_REF
     # relative map: the reference interpolates to ~1 at the reference point itself
     assert np.nanmedian(d["ref_interp_mat"]) == pytest.approx(_sep(F_REF, G_REF, V_OPT), rel=0.15)
+    assert d["confirm_rate_verdict"] == "same"
+    assert d["confirm_new_rate_hz"].shape == (2,) and d["confirm_rate_ratio_max"] == 1.3
     out = capsys.readouterr().out
+    assert "confirm switching rate" in out and "passes (within x1.3" in out
     assert "device file: readout=Readout(freq=" in out
     folder = tmp_path / "UndrivenReadoutOptimize"
     files = os.listdir(folder / os.listdir(folder)[0])
@@ -254,6 +320,7 @@ def test_finds_the_optimum_parks_at_the_best_charge_and_restores(board, tmp_path
     with h5py.File(folder / os.listdir(folder)[0] / h5, "r") as f:
         assert f["shots_g0_f0_i"].dtype == np.float32 and f["shots_g0_f0_i"].size == 20_000
         assert f["sep_sigma_mat"].shape == (5, 7) and "provenance" in f.attrs
+        assert f["confirm_rate_verdict"][()] == b"same"
 
 
 def test_reparks_when_the_offset_charge_jumps(board, tmp_path, capsys):
@@ -312,6 +379,22 @@ def test_recommendation_skips_readouts_that_change_the_parity_statistics(board, 
     assert "passes the screen" in out
 
 
+def test_confirmation_withholds_a_readout_that_doubles_the_rate(board, tmp_path, capsys):
+    """Gains >= 1500 above the reference switch at 700 Hz each way instead of 350: same occupation,
+    and a slow fraction the map's screen passes. The confirmation compares the rates."""
+    board.double_from_gain = G_REF + 1
+    data = single_shot.run_undriven_readout_optimize(
+        _ctx(tmp_path, board.yoko), _params(confirm_shots=150_000)
+    )
+    d = data["data"]
+    assert d["best_gain"] > G_REF and d["backaction_ok_mat"][d["gains"] == d["best_gain"]].any()
+    assert d["confirm_rate_ratio"] == pytest.approx(2.0, rel=0.2)
+    assert d["confirm_rate_verdict"] == "changed"
+    out = capsys.readouterr().out
+    assert "passes the screen" in out and "this readout changes the rate" in out
+    assert "REJECTED for rate measurements" in out and "device file:" not in out
+
+
 def test_no_qualified_point_means_no_recommendation(board, tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(uro, "backaction_ok", lambda *a, **k: np.zeros(np.shape(a[0]), bool))
     data = single_shot.run_undriven_readout_optimize(_ctx(tmp_path, board.yoko), _params())
@@ -322,7 +405,7 @@ def test_no_qualified_point_means_no_recommendation(board, tmp_path, monkeypatch
     assert "no recommendation" in out and "device file:" not in out
 
 
-def _report_payload(w_new, w_ref=0.50, slow_new=0.70, slow_ref=0.70):
+def _report_payload(w_new, w_ref=0.50, slow_new=0.70, slow_ref=0.70, rate="same", ratio=1.05):
     """A finished map with one sweep-qualified candidate (resolved blobs, parity-like, passes the
     sweep's back-action screen) and an A/B/A confirmation with the given statistics."""
     return {
@@ -353,6 +436,13 @@ def _report_payload(w_new, w_ref=0.50, slow_new=0.70, slow_ref=0.70):
         "confirm_ref_w_minor": w_ref,
         "confirm_new_slow_fraction": np.array([slow_new, slow_new]),
         "confirm_ref_slow_fraction": slow_ref,
+        "confirm_new_rate_hz": np.array([ratio * 350.0, ratio * 350.0]),
+        "confirm_new_rate_err_hz": np.array([10.0, 10.0]),
+        "confirm_ref_rate_hz": 350.0,
+        "confirm_ref_rate_err_hz": 10.0,
+        "confirm_rate_ratio": ratio,
+        "confirm_rate_ratio_err": 0.04,
+        "confirm_rate_verdict": rate,
     }
 
 
@@ -385,6 +475,19 @@ def test_report_withholds_the_setting_when_the_confirmation_shows_no_gain(capsys
     _run_report(d)
     out = capsys.readouterr().out
     assert "passes the screen" in out and "NOT CONFIRMED" in out and "x0.79" in out
+    assert "device file:" not in out and "Readout(" not in out
+    assert d["best_freq"] == F_OPT and d["best_gain"] == G_OPT  # kept for analysis
+
+
+@pytest.mark.parametrize(
+    ("rate", "ratio", "text"),
+    [("changed", 2.0, "changes the rate"), ("unknown", np.nan, "cannot be compared")],
+)
+def test_report_withholds_the_setting_when_the_rate_is_not_the_same(capsys, rate, ratio, text):
+    d = _report_payload(w_new=0.48, rate=rate, ratio=ratio)
+    _run_report(d)
+    out = capsys.readouterr().out
+    assert "passes the screen" in out and text in out and "REJECTED" in out
     assert "device file:" not in out and "Readout(" not in out
     assert d["best_freq"] == F_OPT and d["best_gain"] == G_OPT  # kept for analysis
 

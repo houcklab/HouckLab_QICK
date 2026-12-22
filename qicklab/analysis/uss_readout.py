@@ -8,11 +8,13 @@ to it come the pieces that tell a signal loss from a noise gain (blob spacing an
 IQ units, the across-axis noise floor), a block standard error, and `slow_fraction`, which tells
 a parity split (ms dwell) from a qubit |g>/|e> split (T1 ~0.2 ms) without a pi pulse.
 `backaction_ok` screens a readout setting against the reference readout: same occupation, same
-slow correlation, resolved blobs.
+slow correlation, resolved blobs. `parity_rate` and `rate_change` compare the switching rates
+themselves, for the longer records that confirm a recommendation.
 """
 
 import numpy as np
 
+from qicklab.analysis.live_rate import fit_parity_blob_hmm
 from qicklab.analysis.mixture import RESOLVED_SIGMA
 from qicklab.analysis.telegraph_trace import fit_two_blobs_1d, trace_point_quality
 
@@ -38,6 +40,18 @@ BACKACTION_SLOW_RATIO_MIN = 2.0 / 3.0
 # The blob weights mean something only for resolved blobs: below ~2 sigma the fitted weight and
 # separation trade off against each other, so such a point cannot pass the screen.
 BACKACTION_MIN_SEP_SIGMA = RESOLVED_SIGMA
+# The screen above passes any rate increase below ~400 Hz. The confirmation therefore compares the
+# fitted switching rates (parity_rate): new / reference must lie within 1/RATE_RATIO_MAX to
+# RATE_RATIO_MAX, and be known to RATE_RATIO_ERR_MAX (half of that margin). 1.3 is a choice, not a
+# fitted level; the ratio's standard error is 1 to 8 % at 1M shots (recorded and simulated). A
+# reference above RATE_MAX_HZ shows the fast blob flips of thermal |e> (T1 ~0.2 ms), not parity:
+# Qcage Q2 of 2026-11-24 read 2.6 kHz at a slow fraction of 0.05.
+RATE_RATIO_MAX = 1.3
+RATE_RATIO_ERR_MAX = 0.15
+RATE_MAX_HZ = 1000.0
+# parity_rate fits N_BLOCKS blocks of at most this many shots each, spread over the record
+RATE_BLOCK_SHOTS = 100_000
+_RATE_SEGMENT = 500  # shots per independent HMM segment
 
 # the float entries of score_uss_point's dict, in a fixed order (the optimizer's map names)
 POINT_SCALARS = (
@@ -54,6 +68,8 @@ POINT_SCALARS = (
     "slow_fraction",
     "kept_fraction",
 )
+# the entries of parity_rate's dict
+RATE_SCALARS = ("rate_hz", "rate_err_hz", "rate_lo_hz", "rate_hi_hz")
 
 
 def slow_fraction(z, keep, dt_us, lag_us=PARITY_LAG_US):
@@ -192,6 +208,74 @@ def backaction_ok(
         if sep_sigma is not None:
             ok &= np.asarray(sep_sigma, dtype=float) >= min_sep_sigma
     return ok
+
+
+def parity_rate(i_shots, q_shots, dt_us, n_blocks=N_BLOCKS, block_shots=RATE_BLOCK_SHOTS):
+    """Parity switching rate of one undriven record, for comparing two readouts; never raises.
+
+    The parity x blob HMM of the live-rate monitor (live_rate.fit_parity_blob_hmm): a slow parity
+    state and, within each, fast blob flips (thermal |e>), so |e> excursions are not counted as
+    parity switches as a plain two-state HMM would. Fitted on its own in each of `n_blocks` equal
+    stretches of the record (at most `block_shots` shots of each), on segments without a readout
+    dropout. Returns floats, NaN when the record shows one blob, is too short or a block's fit
+    fails: rate_hz (mean over the blocks of (gamma01 + gamma10) / 2), rate_err_hz (its standard
+    error, from the scatter of the blocks) and rate_lo_hz / rate_hi_hz (the slower and the faster
+    direction; which parity state is which is not known across readouts).
+    """
+    out = dict.fromkeys(RATE_SCALARS, np.nan)
+    try:
+        i = np.asarray(i_shots, dtype=float).ravel()
+        q = np.asarray(q_shots, dtype=float).ravel()
+        qual = trace_point_quality(i, q, np.arange(i.size) * dt_us, max_shots=max(i.size, 1))
+        if not qual["separation_sigma"] > 0:
+            return out
+        n_seg = i.size // _RATE_SEGMENT
+        cut = n_seg * _RATE_SEGMENT
+        z = qual["z"][:cut].reshape(n_seg, _RATE_SEGMENT)
+        kept = qual["keep"][:cut].reshape(n_seg, _RATE_SEGMENT).all(axis=1)
+        rates = []
+        for block in np.array_split(np.arange(n_seg), n_blocks):
+            segments = block[kept[block]][: max(1, int(block_shots) // _RATE_SEGMENT)]
+            with np.errstate(over="ignore", divide="ignore", invalid="ignore"):  # HMMFit.step
+                fit = fit_parity_blob_hmm(  # drops an extrapolation that overshoots
+                    z[segments],
+                    dt_us * 1e-6,
+                    mu=qual["means_z"],
+                    sig=qual["sigmas_z"],
+                    seg=_RATE_SEGMENT,
+                )
+            rates.append(sorted((fit["g01_hz"], fit["g10_hz"])))
+        lo, hi = np.mean(rates, axis=0)
+        mean = np.mean(rates, axis=1)
+        out.update(
+            rate_hz=float(np.mean(mean)),
+            rate_err_hz=float(np.std(mean, ddof=1) / np.sqrt(len(mean))),
+            rate_lo_hz=float(lo),
+            rate_hi_hz=float(hi),
+        )
+    except Exception as err:  # the confirmation's records must be saved whatever the fit does
+        print(f"[parity_rate] no switching rate ({err!r})")
+    return out
+
+
+def rate_change(new, ref, ratio_max=RATE_RATIO_MAX, err_max=RATE_RATIO_ERR_MAX):
+    """Compare the switching rate of a readout with the reference's: (ratio, its error, verdict).
+
+    `new`: the parity_rate dicts of the records at the new readout (averaged: around a reference
+    record a linear drift cancels), `ref`: the reference's. verdict: "same" (1 / ratio_max <= ratio
+    <= ratio_max), "changed", or "unknown" when a rate is missing, the reference's is no parity
+    rate (> RATE_MAX_HZ) or the ratio is not known to err_max: a rate that cannot be compared does
+    not pass.
+    """
+    rate = np.mean([r["rate_hz"] for r in new])
+    err = np.sqrt(np.sum(np.square([r["rate_err_hz"] for r in new]))) / len(new)
+    if not (np.isfinite(rate) and ref["rate_hz"] > 0 and rate > 0):
+        return np.nan, np.nan, "unknown"
+    ratio = float(rate / ref["rate_hz"])
+    ratio_err = float(ratio * np.hypot(err / rate, ref["rate_err_hz"] / ref["rate_hz"]))
+    if ref["rate_hz"] > RATE_MAX_HZ or not ratio_err <= err_max * ratio:
+        return ratio, ratio_err, "unknown"
+    return ratio, ratio_err, "same" if 1 / ratio_max <= ratio <= ratio_max else "changed"
 
 
 def interpolate_reference(t, segment, ref_t, ref_value, ref_segment):
