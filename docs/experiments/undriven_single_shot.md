@@ -155,7 +155,8 @@ PLAN = [R.undriven_single_shot(charge_sweep=True, voltage_start=0.0,
     balance on the first read, the same rule that picks the trace figure's bias
     (separation in mean blob σ × 4 w₀w₁, after gating the readout dropout), and waits
     `charge_settle_s`. Biases with a parity-like split
-    ([slow fraction](undriven_readout_optimize.md#reading-the-result) ≥ 0.35) win over the others:
+    ([slow fraction](undriven_readout_optimize.md#reading-the-result) ≥ 0.35 and ≥ 0.8 of the
+    sweep's best) win over the others:
     the thermal |e> cloud is there at every bias, and where the parity splitting vanishes it can
     outscore the parity pair. If no bias is parity-like the score alone decides. The passes until the next sweep are plain acquisitions there;
     their cfg carries `current_voltage` (the park bias) and `charge_park_sweep` (the

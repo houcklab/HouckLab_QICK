@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from qicklab.analysis.uss_readout import park_rank
+from qicklab.analysis.uss_readout import park_index
 from qicklab.experiments.undriven_single_shot import best_charge_bias
 from qicklab.runs import recipes as R
 from qicklab.runs import single_shot
@@ -209,7 +209,31 @@ def test_the_e_cloud_at_the_parity_node_does_not_win(seed):
     assert best_charge_bias(d)["index"] != 2
 
 
-def test_park_rank_prefers_a_parity_like_split_and_falls_back_to_the_score():
-    assert park_rank(0.4, 0.6) > park_rank(1.2, 0.06)
-    assert park_rank(1.2, 0.06) > park_rank(0.4, 0.05)  # neither parity-like
-    assert park_rank(0.4, np.nan) > park_rank(np.nan, 0.6)  # no score never wins
+@pytest.mark.parametrize("seed", [1, 2, 3])
+def test_a_long_lived_e_cloud_does_not_win_either(seed):
+    """T1 500 us, 5 % |e> at 45 degrees to a parity pair of 2.2, 1.1 and 0 sigma: the slow fraction of
+    the |e> cloud alone, exp(-500/500) = 0.37, passes PARITY_LIKE_MIN and its score is the highest."""
+    rng, n, dt = np.random.default_rng(seed), 60_000, 25.0
+    down = 1e6 / 500.0
+    d = {"sweep_voltages": np.array([0.0, 0.001, 0.002]), "read_indices": np.array([3])}
+    for k, split in enumerate((2.2, 1.1, 0.0)):
+        e = 5.0 * np.sqrt(0.5) * _telegraph(n, down * 0.05 / 0.95, down, dt, rng)
+        x = split * (_telegraph(n, 350.0, 350.0, dt, rng) - 0.5)
+        d[f"V{k}_i_raw3"] = x + e + rng.normal(size=n)
+        d[f"V{k}_q_raw3"] = e + rng.normal(size=n)
+        d[f"V{k}_shot_time_us3"] = np.arange(n) * dt
+    assert best_charge_bias(d)["index"] == 0
+
+
+@pytest.mark.parametrize(
+    ("scores", "slow", "best"),
+    [
+        ([0.4, 1.2], [0.6, 0.06], 0),
+        ([0.4, 1.2], [0.05, 0.06], 1),  # neither parity-like: the score
+        ([0.4, np.nan], [np.nan, 0.6], 0),  # no score never wins, nor sets the sweep's best
+        ([0.4, 1.2, 0.8], [0.70, 0.40, 0.60], 2),  # 0.40 is parity-like, but not next to 0.70
+        ([0.0, 0.0], [np.nan, np.nan], 0),
+    ],
+)
+def test_park_index(scores, slow, best):
+    assert park_index(scores, slow) == best

@@ -24,6 +24,9 @@ PARITY_LAG_US = 500.0
 # Below this slow_fraction the blob split is mostly qubit-like (a parity split at <= ~1 kHz
 # gives >= 0.4 at the 500 us lag, a pure |g>/|e> split ~0.1).
 PARITY_LIKE_MIN = 0.35
+# In a charge sweep the slow_fraction of a parity-like bias must also reach this share of the sweep's
+# best: a long-lived thermal |e> cloud passes PARITY_LIKE_MIN on its own (T1 above ~0.45 ms).
+PARK_SLOW_RATIO = 0.8
 # A parity-like reference whose slow_fraction falls below this fraction of its best since the park has
 # lost its parity split (the offset charge moved), whatever its separation reads (parity_split_lost).
 PARITY_LOST_RATIO = 0.5
@@ -102,16 +105,20 @@ def slow_fraction(z, keep, dt_us, lag_us=PARITY_LAG_US):
     return autocov(lag) / c1
 
 
-def park_rank(score, slow_frac):
-    """Sort key of a charge bias for parking (the largest wins): biases with a parity-like split
-    (slow_fraction >= PARITY_LIKE_MIN) first, then the score, separation x balance (nan: 0).
+def park_index(scores, slow_fracs):
+    """Index of the charge bias to park at, from each bias's score (separation x balance, nan: 0) and
+    slow_fraction: the best score among the biases with a parity-like split. A score of 0 at that index
+    means that no bias shows two blobs.
 
     Every bias has the qubit's thermal |e> cloud. Where the parity splitting vanishes it is the only
-    second blob, and a few percent several sigma out can outscore the parity pair. Where no bias is
-    parity-like (switching above ~1 kHz) the score alone decides.
+    second blob, and a few percent several sigma out can outscore the parity pair. A split is
+    parity-like when its slow_fraction reaches PARITY_LIKE_MIN and PARK_SLOW_RATIO of the sweep's
+    best. Where no bias is (switching above ~1 kHz) the score alone decides.
     """
-    score = float(score) if np.isfinite(score) else 0.0
-    return bool(score > 0 and slow_frac >= PARITY_LIKE_MIN), score
+    score = np.nan_to_num(np.asarray(scores, dtype=float))
+    slow = np.where(score > 0, np.nan_to_num(np.asarray(slow_fracs, dtype=float)), 0.0)
+    like = slow >= max(PARITY_LIKE_MIN, PARK_SLOW_RATIO * slow.max())
+    return int(np.argmax(np.where(like, score, -1.0) if like.any() else score))
 
 
 def block_separation_error(z, keep, n_blocks=N_BLOCKS):

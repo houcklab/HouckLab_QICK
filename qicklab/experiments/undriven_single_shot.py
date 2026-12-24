@@ -31,7 +31,7 @@ from qicklab.analysis.undriven import (
     block_average_shots,
     project_onto_axis,
 )
-from qicklab.analysis.uss_readout import park_rank, slow_fraction
+from qicklab.analysis.uss_readout import park_index, slow_fraction
 from qicklab.core.acquisition import StreamTap, acquire_with_retry, raw_shot_buffers
 from qicklab.core.experiment import (
     ExperimentClass,
@@ -544,19 +544,24 @@ def _trace_inputs(d, prefix, tag):
 
 
 def _best_trace_point(d, prefixes, tag):
-    """(quality, k) of the prefix whose trace_point_quality ranks highest (park_rank: a parity-like
-    split first, then the score), or (None, None)."""
-    best, best_k, best_rank = None, None, None
+    """(quality, k) of the prefix to show or park at (park_index: the best score among those with a
+    parity-like split), or (None, None)."""
+    points = []  # (k, score, slow fraction); the qualities hold the shots, too much for every bias
     for k, prefix in enumerate(prefixes):
         shots = _trace_inputs(d, prefix, tag)
         if shots is None:
             continue
         qual = trace_point_quality(*shots, max_shots=_TRACE_MAX_SHOTS)
         dt_us = float(np.median(np.diff(shots[2][:1000]))) if shots[2].size > 1 else np.nan
-        rank = park_rank(qual["score"], slow_fraction(qual["z"], qual["keep"], dt_us))
-        if best is None or rank > best_rank:
-            best, best_k, best_rank = qual, k, rank
-    return best, best_k
+        points.append((k, qual["score"], slow_fraction(qual["z"], qual["keep"], dt_us)))
+    if not points:
+        return None, None
+    ks, scores, slow = zip(*points, strict=True)
+    k = ks[park_index(scores, slow)]
+    if k != ks[-1]:
+        shots = _trace_inputs(d, prefixes[k], tag)
+        qual = trace_point_quality(*shots, max_shots=_TRACE_MAX_SHOTS)
+    return qual, k
 
 
 class _LiveFeed:
@@ -641,7 +646,7 @@ def best_charge_bias(d):
     `d`: a charge-sweep data dict (sweep_voltages, read_indices, V<k>_ raw shots). Scored on
     the first read as the trace figure scores it: separation (mean blob sigma) x population
     balance 4 w0 w1, after gating the readout dropout. A bias with a parity-like split wins over one
-    without (park_rank): the thermal |e> cloud alone can score higher where the parity splitting
+    without (park_index): the thermal |e> cloud alone can score higher where the parity splitting
     vanishes. Returns {index, voltage, separation_sigma, weights, score}, or None when no bias
     shows two blobs.
     """

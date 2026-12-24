@@ -36,7 +36,7 @@ from qicklab.analysis.uss_readout import (
     interpolate_reference_separation,
     parity_rate,
     parity_split_lost,
-    park_rank,
+    park_index,
     rate_change,
     score_uss_point,
 )
@@ -176,7 +176,7 @@ class UndrivenReadoutOptimize(ExperimentClass):
 
     def _charge_scan(self, freq, gain, label):
         """Acquire at every bias of the charge grid at (freq, gain), then park the yoko at the bias
-        with the best separation x balance among the parity-like ones (park_rank, as the charge
+        with the best separation x balance among the parity-like ones (park_index, as the charge
         tracking); no two-blob bias keeps the previous park. Returns the scan record."""
         p = self.plan
         volts = p["voltages"]
@@ -197,9 +197,8 @@ class UndrivenReadoutOptimize(ExperimentClass):
                 f"    {v * 1e3:8.3f} mV: separation {r['sep_sigma']:5.2f} sigma, minority "
                 f"{r['w_minor']:.2f}, slow fraction {r['slow_fraction']:.2f}"
             )
-        ranks = [park_rank(r["score"], r["slow_fraction"]) for r in rows]
-        best = max(range(len(rows)), key=ranks.__getitem__)
-        if ranks[best][1] > 0:
+        best = park_index([r["score"] for r in rows], [r["slow_fraction"] for r in rows])
+        if rows[best]["score"] > 0:
             v_best = float(volts[best])
             print(
                 f"{_LOG} parked at {v_best * 1e3:.3f} mV (separation "
@@ -669,7 +668,9 @@ class UndrivenReadoutOptimize(ExperimentClass):
             ax.legend(fontsize=8)
         ax.set_xlabel("charge bias (mV)")
         ax.set_ylabel("separation (blob sigma)")
-        ax.set_title("charge scans (the park is the best separation x balance)", fontsize=10)
+        ax.set_title(
+            "charge scans (park: best separation x balance, parity-like first)", fontsize=10
+        )
 
         ax = axs[1, 2]
         t = np.asarray(d["ref_t_s"]) / 60
