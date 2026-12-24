@@ -266,13 +266,17 @@ def rate_change(new, ref, ratio_max=RATE_RATIO_MAX, err_max=RATE_RATIO_ERR_MAX):
     """Compare the switching rate of a readout with the reference's: (ratio, its error, verdict).
 
     `new`: the parity_rate dicts of the records at the new readout (averaged: around a reference
-    record a linear drift cancels), `ref`: the reference's. verdict: "same" (1 / ratio_max <= ratio
+    record a linear drift cancels; their error is at least what their difference implies), `ref`: the
+    reference's. verdict: "same" (1 / ratio_max <= ratio
     <= ratio_max), "changed", or "unknown" when a rate is missing, the reference's is no parity
     rate (> RATE_MAX_HZ) or the ratio is not known to err_max: a rate that cannot be compared does
     not pass.
     """
-    rate = np.mean([r["rate_hz"] for r in new])
+    rates = [r["rate_hz"] for r in new]
+    rate = np.mean(rates)
     err = np.sqrt(np.sum(np.square([r["rate_err_hz"] for r in new]))) / len(new)
+    if len(new) > 1:
+        err = max(err, np.std(rates, ddof=1) / np.sqrt(len(new)))
     if not (np.isfinite(rate) and ref["rate_hz"] > 0 and rate > 0):
         return np.nan, np.nan, "unknown"
     ratio = float(rate / ref["rate_hz"])

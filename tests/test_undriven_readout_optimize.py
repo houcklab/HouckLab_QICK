@@ -171,6 +171,7 @@ def _rate(hz, err=10.0):
         ((700.0, 700.0), _rate(350.0), "changed"),  # passes backaction_ok
         ((240.0, 250.0), _rate(350.0), "changed"),  # slower counts too
         ((350.0, 350.0), _rate(350.0, err=80.0), "unknown"),  # not known to 15 %
+        ((100.0, 600.0), _rate(350.0), "unknown"),  # the two records disagree
         ((350.0, np.nan), _rate(350.0), "unknown"),
         ((3200.0, 2640.0), _rate(2610.0), "unknown"),  # both see only the |e> cloud (Qcage Q2)
         ((300.0, 310.0), _rate(3010.0), "unknown"),  # the reference does
