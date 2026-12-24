@@ -29,6 +29,7 @@ from qicklab.runs.charge_sweep import run_charge_sweep, run_charge_transmission_
 from qicklab.runs.clifford_rb import run_clifford_rb
 from qicklab.runs.coherence import run_t1, run_t1_t2e, run_t1_t2r_t2e, run_t2, run_t2e
 from qicklab.runs.dephasing import run_noise_spectrum, run_photon_dephasing
+from qicklab.runs.gate_tuneup import run_ef_calibration, run_gate_tuneup
 from qicklab.runs.interleave import run_interleaved_coherence
 from qicklab.runs.line_response import run_line_response
 from qicklab.runs.modified_ramsey import run_modified_ramsey, run_modified_ramsey_control
@@ -514,6 +515,63 @@ def two_qubit_parity(
     docs/experiments/two_qubit_parity.md
     """
     return _step("two_qubit_parity", locals())
+
+
+_EF = _Slot(
+    "ef_params",
+    _keys("anharm_mhz", "ef_span_mhz", "ef_points", "ef_cycles", "shots", "relax_delay"),
+)
+_TUNEUP = _Slot(
+    "tuneup_params",
+    _keys(
+        "gate_cycles",
+        "idle_cycles",
+        "anharm_mhz",
+        "ef",
+        "start",
+        "shots",
+        "rounds",
+        "relax_delay",
+    ),
+)
+
+
+def ef_calibration(
+    *,
+    anharm_mhz=None,
+    ef_span_mhz=40,
+    ef_points=41,
+    ef_cycles=40,
+    shots=200,
+    relax_delay=500,
+):
+    """Anharmonicity and pi pulse of the 1-2 transition (EFCalibration), regime B.
+
+    anharm_mhz: a guess (signed, negative for a transmon), good to ef_span_mhz. Writes the pulse to
+    <file>_gates.json for gate_tuneup and clifford_rb. docs/experiments/gate_tuneup.md
+    """
+    return _step("ef_calibration", locals())
+
+
+def gate_tuneup(
+    *,
+    gate_cycles=10,
+    idle_cycles=0,
+    anharm_mhz=None,
+    ef=None,
+    start=None,
+    shots=200,
+    rounds=5,
+    relax_delay=500,
+):
+    """Joint tune-up of a short pi/2 pulse for clifford_rb (GateTuneup), regime B.
+
+    gate_cycles [generator cycles of 2.325 ns]: a number or a list. anharm_mhz (signed), or ef: the
+    1-2 pulse or the json of ef_calibration, which also makes the leakage visible. start: a gate
+    setting to start from (None: from the qubit's pi/2 pulse). Writes <file>_gates.json, which
+    clifford_rb takes as gates. docs/experiments/gate_tuneup.md
+    """
+    return _step("gate_tuneup", locals())
 
 
 # live_plot rides in the group overrides: a None is dropped there, so with it off the run
@@ -1819,6 +1877,8 @@ _register("hidden_share", run_hidden_share, "B", _HIDDEN)
 _register("parity_recovery", run_parity_recovery, "B", _RECOVERY)
 _register("line_response", run_line_response, "A", _LINE)
 _register("two_qubit_parity", run_two_qubit_parity, "B", _TWO_QUBIT)
+_register("ef_calibration", run_ef_calibration, "B", _EF)
+_register("gate_tuneup", run_gate_tuneup, "B", _TUNEUP)
 _register("transmission_fit", run_transmission_fit, "A", _TRANSMISSION_OVERRIDES)
 _register("transmission_sweep", run_transmission_sweep, "A", _TRANSMISSION_OVERRIDES)
 _register(

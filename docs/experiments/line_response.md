@@ -40,7 +40,7 @@ amplitude, phase and virtual Z of the gate are tuned.
 **What the loop cannot see.** The attenuators and filters inside the refrigerator, the end of the line at the
 chip, and the qubit's own transfer function. The loop also sees the ADC side (balun, cable, input), which the
 qubit never does. Calibrating the drive line in the refrigerator needs the qubit: the tune-up step
-(gate_tuneup) and phase errors against the idle time between two pulses. A good result here
+([gate_tuneup](gate_tuneup.md)) and phase errors against the idle time between two pulses. A good result here
 says that the room-temperature part is not the problem, not that the line is good.
 
 ## Pulse sequence

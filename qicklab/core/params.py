@@ -415,6 +415,8 @@ for _group, _rows in _GROUPS.items():
 STEP_FUNCTIONS = {
     "constant_tone": "run_constant_tone",
     "constant_two_tone": "run_constant_two_tone",
+    "ef_calibration": "run_ef_calibration",
+    "gate_tuneup": "run_gate_tuneup",
     "two_qubit_parity": "run_two_qubit_parity",
     "line_response": "run_line_response",
     "hidden_share": "run_hidden_share",
@@ -797,6 +799,26 @@ _F_VIRT = {"f_virt_mhz": ("MHz", "virtual detuning: phase advance of the second 
 
 _recipe("constant_tone", "hold_s")
 _recipe("constant_two_tone", "hold_s")
+_recipe("ef_calibration", "anharm_mhz ef_span_mhz ef_points ef_cycles shots relax_delay", own={
+    "anharm_mhz":  ("MHz", "guess of f12 - f01, negative for a transmon", "runs", "required"),
+    "ef_span_mhz": ("MHz", "half-width of the sweep around the guess"),
+    "ef_points":   ("points", "frequencies of the sweep"),
+    "ef_cycles":   ("tProc cycles", "length of the 1-2 pulse and of the pi/2 pulses", "runs",
+                    "2.325 ns each"),
+    "shots":       ("shots", "shots per point"),
+})
+_recipe("gate_tuneup", "gate_cycles idle_cycles anharm_mhz ef start shots rounds relax_delay", own={
+    "gate_cycles":   ("tProc cycles", "pulse length(s), tuned one after the other", "runs",
+                      "2.325 ns each"),
+    "idle_cycles":   ("tProc cycles", "idle time after each pulse, part of the setting"),
+    "anharm_mhz":    ("MHz", "f12 - f01, negative for a transmon", "runs", "None: from ef"),
+    "ef":            ("object", "1-2 pi pulse: dict of its fields or path of a _gates.json", "runs",
+                      "None: state 2 is not prepared, no leakage number"),
+    "start":         ("dict", "gate setting to start from, any gate_cycles", "runs",
+                      "None: pulse area of the qubit's Gaussian pi/2 pulse, drag 1"),
+    "shots":         ("shots", "shots per sequence"),
+    "rounds":        ("1", "most rounds of random circuits"),
+})
 _recipe("two_qubit_parity",
         "partner ro_chs shots duration_s relax_delay read_length plot_disp", own={
     "partner":     ("index", "second qubit, by its number in the device file", "runs",
@@ -1287,6 +1309,15 @@ _ARV, _MRC, _ZSPC = "ActiveResetVerify", "ModifiedRamsey", "ZeroSpanParity"
 _ROPT, _QOPT = "ReadOpt_wSingleShotFF", "QubitPulseOpt_wSingleShotFF"
 
 _CFG = (
+    # tune-up of a gate and 1-2 calibration (gate_tuneup, ef_calibration)
+    ("start_gate", "cfg", "dict", "gate setting the tune-up starts from (gate_sequence.Gate)",
+     "experiments", "GateTuneup", ""),
+    ("tune_rounds", "cfg", "1", "most rounds of random circuits", "experiments", "GateTuneup", ""),
+    ("ge_gate", "cfg", "dict", "pi/2 pulse on 0-1 (gate_sequence.Gate), two make the pi pulse",
+     "experiments", "EFCalibration", ""),
+    ("ef_span_mhz", "cfg", "MHz", "half-width of the 1-2 sweep", "experiments", "EFCalibration", ""),
+    ("ef_points", "cfg", "points", "frequencies of the 1-2 sweep", "experiments", "EFCalibration",
+     ""),
     # two_qubit_parity
     ("partner", "cfg", "index", "second qubit of the pair", "experiments", "TwoQubitParity", ""),
     ("partner_freq", "cfg", "MHz", "readout frequency of the partner", "experiments",
@@ -1643,6 +1674,8 @@ for _row in _CFG:
 # run functions carry them on ctx.config). Each cites the qicklab/experiments, qicklab/analysis
 # or qicklab/runs file in which the AST lint finds its literal cfg subscript.
 UNRECORDED_CFG = {
+    **{(k, "cfg"): "gate_tuneup.py: added after the golden was frozen" for k in (
+        "start_gate", "tune_rounds", "ge_gate", "ef_span_mhz", "ef_points")},
     **{(k, "cfg"): "two_qubit_parity.py: added after the golden was frozen" for k in (
         "partner", "partner_freq", "partner_gain")},
     **{(k, "cfg"): "line_response.py: bench loopback, added after the golden was frozen" for k in (
@@ -1796,6 +1829,12 @@ for _key, _units, _meaning, _read_by, _notes in _UNRECORDED:
 # that these and the golden's recorded classes are every ExperimentClass under
 # qicklab/experiments, and that every literal key of the class and its program is listed.
 UNREACHED_CLASSES = {
+    "EFCalibration": ("gate_tuneup.py", "EFCalibration",
+                      "added 2026-12-24, after the golden was frozen; tested on the emulator; its "
+                      "program is gate_sequence.GateSequenceProgram"),
+    "GateTuneup": ("gate_tuneup.py", "GateTuneup",
+                   "added 2026-12-24, after the golden was frozen; tested on the emulator; its "
+                   "program is gate_sequence.GateSequenceProgram"),
     "TwoQubitParity": ("two_qubit_parity.py", "TwoQubitParityProgram",
                        "added 2026-12-24, after the golden was frozen; tested on the emulator"),
     "LineResponse": ("line_response.py", "LinePulseProgram",
@@ -1828,6 +1867,10 @@ UNREACHED_CLASSES = {
                                 "runs undriven_readout_optimize"),
 }
 _UNREACHED_READS = {
+    # their program is gate_sequence.GateSequenceProgram
+    **dict.fromkeys(("EFCalibration", "GateTuneup"), (
+        "res_ch qubit_ch ro_chs nqz qubit_nqz pulse_freq pulse_gain length readout_length "
+        "adc_trig_offset res_phase shots relax_delay ef_gate")),
     "TwoQubitParity": (
         "res_ch ro_chs nqz pulse_freq pulse_gain length readout_length adc_trig_offset "
         "res_phase reps rounds soft_avgs relax_delay shots duration_s"),

@@ -89,6 +89,8 @@ consecutive steps differ in regime. Details in
 | charge_transmission_sweep | `CavitySpecFF` | A | Resonator sweep vs charge bias | [charge_transmission_sweep.md](charge_transmission_sweep.md) |
 | active_reset_verify | `ActiveResetVerify` | A | Verifies the measurement-based active reset ([how reset works](active_reset.md)) | [active_reset_verify.md](active_reset_verify.md) |
 | single_shot | `SingleShotProgramFFMUX` | B | g/e IQ clouds, threshold, readout contrast | [single_shot.md](single_shot.md) |
+| ef_calibration | `EFCalibration` | B | Anharmonicity and pi pulse of the 1-2 transition | [gate_tuneup.md](gate_tuneup.md) |
+| gate_tuneup | `GateTuneup` | B | Joint tune-up of frequency, gain, derivative part and phase of a short pi/2 pulse | [gate_tuneup.md](gate_tuneup.md) |
 | clifford_rb | `CliffordRB` | B | Standard, leakage and purity randomized benchmarking against gate and idle time | [clifford_rb.md](clifford_rb.md) |
 | undriven_single_shot | `UndrivenSingleShot` | B | IQ clouds and switching with no qubit drive | [undriven_single_shot.md](undriven_single_shot.md) |
 | t1_single_shot | `T1_SS` | B | Single-shot (thresholded) T1 | [t1_single_shot.md](t1_single_shot.md) |

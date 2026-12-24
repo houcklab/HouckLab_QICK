@@ -77,6 +77,8 @@ ADDED_STEPS = {
     "output_drift": ("A", "drift_params", "OutputDrift"),
     "line_response": ("A", "line_params", "LineResponse"),
     "clifford_rb": ("B", None, None),
+    "ef_calibration": ("B", None, None),
+    "gate_tuneup": ("B", None, None),
     "photon_dephasing": ("A", None, None),
     "noise_spectrum": ("A", None, None),
     "hidden_share": ("B", None, None),

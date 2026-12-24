@@ -41,6 +41,7 @@ GENERATED = (
 )
 # steps documented on a page not named after them (the others: docs/experiments/<step>.md)
 PAGE_OF = {
+    "ef_calibration": "gate_tuneup",
     "constant_tone": "cw_tones",
     "constant_two_tone": "cw_tones",
     "t1_t2e": "coherence_combos",

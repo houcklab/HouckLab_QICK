@@ -187,6 +187,7 @@ nav:
           - Single shot: experiments/single_shot.md
           - Readout optimisation: experiments/readout_optimize.md
           - Qubit pulse optimisation: experiments/qubit_optimize.md
+          - Gate tune-up and EF calibration: experiments/gate_tuneup.md
           - Randomized benchmarking: experiments/clifford_rb.md
       - Coherence:
           - T1 (energy relaxation): experiments/t1.md
