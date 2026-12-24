@@ -18,20 +18,36 @@ from qicklab.runs import recipes as R
 
 # 1. The loop
 OUT_CH = 1  # generator under test: 1 is the qubit drive, 2, 4, 5, 6 are the flux lines
+CARRIERS = (2000,)  # MHz; the band-pass filter in the loop has to pass every one of them
+BASEBAND_CH = 2  # flux line of the *_baseband steps
+BASEBAND_MHZ = 50  # its tone, inside the band of the balun (10 MHz to 1 GHz); no band-pass filter
 REF_CHS = (5, 6)  # references of the drift run: two other generators, combined into the loop
 CABLE_DELAY_US = 0.0035  # analog delay of the loop, about 0.005 per meter of cable
 
-# 2. The steps
+RF = {"out_ch": OUT_CH, "out_freqs": CARRIERS}
+BASEBAND = {"out_ch": BASEBAND_CH, "out_nqz": 1, "out_freqs": (BASEBAND_MHZ,)}
+HOUR = {"ref_chs": REF_CHS, "interval_s": 20, "duration_s": 3600}
+DAY = {"ref_chs": REF_CHS, "interval_s": 60, "duration_s": 86400}
+
+# 2. The steps. One-qubit gates (gates-1q) ask for line, noise and drift at the qubit frequency; the
+# choice of the coupler (gates-2q section 7) for the *_baseband steps. The printout says which.
 STEP = {
     # a short cable first; then with the drive chain in place and --reference; seconds each
-    "line": R.line_response(out_ch=OUT_CH),
+    "line": R.line_response(out_ch=OUT_CH, out_freq=CARRIERS[0]),
     # two readouts behind a splitter; a few minutes
-    "noise": R.output_noise(out_ch=OUT_CH, cable_delay_us=CABLE_DELAY_US),
+    "noise": R.output_noise(**RF, cable_delay_us=CABLE_DELAY_US),
     # the same with 100 m of cable (about 0.5 us): lower offsets
-    "noise_long_cable": R.output_noise(out_ch=OUT_CH, cable_delay_us=0.5, out_gains=()),
+    "noise_long_cable": R.output_noise(**RF, cable_delay_us=0.5, out_gains=()),
+    # noise that multiplies the height of a flux pulse, then noise added to a held level
+    "noise_baseband": R.output_noise(
+        **BASEBAND, far_detuning=100, read_period_us=100, cable_delay_us=CABLE_DELAY_US
+    ),
+    "level_baseband": R.output_noise(**BASEBAND | {"out_freqs": (0,)}, level_ro_freq=330),
     # one hour first, to see the scatter; then a day
-    "drift_hour": R.output_drift(out_ch=OUT_CH, ref_chs=REF_CHS, interval_s=20, duration_s=3600),
-    "drift_day": R.output_drift(out_ch=OUT_CH, ref_chs=REF_CHS, interval_s=60, duration_s=86400),
+    "drift_hour": R.output_drift(**RF, **HOUR),
+    "drift_day": R.output_drift(**RF, **DAY),
+    "drift_hour_baseband": R.output_drift(**BASEBAND, **HOUR),
+    "drift_day_baseband": R.output_drift(**BASEBAND, **DAY),
 }
 PLAN = [STEP["noise"]]
 
@@ -60,7 +76,7 @@ def main(argv=None):
     if args.reference:
         if args.step != "line":
             parser.error("--reference goes with --step line")
-        plan = [R.line_response(out_ch=OUT_CH, reference=args.reference)]
+        plan = [R.line_response(out_ch=OUT_CH, out_freq=CARRIERS[0], reference=args.reference)]
     return run(bench_session(args.data), plan, dry_run=args.dry_run)
 
 

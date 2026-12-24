@@ -16,6 +16,11 @@ SETTLE_US = 20.0  # tone on before the first trigger
 RECORD_SAMPLES = 1024  # decimated buffer of one readout
 READS_PER_BLOCK = 16000  # below avg_maxlen (16384), so the streamer cannot fall behind
 READ_GAP_US = 0.1  # between two accumulated reads: the loop overhead is about 30 tProc cycles
+SIDE_MHZ = 50.0  # held level: a tone this far above the readout gives the sign of the axis
+SIDE_RECORDS = 4
+RAW_KEYS = ("records", "reads", "side_records")  # complex64 in the file
+TARGETS = (1e-6, 1e-5)  # errors per pi/2 pulse the one-qubit study asks about
+PULSE_PHI0 = 0.47  # height of a flux pulse (gates-2q), to quote amplitude noise as flux noise
 
 
 class BenchToneProgram(RepPeriodMixin, AveragerProgram):
@@ -91,53 +96,76 @@ class OutputNoise(ExperimentClass):
             raise ValueError("ro_chs: one or two readouts")
 
         plans = [self._captures(f, gains) for f in freqs]
-        n_reads = 0 if level[0] else int(cfg["read_blocks"])
-        records, reads, info = [], [], {}
-        rows = {"out": [], "ro": [], "gain": []}
-        t0 = time.monotonic()
-        try:
-            for f, plan in zip(freqs, plans, strict=True):
-                got, realized = [], []
-                for kind, out, ro, gain in plan:
-                    z, prog = self._decimated(out, ro, gain, int(cfg["records"]))
-                    got.append(z)
-                    realized.append((prog.out_mhz, prog.ro_mhz, gain))
-                    if kind == "near":
-                        self._report_level(prog.out_mhz, z)
-                records.append(got)
-                for k, column in zip(rows, zip(*realized, strict=True), strict=True):
-                    rows[k].append(column)
-                if n_reads:
-                    z, info = self._read_series(f, n_reads)
-                    reads.append(z)
-        finally:
-            self.soc.reset_gens()  # the tone is periodic: only this stops it
-        seconds = time.monotonic() - t0
-
         ro0 = self.soccfg["readouts"][cfg["ro_chs"][0]]
-        data = {
-            "out_mhz": np.array([r[0] for r in rows["out"]]) * (0 if level[0] else 1),
+        common = {
             "capture_kind": np.array([p[0] for p in plans[0]]),
-            "capture_out_mhz": np.array(rows["out"]),
-            "capture_ro_mhz": np.array(rows["ro"]),
-            "capture_gain": np.array(rows["gain"]),
-            "records": np.array(records, dtype=np.complex64),
-            "reads": np.array(reads, dtype=np.complex64),
             "dt_us": 1.0 / ro0["f_output"],
-            "read_period_us": info.get("period_us", np.nan),
-            "read_window_us": info.get("window_us", np.nan),
+            "read_period_us": np.nan,
+            "read_window_us": np.nan,
             "fs_adc_mhz": ro0["f_dds"],
             "fs_dac_mhz": self.soccfg["gens"][cfg["out_ch"]]["fs"],
             "cable_delay_us": cfg["cable_delay_us"],
             "gate_time_us": cfg["gate_time_us"],
             "alpha_mhz": cfg["alpha_mhz"],
-            "acquire_s": seconds,
         }
-        print(
-            f"acquired in {seconds:.0f} s, {np.prod(data['records'].shape[:3])} decimated records"
-        )
+        if level[0] or not cfg["read_blocks"]:
+            common["reads"] = np.zeros(0)
+        self.save_config()  # a run that is killed is still a complete record
+        rows, t0 = [], time.monotonic()
+        try:
+            for f, plan in zip(freqs, plans, strict=True):
+                row, info = self._one_frequency(f, plan, common["dt_us"])
+                common |= info | {"acquire_s": time.monotonic() - t0}
+                rows.append(row)
+                self._append(row, common)
+        except KeyboardInterrupt:
+            if not rows:
+                raise
+            print(f"stopped by hand: {len(rows)} of {len(freqs)} output frequencies are complete")
+        finally:
+            self.soc.reset_gens()  # the tone is periodic: only this stops it
+        data = common | {k: np.array([r[k] for r in rows]) for k in rows[0]}
+        n = np.prod(data["records"].shape[:3])
+        print(f"acquired in {data['acquire_s']:.0f} s, {n} decimated records")
         self.data = {"config": cfg, "data": data}
         return self.data
+
+    def _one_frequency(self, f_out, plan, dt_us):
+        """Datasets of one output frequency (one entry each) and the timing of its reads."""
+        n, records, realized, info = int(self.cfg["records"]), [], [], {}
+        for kind, out, ro, gain in plan:
+            z, prog = self._decimated(out, ro, gain, n)
+            records.append(z.astype(np.complex64))
+            realized.append((prog.out_mhz, prog.ro_mhz, gain))
+            if kind == "near":
+                self._report_level(prog.out_mhz, z)
+            if kind == "off_near" and (text := pn.scale_warning(pn.noise_dbfs(z, dt_us))):
+                print("  " + text)
+        out, ro, gain = np.array(realized, dtype=float).T
+        row = {"capture_out_mhz": out, "capture_ro_mhz": ro, "capture_gain": gain}
+        row |= {"out_mhz": out[0] if f_out else 0.0, "records": np.array(records)}
+        if not f_out:
+            tone = plan[0][1] + SIDE_MHZ
+            z, prog = self._decimated(tone, plan[0][2], plan[0][3], min(n, SIDE_RECORDS))
+            row["side_records"] = z.astype(np.complex64)
+            row["side_offset_mhz"] = prog.out_mhz - prog.ro_mhz
+        elif self.cfg["read_blocks"]:
+            z, info = self._read_series(f_out, int(self.cfg["read_blocks"]))
+            row["reads"] = z.astype(np.complex64)
+        return row, info
+
+    def _append(self, row, common):
+        """Add one output frequency to the h5 file and close it again."""
+        with self.datafile() as f:
+            for k, v in common.items():
+                f.add(k, v)
+            for k, v in row.items():
+                v = np.asarray(v)
+                if k not in f:
+                    f.create_dataset(k, data=v[None], maxshape=(None, *v.shape))
+                else:
+                    f[k].resize(len(f[k]) + 1, axis=0)
+                    f[k][-1] = v
 
     def _captures(self, f_out, gains):
         """[(kind, output MHz, readout MHz, gain), ...] of one output frequency."""
@@ -194,8 +222,8 @@ class OutputNoise(ExperimentClass):
             raw = [r.reshape(-1, 2) for r in prog.get_raw()]
             blocks.append([(r[:, 0] + 1j * r[:, 1]) / samples for r in raw])
         info = {
-            "period_us": prog.scheduled_rep_period_us(),
-            "window_us": samples / ro0["f_output"],
+            "read_period_us": prog.scheduled_rep_period_us(),
+            "read_window_us": samples / ro0["f_output"],
         }
         return np.array(blocks), info
 
@@ -214,6 +242,9 @@ class OutputNoise(ExperimentClass):
         self.results = pn.analyze(d)
         required = pn.required_level(1e-6, d["gate_time_us"])
         fig, axes = plt.subplots(1, 2, figsize=(11, 4.5), num=figNum, clear=True)
+        for r in self.results:
+            if text := pn.scale_warning(r["adc_floor_dbfs"]):
+                print(text)
         if d["out_mhz"][0] == 0:
             self._show_level(d, axes)
         else:
@@ -232,18 +263,21 @@ class OutputNoise(ExperimentClass):
         table = {k: [] for k in ("pm", "ssb", "am")}
         for i, r in enumerate(self.results):
             f = d["out_mhz"][i]
-            _print_carrier(f, r, d, required)
+            qubit = f > pn.BASEBAND_MHZ  # else the error of a gate means nothing
+            if _print_loop(f, r):
+                (_print_gate if qubit else _print_height)(r, d, required)
             for k in table:
                 table[k].append(r[k])
             seen = pn.detected(r["pm"]) & r["two_channels"]
             _plot_spec(axes[0], r["pm"], seen, f"C{i}", f"{f:.0f} MHz")
             axes[1].semilogx(pn.GRID, pn.db(r["bound"]), color=f"C{i}", label=f"{f:.0f} MHz")
-            e = r["error"]
-            for key in e:
-                d.setdefault(f"gate_error_{key}", np.full(n, np.nan))[i] = e[key]
-            d.setdefault("gate_error_ok", np.zeros(n))[i] = _measured(r)
-            for key, value in r["error_additive"].items():
-                d.setdefault(f"gate_error_additive_{key}", np.full(n, np.nan))[i] = value
+            values = dict(r["error"]) | {"most": r["most"]["r"]}
+            values |= {f"most_{k}": r["most"][k] for k in ("noise", "lines", "additive", "open")}
+            values |= {f"additive_{k}": v for k, v in r["error_additive"].items()}
+            for key, value in values.items():
+                store = d.setdefault(f"gate_error_{key}", np.full(n, np.nan))
+                store[i] = value if qubit else np.nan
+            d.setdefault("gate_error_ok", np.zeros(n))[i] = qubit and _measured(r)
         self._show_carriers(d)
         for ax, title in zip(
             axes,
@@ -259,25 +293,30 @@ class OutputNoise(ExperimentClass):
                 d[f"{k}_{key}"] = np.array([s[key] for s in specs])
         d["pm_bound"] = np.array([r["bound"] for r in self.results])
         d["level_dbfs"] = np.array([r["level_dbfs"] for r in self.results])
-        d["adc_floor_dbfs"] = np.array([r["adc_floor_dbfs"] for r in self.results])
+        for key in ("adc_floor_dbfs", "sign"):
+            d[key] = np.array([r[key] for r in self.results])
         for key in ("gain", "level_dbfs", "dbc", "dbc_err", "compression_db"):
             d[f"gain_series_{key}"] = np.array([r["gain"][key] for r in self.results])
         lines = [(d["out_mhz"][i], x) for i, r in enumerate(self.results) for x in r["lines"]]
         d["line_carrier_mhz"] = np.array([f for f, _ in lines], dtype=float)
         d["line_offset_hz"] = np.array([x["f_hz"] for _, x in lines], dtype=float)
-        d["line_dbc"] = np.array([x["dbc"] for _, x in lines], dtype=float)
+        for key in ("dbc", "error"):
+            d[f"line_{key}"] = np.array([x[key] for _, x in lines], dtype=float)
 
     def _show_carriers(self, d):
-        """Error against output frequency, next to what timing noise would give from the highest one."""
+        """Loop value against output frequency, beside timing noise scaled from the highest one."""
         top = int(np.argmax(d["out_mhz"]))
         r = self.results[top]
         args = (d["out_mhz"][top], d["out_mhz"], d["gate_time_us"], d["alpha_mhz"])
         d["gate_error_if_timing"] = pn.error_against_carrier(r["pm"], r["ssb"], *args)
         if not _measured(r):
             d["gate_error_if_timing"] = np.full(len(self.results), np.nan)
-        if len(self.results) < 2:
+        if len(self.results) < 2 or d["out_mhz"][top] < pn.BASEBAND_MHZ:
             return
-        print(f"error against carrier (in brackets: scaled as f^2 from {args[0]:.0f} MHz):")
+        print(
+            "error seen in the loop against carrier (in brackets: scaled as f^2 from "
+            f"{args[0]:.0f} MHz):"
+        )
         for f, r, scaled in zip(d["out_mhz"], self.results, d["gate_error_if_timing"], strict=True):
             e = r["error"]
             value = f"{e['r']:.2g}" if _measured(r) else f"< {e['upper']:.2g} (95 %)"
@@ -285,6 +324,18 @@ class OutputNoise(ExperimentClass):
 
     def _show_level(self, d, axes):
         r = self.results[0]
+        ro = float(d["capture_ro_mhz"][0][0])
+        print(f"--- held level, seen around {ro:.1f} MHz ---")
+        print("question: noise a baseband output adds to a flux pulse (gates-2q section 7 item 2);")
+        print(f"  its target, 4.5 nPhi0/rtHz at a height of {PULSE_PHI0} Phi0, is -157 dBc/Hz here")
+        print(_axis(r["sign"]))
+        if not r["tone_ok"]:
+            print("no usable tone at the readout frequency: check the wiring. No result.")
+            axes[0].axis("off")
+            return
+        if not r["sign"]:
+            print(f"  WARNING: every frequency f below may really be {2 * ro:.0f} MHz - f")
+        d |= {k: r[k] for k in ("sign", "level_dbfs", "adc_floor_dbfs")}
         for key, color in (("held", "C0"), ("off", "gray")):
             spec = r[key]
             seen = pn.detected(spec) & r["two_channels"]
@@ -309,11 +360,13 @@ class OutputNoise(ExperimentClass):
     def save_data(self, data=None):
         """Raw records as complex64 (single precision holds them), everything else as usual."""
         d = dict((self.data if data is None else data)["data"])
-        raw = {k: np.asarray(d.pop(k), dtype=np.complex64) for k in ("records", "reads")}
+        raw = {k: np.asarray(d.pop(k), dtype=np.complex64) for k in RAW_KEYS if k in d}
         print(f"Saving {self.fname}")
         super().save_data(d)
         with self.datafile() as f:
             for k, v in raw.items():
+                if k in f and f[k].shape == v.shape:
+                    continue  # written when it was measured
                 if k in f:
                     del f[k]
                 f.create_dataset(k, data=v)
@@ -344,21 +397,32 @@ def _hz(f):
     return f"{f:.3g} Hz"
 
 
-def _print_carrier(f_mhz, r, d, required):
-    """The result in words: what the loopback measured, what it bounds, what it cannot settle."""
+def _axis(sign):
+    """The sign of the baseband axis, as found."""
+    if not sign:
+        return "sign of the frequency axis not found: a tone beside the readout is on neither side"
+    found = "f_ro - f, mirrored, as tProc v1 does" if sign < 0 else "f - f_ro, not mirrored"
+    return f"frequency axis of the readout: a tone at f appears at {found} (found in the data)"
+
+
+def _print_loop(f_mhz, r):
+    """Level, checks and the noise as the loop shows it; False if there is no usable tone."""
     pm, bound = r["pm"], r["bound"]
-    delay = float(d["cable_delay_us"])
     print(f"--- {f_mhz:.1f} MHz ---")
     level = ", ".join(f"{x:.1f}" for x in r["level_dbfs"])
     print(
-        f"ADC level {level} dBFS; ADC noise {r['adc_floor_dbfs']:.1f} dBFS/Hz = "
-        f"{r['adc_floor_dbc']:.1f} dBc/Hz of the tone"
+        f"ADC level {level} dBFS; noise with the tone off {r['adc_floor_dbfs']:.1f} dBFS/Hz "
+        f"(published for the ADC: about {pn.ADC_NOISE_DBFS:.0f}) = {r['adc_floor_dbc']:.1f} dBc/Hz"
     )
     if not r["tone_ok"]:
         print(
             "no usable tone: check the wiring, the output channel and the attenuation. No result."
         )
-        return
+        return False
+    print(_axis(r["sign"]))
+    if not r["sign"]:
+        print("the detuned capture does not show the tone where it has to be. No result.")
+        return False
     if not r["two_channels"]:
         print("one readout: the ADC noise is in every number, all of them are upper limits")
     elif r["imaginary_bins"] > 1:
@@ -372,38 +436,75 @@ def _print_carrier(f_mhz, r, d, required):
         )
     for x in r["lines"]:
         print(f"  line at {_hz(x['f_hz'])}: {x['dbc']:.1f} dBc {x['name']}")
-    e, a = r["error"], r["error_additive"]
+    return True
+
+
+def _print_gate(r, d, required):
+    """What a qubit can suffer at most, what decides it, and below that what the loop shows."""
+    e, a, most = r["error"], r["error_additive"], r["most"]
+    delay = float(d["cable_delay_us"])
     gate, alpha = float(d["gate_time_us"]) * 1e3, abs(float(d["alpha_mhz"]))
-    head = (
-        f"error per pi/2 pulse of {gate:.1f} ns with |alpha| {alpha:.0f} MHz, from the loop noise:"
+    print("question: does the noise of this output allow a one-qubit gate of 1e-6, or of 1e-5?")
+    clifford = pn.CLIFFORD_PULSES
+    limit = f"at most {most['r']:.2g} (95 %, per Clifford {most['r'] * clifford:.2g})"
+    limit = limit if most["r"] < 0.1 else "no limit from this loop"
+    print(f"ERROR PER PI/2 PULSE of {gate:.1f} ns with |alpha| {alpha:.0f} MHz: {limit}")
+    print(
+        f"  made of: noise {most['noise']:.2g}, shared clock included; lines {most['lines']:.2g}; "
+        f"noise with the tone off {most['additive']:.2g}, {pn.SHAPED:.0f} x for a shaped pulse; "
+        f"offsets without data {most['open']:.2g}, if the last level goes on"
+    )
+    for target in TARGETS:
+        if most["r"] < target:
+            print(f"  {target:.0e}: settled, the noise costs less")
+            continue
+        offsets, lines, parts = pn.deciding(most, [x["error"] for x in r["lines"]], target)
+        names = [f"{_hz(lo)} to {_hz(hi)}" for lo, hi in offsets]
+        names += [f"the line at {_hz(r['lines'][k]['f_hz'])}" for k in lines]
+        words = {"additive": "the noise with the tone off", "open": "offsets without data"}
+        names += [words[k] for k in parts]
+        print(f"  {target:.0e}: NOT settled, decided by {', '.join(names)}")
+    print(
+        f"  what the clock shared by output and ADC does cancels below {_hz(1 / (6e-6 * delay))} "
+        f"in the {delay * 1e3:.3g} ns loop: a longer cable or an analyzer with its own reference tells"
     )
     if _measured(r):
-        print(
-            f"{head} {e['r']:.2g} +- {e['err']:.1g} "
-            f"(per Clifford {e['r'] * pn.CLIFFORD_PULSES:.2g})"
-        )
+        value = f"{e['r']:.2g} +- {e['err']:.1g} (per Clifford {e['r'] * clifford:.2g})"
     else:
-        print(
-            f"{head} < {e['upper']:.2g} (95 %, per Clifford {e['upper'] * pn.CLIFFORD_PULSES:.2g})"
-        )
-    print(f"  offsets without data would add {e['r_open']:.1g} if the last level went on")
+        value = f"< {e['upper']:.2g} (95 %, per Clifford {e['upper'] * clifford:.2g})"
+    print(f"  seen in the loop, without the lines (not the number of a qubit): {value}")
     if a["r"] > 2 * a["err"] and r["two_channels"]:
-        print(f"  noise present with the tone off costs {a['r']:.2g} +- {a['err']:.1g} by itself")
+        value = f"{a['r']:.2g} +- {a['err']:.1g}"
     else:
-        print(f"  noise present with the tone off costs < {a['upper']:.2g} (95 %)")
+        value = f"< {a['upper']:.2g} (95 %)"
+    print(f"  noise with the tone off, for a constant tone: {value}")
     g = r["gain"]
     if len(g["gain"]) > 1:
-        print(
-            f"  80 to 200 MHz from the tone at gain {g['gain'][-1]:.0f}: "
-            f"{pn.db(max(g['additive'] + pn.Z95 * g['additive_err'], 1e-30)):.1f} dBc/Hz at most does "
-            f"not scale with the gain, {pn.db(max(g['scaled'] + pn.Z95 * g['scaled_err'], 1e-30)):.1f} "
-            f"at most does; compression {np.min(g['compression_db']):.2f} dB"
+        fixed, scaled = (
+            pn.db(max(g[k], 0) + pn.Z95 * g[f"{k}_err"]) for k in ("additive", "scaled")
         )
-    good = pn.settled_ranges(bound, required)
+        print(
+            f"  80 to 200 MHz from the tone at gain {g['gain'][-1]:.0f}: {fixed:.1f} dBc/Hz at "
+            f"most does not scale with the gain, {scaled:.1f} at most does; compression "
+            f"{np.min(g['compression_db']):.2f} dB"
+        )
+    good = pn.settled_ranges(r["bound"], required)
     text = ", ".join(f"{_hz(lo)} to {_hz(hi)}" for lo, hi in good) or "no offset"
     print(f"  settled by the loop (bound below the {required:.0f} dBc/Hz that cost 1e-6): {text}")
+
+
+def _print_height(r, d, required):
+    """Tone on a baseband output: noise that multiplies the height of a flux pulse."""
+    am = r["am"]
+    print("question: how steady is the height of a flux pulse from this output (gates-2q section")
+    print(f"  7 item 2)? Amplitude noise, and as flux noise on a pulse of {PULSE_PHI0} Phi0; its")
+    print("  target for all white flux noise is 4.5 nPhi0/rtHz")
+    seen = pn.detected(am) & r["two_channels"]
+    for k in np.flatnonzero(np.isfinite(am["L"]))[::5]:
+        flux = 1e9 * PULSE_PHI0 * np.sqrt(2 * (am["L"] if seen[k] else pn.upper95(am))[k])
+        print(f"  {_hz(pn.GRID[k]):>9}  {_value(am, k, seen[k]):32} {flux:.2g} nPhi0/rtHz")
+    added = r["additive"]["L"] + pn.Z95 * r["additive"]["err"]
     print(
-        f"  every other offset needs an analyzer with its own reference: the clock noise shared by "
-        f"output and ADC cancels below {_hz(1 / (6 * delay * 1e-6))} for the {delay * 1e3:.3g} ns "
-        "loop"
+        f"  noise with the tone off: < {pn.db(max(added, 1e-30)):.1f} dBc/Hz (95 %), "
+        f"{1e9 * PULSE_PHI0 * np.sqrt(max(added, 0) / 2):.2g} nPhi0/rtHz"
     )

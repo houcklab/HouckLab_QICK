@@ -198,7 +198,7 @@ def output_noise(
     out_ch=None,
     out_nqz=None,
     ro_chs=(0, 1),
-    out_freqs=(1500, 2000, 2350),
+    out_freqs=(2000,),
     out_gain=30000,
     out_gains=(7500, 15000),
     level_ro_freq=160,

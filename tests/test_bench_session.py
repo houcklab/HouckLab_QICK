@@ -44,10 +44,24 @@ def test_yoko_fixed_without_a_source(monkeypatch, tmp_path):
 
 def test_every_bench_step_dry_runs(tmp_path):
     session = bench.bench_session(tmp_path / "data")
-    short = R.output_drift(out_ch=bench.OUT_CH, ref_chs=bench.REF_CHS, interval_s=1, duration_s=15)
-    report = run(session, [bench.STEP["line"], bench.STEP["noise"], short], dry_run=True)
-    assert [e["status"] for e in report] == ["ok"] * 3 and all(e["programs"] for e in report)
+    quick = {"ref_chs": bench.REF_CHS, "interval_s": 1, "duration_s": 15}
+    plan = [step for name, step in bench.STEP.items() if not name.startswith("drift")]
+    plan += [R.output_drift(**which, **quick) for which in (bench.RF, bench.BASEBAND)]
+    report = run(session, plan, dry_run=True)
+    assert [e["status"] for e in report] == ["ok"] * 7 and all(e["programs"] for e in report)
     assert not (tmp_path / "data").exists()
+
+
+def test_steps_for_the_drive_and_for_a_baseband_output():
+    asked = {name: step.arguments({})[0] for name, step in bench.STEP.items()}
+    drive = {"noise", "noise_long_cable", "drift_hour", "drift_day"}
+    for name in drive:  # one carrier, the one the filter in the loop passes
+        assert (asked[name]["out_ch"], asked[name]["out_freqs"]) == (1, bench.CARRIERS)
+    assert bench.CARRIERS == (2000,) and asked["line"]["out_freq"] == 2000
+    for name in ("noise_baseband", "drift_hour_baseband", "drift_day_baseband"):
+        assert (asked[name]["out_ch"], asked[name]["out_freqs"]) == (2, (50,))
+    assert asked["level_baseband"]["out_freqs"] == (0,)
+    assert set(asked) - drive - {"line"} == {name for name in asked if name.endswith("baseband")}
 
 
 def test_the_command_line_needs_a_data_folder(capsys):

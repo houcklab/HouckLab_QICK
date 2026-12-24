@@ -278,7 +278,7 @@ Recipe: `R.output_noise(...)` (`qicklab.runs.recipes`, `help(R.output_noise)`): 
 | `out_ch` | `None` | index | generator under test | None: qubit_ch |
 | `out_nqz` | `None` | 1 | Nyquist zone of the generators | None: qubit_nqz |
 | `ro_chs` | `(0, 1)` | index | ADC readouts behind the splitter | None: the board's ro_chs |
-| `out_freqs` | `(1500, 2000, 2350)` | MHz | output frequencies; (0,) holds a level |  |
+| `out_freqs` | `(2000,)` | MHz | output frequencies; (0,) holds a level | the band-pass filter in the loop has to pass all of them |
 | `out_gain` | `30000` | DAC units | gain of the constant tone, 0..32767 |  |
 | `out_gains` | `(7500, 15000)` | DAC units | extra gains for the noise density against gain |  |
 | `level_ro_freq` | `160` | MHz | readout frequency and reference tone of a held level |  |
@@ -412,7 +412,7 @@ Recipe: `R.line_response(...)` (`qicklab.runs.recipes`, `help(R.line_response)`)
 | `records` | `256` | 1 | runs of the long pulse, 7 pulses each | rounded up to a multiple of 4 |
 | `read_blocks` | `10` | 1 | blocks of 16000 accumulated reads, four or more |  |
 | `gate_time_us` | `0.02` | us | length of the gate pulse | rounded to whole tProc cycles; the error is quoted for it |
-| `reference` | `None` | text | h5 file of the run through a short cable | None: the loop is judged alone |
+| `reference` | `None` | text | h5 file of the run through a short cable | None: the loop is judged alone; same out_freq, out_gain, out_nqz and gate_time_us |
 
 ### R.two_qubit_parity
 

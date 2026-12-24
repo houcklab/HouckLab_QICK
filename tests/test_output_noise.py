@@ -25,6 +25,8 @@ FIR_HALF = [
     2383, 2094, 1556, 786, -172, -1251, -2364, -3408, -4271, -4839, -5010, -4696, -3838, -2410,
     -422, 2076, 4993, 8205, 11560, 14889, 18012, 20758, 22971, 24523, 25322,
 ]  # fmt: skip
+# reading of a full-scale tone: half of a real tone, mixer keeps 16 of 32 bits, filter drops 19 bits
+FULL_SCALE = 32767 * 0.5 * (32767 / 2**16) * 2 * sum(FIR_HALF) / 2**19
 
 
 def fir_response(f_mhz):
@@ -49,13 +51,18 @@ class LoopBench:
 
     own / shared: L(f) of the output's own and of the shared clock noise (linear, 1/Hz);
     additive: white noise of the output, per Hz of a full-scale tone; adc: the same for each ADC.
-    line: (offset Hz, dBc) of a phase-modulation line.
+    band: (from, to) in MHz at the output, the additive noise is only there. line: (offset Hz, dBc)
+    of a phase-modulation line. mirrored: the readout adds its frequency instead of subtracting it,
+    as with tProc v1, and shows the complex conjugate.
     """
 
-    gain_to_adc = 0.5 * 32767 / 32767  # full-scale output reads -6 dBFS
+    gain_to_adc = 0.5 * FULL_SCALE / 32767  # full-scale output reads -6 dBFS
+    unit = FULL_SCALE  # reading of a full-scale tone, for the noise of the ADC
 
-    def __init__(self, own=None, shared=None, tau_us=0.005, additive=0.0, adc=10**-14.9, line=None):
+    def __init__(self, own=None, shared=None, tau_us=0.005, additive=0.0, adc=10**-14.9, line=None,
+                 band=None, mirrored=True):  # fmt: skip
         zero = np.zeros_like
+        self.band, self.mirrored = band, mirrored
         self.own, self.shared = own or zero, shared or zero
         self.tau_us, self.additive, self.adc, self.line = tau_us, additive, adc, line
         self.ro_mhz, self.tone, self._block = {}, None, None
@@ -74,7 +81,7 @@ class LoopBench:
         delayed = clock * np.exp(-2j * np.pi * f * self.tau_us * 1e-6)
         phi = np.fft.irfft(own + clock - delayed, m)[:n]
         if self.line is not None:
-            beta = 2 * 10 ** (self.line[1] / 20)
+            beta = 2 * 10 ** (self.line[1] / 20) * np.sinc(self.line[0] * dt_s)  # mean over dt_s
             t = np.arange(n) * dt_s
             phi += beta * np.sin(2 * np.pi * self.line[0] * t + rng.uniform(0, 2 * np.pi))
         return phi
@@ -90,13 +97,20 @@ class LoopBench:
             tone = amp * np.exp(1j * self._phase(m, dt_s, rng))
             tone = tone * np.exp(2j * np.pi * (self.tone.freq_mhz - ro) * 1e6 * t)
             full = 32767 * self.gain_to_adc
-            self._signal = tone + self._white(self.additive * full**2, m, dt_s, rng)
+            noise = self._white(self.additive * full**2, m, dt_s, rng)
+            if self.band is not None:
+                f = np.fft.fftfreq(m, dt_s) / 1e6 + ro
+                noise = np.fft.ifft(np.fft.fft(noise) * ((f > self.band[0]) & (f < self.band[1])))
+            self._signal = tone + noise
             self._block = block
-        z = self._signal + self._white(self.adc * 32767**2, m, dt_s, rng)
+        z = self._signal + self._white(self.adc * self.unit**2, m, dt_s, rng)
         if self._h is None or len(self._h) != m:
             self._h = fir_response(np.fft.fftfreq(m, dt_s) / 1e6)
         z = np.fft.ifft(np.fft.fft(z) * self._h)[::over][skip : skip + n]
-        return np.round(z.real) + 1j * np.round(z.imag)
+        return self._axis(np.round(z.real) + 1j * np.round(z.imag))
+
+    def _axis(self, z):
+        return z.conj() if self.mirrored else z
 
     @staticmethod
     def _white(density, m, dt_s, rng):
@@ -115,9 +129,10 @@ class LoopBench:
         else:
             phi = self._phase(n, dt_s, rng).reshape(block.n, over)[:, :k].mean(1)
         z = self.tone.gain * self.gain_to_adc * np.exp(1j * phi)
-        var = self.adc * 32767**2 / (window * 1e-6) / 2
+        var = self.adc * self.unit**2 / (window * 1e-6) / 2
         shape = (block.n, len(block.readouts))
-        return z[:, None] + np.sqrt(var) * (rng.normal(size=shape) + 1j * rng.normal(size=shape))
+        noise = np.sqrt(var) * (rng.normal(size=shape) + 1j * rng.normal(size=shape))
+        return self._axis(z[:, None] + noise)
 
 
 class LoopSoc(SimSoc):
@@ -226,6 +241,38 @@ def test_required_levels_of_the_report():
     assert pn.db(1e-5 / pn.additive_error(0.0, 0.0132)) == pytest.approx(-134.935, abs=0.01)
 
 
+def test_error_of_a_line_against_a_pulse_sequence():
+    """Random pi/2 sequences played with a phase that oscillates: error per gate, no filter used."""
+    tau, dbc, n = 0.0132, -45.0, 24
+    beta, rng = 2 * 10 ** (dbc / 20), np.random.default_rng(3)
+    env = 1 - np.cos(2 * np.pi * (np.arange(n) + 0.5) / n)
+    pauli = np.array([[[0, 1], [1, 0]], [[0, -1j], [1j, 0]]])
+
+    def rotate(axis, angle):
+        gen = np.cos(axis)[:, None, None] * pauli[0] + np.sin(axis)[:, None, None] * pauli[1]
+        return np.cos(angle / 2) * np.eye(2) - 1j * np.sin(angle / 2) * gen
+
+    gates, runs, turn = 80, 300, {"X": 0, "Y": 1, "-X": 2, "-Y": 3, "I": np.nan}
+    played = [
+        [g for c in rng.integers(24, size=gates) for g in pn._CLIFFORDS[c]] for _ in range(runs)
+    ]
+    axes = np.array([[turn[g] for g in seq[:gates]] for seq in played]) * np.pi / 2
+    for f_mhz in (5.0, 40.0):
+        real = ideal = np.tile(np.eye(2, dtype=complex), (runs, 1, 1))
+        start = rng.uniform(0, 2 * np.pi, runs)
+        for g in range(gates):
+            idle, axis = np.isnan(axes[:, g]), np.nan_to_num(axes[:, g])
+            for k in range(n):
+                angle = np.pi / 2 * env[k] / n * ~idle[:, None, None]
+                t = (g + (k + 0.5) / n) * tau
+                real = rotate(axis + beta * np.sin(2 * np.pi * f_mhz * t + start), angle) @ real
+                ideal = rotate(axis, angle) @ ideal
+        overlap = np.abs(np.einsum("rij,rij->r", ideal.conj(), real)) / 2
+        error = 2 / 3 * np.mean(1 - overlap**2) / gates
+        formula = pn.line_error(f_mhz * 1e6, 10 ** (dbc / 10), 0.0, tau, 106.0)
+        assert error == pytest.approx(formula, rel=0.2), f_mhz
+
+
 def test_binned_weights_agree_with_the_integral():
     level = _spec_curve(PLL, 1e9, 2.4e9, False)
     spec = {"L": 10 ** (level(pn.GRID) / 10), "err": np.zeros(len(pn.GRID))}
@@ -329,7 +376,7 @@ def test_one_readout_never_claims_a_measurement(tmp_path, soccfg, capsys):
     exp, d, _ = measure(tmp_path, soccfg, LoopBench(), ro_chs=[0], records=8, read_blocks=2)
     exp.display(exp.data)
     out = capsys.readouterr().out
-    assert "all of them are upper limits" in out and "+-" not in out.split("error per")[1][:120]
+    assert "all of them are upper limits" in out and "+-" not in out.split("ERROR PER")[1]
     assert d["gate_error_ok"][0] == 0
 
 
@@ -339,7 +386,7 @@ def test_open_loop_gives_no_result(tmp_path, soccfg, capsys):
     exp, d, _ = measure(tmp_path, soccfg, bench, records=8, read_blocks=2)
     exp.display(exp.data)
     out = capsys.readouterr().out
-    assert "weak tone" in out and "no usable tone" in out and "error per" not in out
+    assert "weak tone" in out and "no usable tone" in out and "ERROR PER" not in out
     assert np.isnan(d["gate_error_r"][0]) and d["gate_error_ok"][0] == 0
 
 
@@ -355,6 +402,103 @@ def test_noise_that_stays_with_the_tone_off(tmp_path, soccfg):
     assert abs(g["additive"] - additive) < 4 * g["additive_err"]
     assert abs(g["scaled"] - 10**-14.0) < 4 * g["scaled_err"]
     assert np.all(np.abs(g["compression_db"]) < 0.01)
+
+
+@pytest.mark.parametrize("mirrored", [True, False])
+def test_both_signs_of_the_readout_axis(tmp_path, soccfg, capsys, mirrored):
+    """Noise of the output between 1860 and 1920 MHz stays there; the tone is at 2000 MHz."""
+    bench = LoopBench(additive=10**-13.0, band=(1860, 1920), mirrored=mirrored)
+    more = {"records": 48, "read_blocks": 2, "out_gains": [16000]}
+    exp, d, _ = measure(tmp_path, soccfg, bench, **more)
+    exp.display(exp.data)
+    text = {True: "f_ro - f, mirrored, as tProc v1 does", False: "f - f_ro, not mirrored"}
+    assert text[mirrored] in capsys.readouterr().out
+    r = exp.results[0]
+    assert r["sign"] == d["sign"][0] == (-1 if mirrored else 1)
+    ssb = r["ssb"]["L"]
+    inside, outside = np.argmin(np.abs(pn.GRID - 112e6)), np.argmin(np.abs(pn.GRID - 178e6))
+    assert ssb[inside] == pytest.approx(10**-13.0 * (32767 / 32000) ** 2, rel=0.1)
+    assert ssb[outside] < 0.02 * ssb[inside]
+    assert np.all(np.abs(r["gain"]["compression_db"]) < 0.01) and not r["lines"]
+
+
+def test_a_tone_on_neither_side_gives_no_result(tmp_path, soccfg, capsys):
+    class Deaf(LoopBench):  # the detuned readout does not see the tone
+        def decimated(self, block, readout, n, dt_us, rng):
+            z = super().decimated(block, readout, n, dt_us, rng)
+            detuned = abs(self.ro_mhz[readout.ro] - self.tone.freq_mhz) > 1
+            return np.round(rng.normal(0, 2, n) + 1j * rng.normal(0, 2, n)) if detuned else z
+
+    exp, d, _ = measure(tmp_path, soccfg, Deaf(), records=8, read_blocks=2)
+    exp.display(exp.data)
+    out = capsys.readouterr().out
+    assert "does not show the tone where it has to be. No result." in out and "ERROR PER" not in out
+    assert np.isnan(d["gate_error_most"][0])
+
+
+def test_adc_scale_is_derived_and_checked_with_the_noise(tmp_path, soccfg, capsys):
+    assert pn.ADC_FULL_SCALE == pytest.approx(FULL_SCALE, rel=1e-9)
+    few = {"records": 8, "read_blocks": 2}
+    exp, d, _ = measure(tmp_path, soccfg, LoopBench(), **few)
+    exp.display(exp.data)
+    assert d["level_dbfs"][0] == pytest.approx([-6.23, -6.23], abs=0.05)
+    assert d["adc_floor_dbfs"][0] == pytest.approx(-149, abs=0.6)
+    assert "WARNING" not in capsys.readouterr().out
+    bench = LoopBench()  # a board on which full scale reads 32767 after all
+    bench.unit, bench.gain_to_adc = 32767, 0.5
+    exp, d, _ = measure(tmp_path, soccfg, bench, **few)
+    early = capsys.readouterr().out  # while the attenuation can still be changed
+    exp.display(exp.data)
+    for out in (early, capsys.readouterr().out):
+        assert "scale of the ADC level is wrong" in out and "18 dB below" in out
+
+
+def test_headline_holds_with_shared_clock_noise(tmp_path, soccfg, capsys):
+    """Clock noise the loop hides: the loop value is below the truth, the headline above it."""
+
+    def clock(f):
+        return 10**-12.6 / (1 + (f / 5e6) ** 2)
+
+    bench = LoopBench(shared=clock, tau_us=0.0035)
+    exp, d, _ = measure(tmp_path, soccfg, bench, records=128, cable_delay_us=0.0035)
+    exp.display(exp.data)
+    truth = pn.phase_noise_error(lambda f: pn.db(clock(f)), 0.0132, 106.0)
+    assert d["gate_error_upper"][0] < truth < d["gate_error_most"][0] < 5 * truth
+    out = capsys.readouterr().out
+    assert "1e-06: NOT settled, decided by" in out and "1e-05: settled" in out
+    offsets, _, _ = pn.deciding(exp.results[0]["most"], [], 1e-6)
+    assert 5e5 < offsets[0][0] and offsets[-1][1] < 4e7  # where this loop hides the clock
+
+
+def test_headline_counts_lines(tmp_path, soccfg, capsys):
+    """-50 dBc at 40 MHz costs 8e-6: 6e-6 from the axis of the pulses, 2e-6 leak."""
+    bench = LoopBench(line=(40e6, -50.0), tau_us=0.0035)
+    exp, d, _ = measure(tmp_path, soccfg, bench, records=64, cable_delay_us=0.0035)
+    exp.display(exp.data)
+    cost = pn.line_error(40e6, 1e-5, 1e-5, 0.0132, 106.0)
+    assert cost == pytest.approx(8.1e-6, rel=0.05)
+    assert cost < d["gate_error_most_lines"][0] < 2 * cost  # 1/transfer at 40 MHz is 1.6 at most
+    assert "1e-06: NOT settled, decided by the line at 39.9 MHz" in capsys.readouterr().out
+
+
+def test_headline_counts_added_noise_for_a_shaped_pulse(tmp_path, soccfg):
+    bench = LoopBench(additive=10**-14.0, tau_us=0.0035)
+    more = {"records": 64, "read_blocks": 2, "cable_delay_us": 0.0035, "out_gains": [8000, 16000]}
+    exp, d, _ = measure(tmp_path, soccfg, bench, **more)
+    exp.display(exp.data)
+    tone = 10**-14.0 * (32767 / 32000) ** 2
+    shaped = 2.5 * 4 * tone * (np.pi / 13.2e-9) ** 2 * 13.2e-9 / 6
+    assert d["gate_error_additive_r"][0] == pytest.approx(shaped / 4, rel=0.1)
+    assert shaped < d["gate_error_most_additive"][0] < 1.2 * shaped < d["gate_error_most"][0]
+
+
+def test_baseband_tone_answers_another_question(tmp_path, soccfg, capsys):
+    base = {"out_freqs": [50.0], "far_detuning": 100.0, "records": 8, "read_blocks": 2}
+    exp, d, _ = measure(tmp_path, soccfg, LoopBench(), **base)
+    exp.display(exp.data)
+    out = capsys.readouterr().out
+    assert "--- 50.0 MHz ---" in out and "height of a flux pulse" in out and "ERROR PER" not in out
+    assert np.isnan(d["gate_error_most"][0]) and d["gate_error_ok"][0] == 0
 
 
 def test_error_against_carrier(tmp_path, soccfg, capsys):
@@ -381,6 +525,22 @@ def test_held_level(tmp_path, soccfg):
     truth = 10**-13.8 * (32767 / 32000) ** 2
     pull = (r["held"]["L"][ok] - truth) / r["held"]["err"][ok]
     assert np.abs(pull).max() < 4.5
+
+
+@pytest.mark.parametrize("mirrored", [True, False])
+def test_held_level_noise_stays_at_its_frequency(tmp_path, soccfg, capsys, mirrored):
+    bench = LoopBench(additive=10**-13.0, band=(60, 90), mirrored=mirrored)
+    exp, d, _ = measure(tmp_path, soccfg, bench, out_freqs=[0], records=64)
+    exp.display(exp.data)
+    L = exp.results[0]["held"]["L"]
+    at = {f: L[np.argmin(np.abs(pn.GRID - f * 1e6))] for f in (70.8, 224.0)}
+    assert at[70.8] == pytest.approx(10**-13.0 * (32767 / 32000) ** 2, rel=0.1)
+    assert at[224.0] < 0.05 * at[70.8]
+    assert ("not mirrored" in capsys.readouterr().out) != mirrored
+    # a file from before the extra capture: said, not guessed
+    old = {k: v for k, v in exp.data["data"].items() if not k.startswith("side_")}
+    exp.display({"config": exp.cfg, "data": old})
+    assert "may really be 320 MHz - f" in capsys.readouterr().out
 
 
 # files ------------------------------------------------------------------------------------------------
@@ -424,6 +584,34 @@ def test_saved_file_can_be_analyzed_again_with_a_trace(tmp_path, soccfg, capsys)
     assert pn.db(after["bound"][k]) == pytest.approx(-140, abs=0.5)
     pn.write_csv(tmp_path / "out.csv", after["pm"])
     assert (tmp_path / "out.csv").read_text().count("analyzer") > 20
+
+
+def test_stopped_run_keeps_every_finished_frequency(tmp_path, soccfg, capsys):
+    import h5py
+
+    class Stopped(LoopBench):
+        def decimated(self, block, readout, n, dt_us, rng):
+            z = super().decimated(block, readout, n, dt_us, rng)
+            if self.tone.freq_mhz > 2100:
+                raise KeyboardInterrupt
+            return z
+
+    few = {"out_freqs": [1500.0, 2000.0, 2350.0], "records": 8, "read_blocks": 2}
+    exp, d, soc = measure(tmp_path, soccfg, Stopped(own=own_noise), **few)
+    assert "2 of 3 output frequencies are complete" in capsys.readouterr().out
+    with h5py.File(exp.fname) as f:  # before display or save_data
+        saved = {k: f[k][()] for k in f}
+        assert "config" in f.attrs
+    assert saved["records"].shape[0] == saved["reads"].shape[0] == len(saved["out_mhz"]) == 2
+    before = [r["error"]["r"] for r in pn.analyze(saved)]
+    exp.display(exp.data)
+    exp.save_data(exp.data)
+    with h5py.File(exp.fname) as f:
+        after = pn.analyze({k: f[k][()] for k in f})
+        assert f["records"].dtype == np.complex64 and len(f["gate_error_most"]) == 2
+    assert before == pytest.approx([r["error"]["r"] for r in after])
+    with pytest.raises(KeyboardInterrupt):  # nothing complete: nothing to keep
+        measure(tmp_path, soccfg, Stopped(), out_freqs=[2350.0], records=8, read_blocks=2)
 
 
 def test_run_functions_take_channels_from_the_board(tmp_path, soccfg):

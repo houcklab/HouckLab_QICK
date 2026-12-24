@@ -11,7 +11,7 @@ Recipe: `R.output_noise(...)` (`qicklab.runs.recipes`, `help(R.output_noise)`): 
 | `out_ch` | `None` | index | generator under test | None: qubit_ch |
 | `out_nqz` | `None` | 1 | Nyquist zone of the generators | None: qubit_nqz |
 | `ro_chs` | `(0, 1)` | index | ADC readouts behind the splitter | None: the board's ro_chs |
-| `out_freqs` | `(1500, 2000, 2350)` | MHz | output frequencies; (0,) holds a level |  |
+| `out_freqs` | `(2000,)` | MHz | output frequencies; (0,) holds a level | the band-pass filter in the loop has to pass all of them |
 | `out_gain` | `30000` | DAC units | gain of the constant tone, 0..32767 |  |
 | `out_gains` | `(7500, 15000)` | DAC units | extra gains for the noise density against gain |  |
 | `level_ro_freq` | `160` | MHz | readout frequency and reference tone of a held level |  |
@@ -58,6 +58,9 @@ multiplied by 4 sin^2(pi f tau), with tau the analog delay between the two conve
 - Below that, down to 10 kHz, a loop cannot give the noise a qubit sees. It needs an analyzer with
   its own reference ([below](#analyzer)). The program prints both numbers for every offset: what
   the loop shows, and the 95 % bound on the absolute noise, `measured / min(1, transfer)`.
+- The error per gate it prints first is computed from that bound, lines and added noise included. It
+  is what a qubit can suffer at most. If it does not settle 1e-6 or 1e-5, the offsets, lines or
+  parts that decide are named. The smaller number the loop itself shows comes below it.
 
 The digital latency of the generator and the readout does not count in tau. A clock error acts
 only at the moment a sample is converted, and a number that waits in a register for some clock
@@ -80,13 +83,21 @@ ADC 0, 1   ______ 20 us ______[## window ##]_[## window ##]_[## ...   16000 shor
 | off_near, off_far | gain 0 | the same two | ADC noise, noise the output keeps with no tone, filter shape |
 | gain g | on, gain g | as far | noise density at 80 to 200 MHz against gain |
 | reads | on | at the tone | phase and amplitude noise, about 190 Hz to 250 kHz |
+| held level only: side | on, 50 MHz above `level_ro_freq` | `level_ro_freq` | sign of the frequency axis, 4 records |
 
+- **Sign of the frequency axis.** The readout multiplies the signal with its own tone. With tProc v1
+  that tone adds its frequency (`FLIP_DOWNCONVERSION = False` in `qick_asm.py`, READ, not
+  confirmed on a board), so an output at f appears at f_ro - f and the sidebands are exchanged.
+  tProc v2 subtracts. The analysis does not rely on either: it looks at which side of the far capture
+  (of the side capture for a held level) the tone sits, undoes the exchange and prints what it found.
+  A tone on neither side gives no result.
 - Tone and readout frequency are rounded to the step common to generator and readout (`freq2reg`
   with `ro_ch`, `declare_readout` with `gen_ch`; 8 Hz for 6881.28 and 2457.6 MHz).
   The offset between them is exact, so there is no slow phase ramp.
 - `acquire_decimated` returns only the sum over its repeats. The step passes it a wrapper around
   `soc` (`RecordTap`) that keeps every record as it is fetched.
-- The generator is stopped by `reset_gens()` in a `finally`, also after Ctrl-C.
+- Every finished output frequency is written to the file at once. Ctrl-C ends the run and analyzes the
+  finished ones. The generator is stopped by `reset_gens()` in a `finally` in any case.
 
 ## How to run
 
@@ -99,12 +110,16 @@ PLAN = [R.output_noise(out_freqs=(0,), level_ro_freq=330)]                      
 
 1. Connect the loop with 20 dB of attenuation. The first line printed is the ADC level. Take
    attenuation out until it reads between -8 and -3 dBFS. Above -1 dBFS the program warns: stop,
-   add attenuation and start again.
+   add attenuation and start again. **Look at the ADC noise first**: it checks the scale of the
+   level ([below](#adc-noise-and-how-many-records)). If the program warns that it is far from
+   -150 dBFS/Hz, the level is not to be trusted.
 2. Set `cable_delay_us` to the length of the loop: about 5 ns per meter of cable plus the board
    traces (to be checked, about 0.5 to 1 ns).
 3. Run. Repeat with a 10 m cable if the 3 to 17 MHz range matters.
 4. Use the bench session, `python -m runners.bench --data <folder>`: it opens no charge source. In a
-   session of a device file, `run()` opens the source and ramps it to `bias_v` first.
+   session of a device file, `run()` opens the source and ramps it to `bias_v` first. Its steps are
+   `noise` (one carrier, 2000 MHz; `CARRIERS` at the top of `runners/bench.py`), `noise_long_cable`,
+   `noise_baseband` and `level_baseband` (flux output, `--step <name>`).
 5. Repeat with the tone on another output and once with the output connector terminated at the
    splitter input: the second one is the noise floor of the whole method.
 
@@ -116,7 +131,7 @@ from qicklab.analysis import phase_noise as pn
 with h5py.File("..._data.h5") as f:
     d = {k: f[k][()] for k in f}
 r = pn.analyze(d, analyzer={2000: "trace_2000MHz.csv"})     # {output MHz: file}
-print(r[1]["error"], pn.settled_ranges(r[1]["bound"], pn.required_level(1e-6, 0.0132)))
+print(r[1]["most"]["r"], pn.settled_ranges(r[1]["bound"], pn.required_level(1e-6, 0.0132)))
 pn.write_csv("stitched.csv", r[1]["pm"])
 ```
 
@@ -139,7 +154,8 @@ RFSoC out_ch --[attenuator]--[band-pass filter]--[2-way splitter]==equal cables=
   counts as output noise. The result is an upper limit on the output alone.
 - **Band-pass filter around the carrier, 0.5 GHz wide or more.** The ADC runs at 2457.6 MHz and folds
   every 1228.8 MHz zone into the record. Without a filter, white noise of the output from all zones
-  adds up and reads several times too high. Without one, the noise density is an upper limit.
+  adds up and reads several times too high. Without one, the noise density is an upper limit. The
+  filter has to pass every carrier in `out_freqs`: one filter, one carrier or two close ones.
 - **Carriers to avoid.** Within about 75 MHz of a multiple of 1228.8 MHz the mirror image of the
   tone falls into the near record: 2383 to 2533 MHz, for example. It is one line, excised and named
   in the printout, but it brings its own noise with it.
@@ -179,8 +195,12 @@ level as a tone at frequency 0: the register value is 0 and the constant pulse i
 
 A held level is quoted relative to a tone of the same gain at `level_ro_freq`. The relative noise of
 the level is S_V/V^2 = L/2 (one-sided). For a pulse height of 0.47 Phi0 the flux noise is
-0.47 Phi0 sqrt(L/2): 4.5 nPhi0/rtHz (the target of the two-qubit study) corresponds to L = -157 dBc/Hz, which needs the cross-spectrum
-and about a hundred records.
+0.47 Phi0 sqrt(L/2): 4.5 nPhi0/rtHz (the target of the two-qubit study) corresponds to L = -157 dBc/Hz,
+which needs the cross-spectrum and about a hundred records.
+
+Below 500 MHz the printout does not give an error per one-qubit gate. It gives the amplitude noise of
+the tone, which multiplies the height of a flux pulse, and the same as flux noise on a pulse of 0.47 Phi0,
+0.47 Phi0 sqrt(2 L_AM).
 
 ## Outputs
 
@@ -194,12 +214,15 @@ readout, sample; `reads`: output frequency, block, readout, read; both complex64
 | `pm_L`, `pm_err`, `pm_source` | phase noise L (1/Hz) as the loop shows it, standard error, where each value comes from |
 | `ssb_L`, `am_L` (and `_err`, `_source`) | one-sideband total for the leakage part; amplitude noise |
 | `pm_bound` | 95 % bound on the absolute noise, shared clock noise included |
-| `gate_error_r`, `_err`, `_upper`, `_open`, `_ok` | error per pi/2 pulse, standard error, 95 % limit, part from offsets without data; `ok` = 1 only for a value above 2 standard errors with two readouts |
-| `gate_error_additive_*` | error of the noise that is there with the tone off |
+| `gate_error_most` | **error per pi/2 pulse a qubit can suffer at most (95 %)**, the sum of the next row; NaN below 500 MHz |
+| `gate_error_most_noise`, `_lines`, `_additive`, `_open` | noise at the bound; lines; noise with the tone off, for a shaped pulse; offsets without data |
+| `gate_error_r`, `_err`, `_upper`, `_r_open`, `_ok` | the error from the noise the loop shows, no lines: value, standard error, 95 % limit, part from offsets without data; `ok` = 1 only for a value above 2 standard errors with two readouts |
+| `gate_error_additive_*` | error of the noise that is there with the tone off, for a constant tone |
 | `gain_series_*` | tone level, density at 80 to 200 MHz and compression against gain |
-| `line_offset_hz`, `line_dbc`, `line_carrier_mhz` | discrete lines |
-| `level_dbfs`, `adc_floor_dbfs` | ADC level of the tone, ADC noise density |
-| `level_held_L`, `level_off_L` (and `_err`) | held level only |
+| `line_offset_hz`, `line_dbc`, `line_carrier_mhz`, `line_error` | discrete lines and the error each can cost |
+| `level_dbfs`, `adc_floor_dbfs` | ADC level of the tone, noise density with the tone off |
+| `sign` | -1: the records are mirrored (f_ro - f), 1: not, 0: not found |
+| `level_held_L`, `level_off_L` (and `_err`), `side_records`, `side_offset_mhz` | held level only |
 
 Values below 2 standard errors are printed as "< limit (95 %)" and drawn as open triangles.
 
@@ -219,17 +242,23 @@ Values below 2 standard errors are printed as "< limit (95 %)" and drawn as open
 5. Lines are bins 6 dB and 6 standard errors above both neighborhoods. They are reported in dBc and
    left out of the continuous noise. A line must exceed the floor by about 63 dB in dBc
    against dBc/Hz: -78 dBc on a floor of -141 dBc/Hz. The one-qubit study asks for less than
-   -66 dBc within 1/tau_gate of the tone.
+   -66 dBc within 1/tau_gate of the tone. Each line costs its power times the two weights of item 6 at
+   its offset, divided by the transfer of the loop: -50 dBc at 40 MHz costs 8e-6. Lines the
+   converters make somewhere else, folded there by the ADC, are named and cost nothing.
 6. Error per pi/2 pulse r = sum over offsets of (phase weight x L_PM + leakage weight x L_SSB). The
    weights are the filter of the one-qubit study: a Hann envelope, random Clifford sequences of
    1.5 us, offsets 1 kHz to 20/tau, and the power at f01 - |alpha|. For flat noise
-   r = 5 pi^2 L/(32 tau_gate). Per Clifford: x 53/24. Amplitude noise is not in r.
-7. Noise added at the output independent of the pulse (tone off, or the constant term against gain)
-   costs r = 2.5 L (pi/tau_gate)^2 tau_gate/6, the formula for additive noise in the same study. It is
-   also contained in the tone-on spectrum, so the two errors must not be added.
+   r = 5 pi^2 L/(32 tau_gate). Per Clifford: x 53/24. Amplitude noise is not in r. The sum is taken
+   twice: with the 95 % bounds for the number a qubit can suffer, and with what the loop shows.
+7. Noise added at the output independent of the pulse (tone off, or the constant term against gain;
+   the larger limit is used) costs r = 2.5 L (pi/tau_gate)^2 tau_gate/6, the formula for additive noise in
+   the same study, with L relative to the peak of the pulse. A shaped pulse has half the amplitude of
+   the constant tone of its gain, so it costs 4 times what the tone measures. The headline counts
+   that. The same noise is also in the tone-on spectrum, so about 15 % of it are counted twice.
 8. Several output frequencies give the error against carrier directly. If L grows as the square of
    the frequency the noise is timing noise (`error_against_carrier` scales it to other carriers). If it
-   stays the noise is added after the converter clock. The printout ends with this comparison.
+   stays the noise is added after the converter clock. The printout ends with this comparison, which
+   uses what the loop shows.
 
 ## ADC noise and how many records
 
@@ -242,24 +271,33 @@ M = 2 (S/S_target)^2: 1 average for -141, 13 for -150, 1262 for -160 dBc/Hz. One
 about 37 averages in a grid bin at 100 MHz, 4 at 10 MHz and less than one at 1 MHz. The ADC noise
 is therefore not the limit of this measurement. The noise common to both readouts is.
 
-The printed `ADC noise` in dBFS/Hz checks the scale of the ADC level: it assumes that a full-scale tone
-reads 32767. If it comes out several dB away from -150 the assumption is off by that much.
+**Scale of the ADC level.** A full-scale tone is taken to read 4224.5, 17.8 dB below 32767. This is
+READ in the public HDL of the readout, not confirmed on a board: half of a real tone reaches the
+baseband, the mixer multiplies 16 x 16 bits and keeps the upper 16, the filter has taps that add up to
+270382 and drops 19 bits. The noise with the tone off checks it. The program compares it with -150 dBFS/Hz
+and warns when it is more than 6 dB off: then every printed dBFS, and the warning before the ADC clips, is
+wrong by that difference (or there is other noise, if it is higher). Levels in dBc and every error per
+gate do not depend on the scale. [line_response](line_response.md) and
+[output_drift](output_drift.md) use the same constant and make the same check.
 
 ## Precision against run time
 
-Simulated, tone at -6 dBFS, ADC noise -149 dBFS/Hz each, no output noise, 1.0 us read period, gate
-13.2 ns, |alpha| 106 MHz. Numbers are 95 % limits, not measurements of a board.
+Simulated, tone at -7 dBFS (gain 30000), ADC noise -149 dBFS/Hz each, no output noise, 1.0 us read
+period, 3.5 ns loop, gate 13.2 ns, |alpha| 106 MHz. L is the 95 % limit on what the loop shows, median of
+4 to 8 runs. Numbers are not measurements of a board.
 
-| Readouts | Records | Read blocks | L at 1 kHz | 100 kHz | 1 MHz | 10 MHz | 100 MHz | Error per pulse |
-|---|---|---|---|---|---|---|---|---|
-| 2 | 16 | 8 | -150 | -160 | -150 | -153 | -156 | 9e-9 |
-| 2 | 64 | 32 | -153 | -161 | -154 | -157 | -158 | 4e-9 |
-| 2 | 256 | 32 | -152 | -162 | -157 | -160 | -162 | 2.5e-9 |
-| 2 | 256 | 128 | -155 | -165 | -157 | -160 | -162 | 2.5e-9 |
-| 1 | 256 | 32 | -144 | -145 | -145 | -146 | -146 | 5e-7 |
+| Readouts | Records | Read blocks | L at 1 kHz | 100 kHz | 1 MHz | 10 MHz | 100 MHz | Error in the loop | **Error at a qubit, at most** |
+|---|---|---|---|---|---|---|---|---|---|
+| 2 | 16 | 8 | -149 | -158 | -150 | -152 | -155 | 1.1e-8 | 9e-7 |
+| 2 | 64 | 32 | -151 | -162 | -153 | -154 | -159 | 6e-9 | 4e-7 |
+| 2 | 256 | 32 | -152 | -160 | -156 | -157 | -162 | 2.6e-9 | 2.4e-7 |
+| 2 | 256 | 128 | -154 | -164 | -156 | -157 | -162 | 2.6e-9 | 2.4e-7 |
+| 1 | 256 | 32 | -143 | -145 | -145 | -145 | -145 | 6e-7 | 1.1e-5 |
 
-These are limits on what the loop shows. The bound on the absolute noise adds the transfer of the
-loop. One readout alone can already exclude 1e-6, but cannot say what the output's noise is.
+The last column is the headline of the printout. Three quarters of it is shared clock noise that the
+short loop cannot exclude, from about 0.3 to 30 MHz, the rest is added noise for a shaped pulse. So a clean
+output settles 1e-6 with 64 records or more. One readout settles neither 1e-6 nor 1e-5: its own noise,
+present with the tone off, could be the output's.
 
 Time per record: each needs `4 n_ro + 4` calls to the board (12 with two readouts), so
 
@@ -271,8 +309,11 @@ ten calls. The run prints the time it took.
 
 Tested on the emulator (`tests/test_output_noise.py`): a simulated output with its own noise, shared
 clock noise, one line and independent ADC noise. Over 20 seeds the pulls of the error per gate have
-mean -0.3 and standard deviation 1.1. For the spectrum bins it is -0.1 and 1.3 (24 records only). ADC noise
-alone was taken for output noise in 1 of 20 runs at 2 sigma.
+mean -0.2 and standard deviation 1.1. For the spectrum bins it is -0.1 and 1.3 (24 records only). ADC noise
+alone was taken for output noise in 1 of 20 runs at 2 sigma. With clock noise of -126 dBc/Hz up to 5 MHz
+(6e-7 per pulse) the loop shows less than the truth and the headline more. Both signs of the
+frequency axis give the same result, and the cost of a line agrees with a simulated pulse sequence
+within 20 %.
 
 ## Firmware limits
 
@@ -287,7 +328,8 @@ alone was taken for output noise in 1 of 20 runs at 2 sigma.
 
 ## What only hardware can confirm
 
-- The noise itself, the full-scale assumption, the shape of the decimation filter.
+- The noise itself, the scale of the ADC level, the sign of the frequency axis, the shape of the
+  decimation filter. The program checks scale and sign in every run.
 - That the ADC noise of the two channels is independent. Check: with the splitter input terminated
   the cross-spectrum has to vanish.
 - That the shared part follows the transfer above. Check: the noise at 3 to 17 MHz rises when the
@@ -298,6 +340,8 @@ alone was taken for output noise in 1 of 20 runs at 2 sigma.
 ## Known limits of the method
 
 - The bound assumes that DAC and ADC tiles follow the shared reference alike.
+- The error per gate holds for a plain pulse and within 2 dB for the two-cosine pulse. The three-parameter
+  pulse is up to twice as high and needs 4 to 7 dB less noise (gates-1q, section 5).
 - An analyzer's own calibration error (1 to 2 dB is common) is not in the error bars.
 - The scale of the filter correction has an error of about 0.8 % with the default records. It is in
   the error of the gate error, not in the bins.

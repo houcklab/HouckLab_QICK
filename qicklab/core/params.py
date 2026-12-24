@@ -903,7 +903,8 @@ _BENCH = {
 _recipe("output_noise",
         "out_ch out_nqz ro_chs out_freqs out_gain out_gains level_ro_freq far_detuning records "
         "read_period_us read_blocks cable_delay_us gate_time_us alpha_mhz", own=_BENCH | {
-            "out_freqs":      ("MHz", "output frequencies; (0,) holds a level"),
+            "out_freqs":      ("MHz", "output frequencies; (0,) holds a level", "runs",
+                               "the band-pass filter in the loop has to pass all of them"),
             "out_gains":      ("DAC units", "extra gains for the noise density against gain"),
             "level_ro_freq":  ("MHz", "readout frequency and reference tone of a held level"),
             "far_detuning":   ("MHz", "readout minus output frequency of the far capture",
@@ -939,7 +940,8 @@ _recipe("line_response",
             "gate_time_us": ("us", "length of the gate pulse", "runs",
                              "rounded to whole tProc cycles; the error is quoted for it"),
             "reference":    ("text", "h5 file of the run through a short cable", "analysis",
-                             "None: the loop is judged alone"),
+                             "None: the loop is judged alone; same out_freq, out_gain, out_nqz "
+                             "and gate_time_us"),
         })
 _LIVE_PLOT = {"live_plot": ("flag", "live transmission window: each point drawn as it is "
                                     "measured, beside the earlier sweeps (waterfall, dip drift)",

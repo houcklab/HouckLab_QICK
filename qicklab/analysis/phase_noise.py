@@ -19,8 +19,16 @@ MAX_SCATTER = 0.1  # rms of z / carrier - 1 above which there is no tone to spea
 MIN_RESPONSE = 0.5  # power response of the decimation filter below which a bin is dropped
 READ_BAND = 0.25  # the read series counts up to this fraction of the read rate
 Z95 = 1.645  # one-sided 95 %
-ADC_FULL_SCALE = 32767.0  # peak of a full-scale tone in readout units: an assumption, see the page
+# Peak of a full-scale ADC tone in readout units, 17.8 dB below 32767. READ in the public HDL of
+# axis_readout_v2 (openquantumhardware/qick), not confirmed on a board: half of a real tone reaches
+# the baseband, the mixer multiplies 16 x 16 bit and keeps the upper 16 (32767 / 2^16), the filter
+# has taps that add up to 270382 and drops 19 bits. scale_warning checks it with the ADC noise.
+ADC_FULL_SCALE = 32767 * 0.5 * (32767 / 2**16) * 270382 / 2**19  # 4224.5
+ADC_NOISE_DBFS = -150.0  # published noise density of these ADCs, dBFS/Hz (AMD DS926)
+MAX_SCALE_DB = 6.0  # the measured density may differ from it by this much
 CLIFFORD_PULSES = 53 / 24  # pi/2 pulses per Clifford, X/Y decomposition
+SHAPED = 4.0  # error of added noise: a shaped pulse has half the amplitude of a tone of its gain
+BASEBAND_MHZ = 500.0  # below: an output for flux pulses, above: one that drives a qubit
 
 
 def db(x):
@@ -107,6 +115,39 @@ def filter_response(z_off, dt_us):
     # 2 signs, every second bin independent with this window
     scale_err = 1 / np.sqrt(z.shape[0] * z.shape[1] * max(1, low.sum()))
     return (lambda fb: np.interp(np.abs(fb), f, smooth)), scale_err
+
+
+def noise_dbfs(z, dt_us):
+    """Noise density of records without a tone, dBFS/Hz, 5 to 60 MHz from the readout frequency."""
+    z = np.asarray(z, dtype=complex)
+    z = z.reshape(-1, z.shape[-1])
+    f = np.abs(np.fft.fftfreq(z.shape[-1], dt_us * 1e-6))
+    p = np.abs(np.fft.fft(z * _window(z.shape[-1]), axis=-1)) ** 2 * dt_us * 1e-6 / z.shape[-1]
+    return float(db(_trimmed(p, (f > 5e6) & (f < 60e6)).mean() / ADC_FULL_SCALE**2))
+
+
+def scale_warning(dbfs_hz):
+    """What to print if the ADC noise contradicts ADC_FULL_SCALE, else an empty string."""
+    off = float(dbfs_hz) - ADC_NOISE_DBFS
+    if not np.isfinite(off) or abs(off) < MAX_SCALE_DB:
+        return ""
+    other = "Either there is other noise too, or the" if off > 0 else "The"
+    return (
+        f"WARNING: noise {dbfs_hz:.1f} dBFS/Hz, published for the ADC {ADC_NOISE_DBFS:.0f}. "
+        f"{other} scale of the ADC level is wrong: true levels are then {abs(off):.0f} dB "
+        f"{'below' if off > 0 else 'ABOVE'} every printed dBFS, and the warning before clipping is "
+        "off by as much. dBc values are not affected"
+    )
+
+
+def readout_sign(z, dt_us, offset_mhz):
+    """+1 if a tone offset_mhz above the readout frequency sits at +offset_mhz in the records.
+
+    -1 if it sits at -offset_mhz: the readout adds its frequency (tProc v1), the records are the
+    complex conjugate. 0 if neither side is stronger than the other by 14 dB.
+    """
+    up, down = (float(np.mean(_relative(z, dt_us, s * offset_mhz)[1])) for s in (1, -1))
+    return int(up > 5 * down) - int(down > 5 * up)
 
 
 def _running_median(x, half):
@@ -284,16 +325,23 @@ def loop_transfer(f_hz, delay_us):
     return 4 * np.sin(np.pi * np.asarray(f_hz) * delay_us * 1e-6) ** 2
 
 
-def absolute_bound(spec, delay_us, spread=0.1):
+def least_transfer(f_hz, delay_us, spread=0.1):
+    """Smallest loop_transfer for a delay within +-spread of delay_us, 1 at most."""
+    delays = delay_us * np.linspace(1 - spread, 1 + spread, 41)
+    return np.minimum(1, loop_transfer(np.asarray(f_hz)[..., None], delays).min(-1))
+
+
+def absolute_bound(spec, delay_us):
     """95 % limit on the noise a qubit would see, shared clock noise included.
 
     The loopback shows T x shared + unshared noise, so shared + unshared <= measured / min(1, T).
-    T is the smallest transfer for a delay within +-spread of delay_us.
+    An analyzer has its own reference: its values are taken as they are.
     """
-    delays = delay_us * np.linspace(1 - spread, 1 + spread, 41)
-    transfer = loop_transfer(GRID[:, None], delays[None, :]).min(1)
     with np.errstate(divide="ignore"):
-        return upper95(spec) / np.minimum(1, transfer)
+        bound = upper95(spec) / least_transfer(GRID, delay_us)
+    if "source" in spec:
+        bound = np.where(spec["source"] == "analyzer", spec["L"], bound)
+    return bound
 
 
 def records_needed(floor_dbc, target_dbc, n_sigma=2.0):
@@ -360,6 +408,23 @@ def _bin_sum(f, density, edges):
     return np.bincount(index[ok], mass[ok], minlength=len(edges) - 1)
 
 
+def _leakage(y):
+    """Share of the power near f01 - |alpha| that leaks (Hann pulse), y = distance x gate time."""
+    y = np.asarray(y) + 1e-9
+    return (np.pi / 2 * np.sinc(y) / (1 - y**2)) ** 2 / 4
+
+
+def line_error(f_hz, pm, ssb, gate_time_us, alpha_mhz, fmin_hz=1e3):
+    """Error per gate of a discrete line f_hz from the carrier, powers relative to the carrier.
+
+    pm: phase modulation, one sideband; ssb: all of the power in the sideband at f01 - |alpha|.
+    """
+    tau = gate_time_us * 1e-6
+    lu, g = phase_filter()
+    phase = 2 * np.interp(np.log(f_hz * tau), lu, g) / 6 if f_hz >= fmin_hz else 0.0
+    return float(pm * phase + ssb * _leakage((f_hz - abs(alpha_mhz) * 1e6) * tau))
+
+
 def error_weights(gate_time_us, alpha_mhz, edges=GRID_EDGES, fmin_hz=1e3):
     """Weights (phase, leakage) of each offset bin: error per gate = sum(phase L) + sum(leak L).
 
@@ -372,8 +437,7 @@ def error_weights(gate_time_us, alpha_mhz, edges=GRID_EDGES, fmin_hz=1e3):
     f = np.geomspace(fmin_hz, 20 / tau, 20001)
     phase = _bin_sum(f, 2 * np.interp(np.log(f * tau), lu, g) / 6, edges)
     x = np.linspace(-15, 15, 40001)
-    y = x + 1e-9
-    kernel = (np.pi / 2 * np.sinc(y) / (1 - y**2)) ** 2 / 4
+    kernel = _leakage(x)
     f12 = np.maximum(np.abs(alpha + x / tau), 1e6)
     mass = 0.5 * (kernel[1:] + kernel[:-1]) * np.diff(x) / tau
     index = np.digitize(0.5 * (f12[1:] + f12[:-1]), edges) - 1
@@ -428,6 +492,44 @@ def gate_error(pm, ssb, gate_time_us, alpha_mhz, scale_err=0.0):
     return {"r": r, "err": err, "upper": max(r, 0) + Z95 * err, "r_open": r_open}
 
 
+def error_bound(pm, ssb, lines, additive, gate_time_us, alpha_mhz):
+    """95 % limit on the error per gate at a qubit, and its parts.
+
+    pm, ssb: bounds on the absolute noise (absolute_bound). lines: errors of the lines. additive:
+    95 % limit of the white noise added to the constant tone (1/Hz), counted here for a shaped pulse
+    of the same gain. Returns r, noise, lines, additive, open (offsets without data, the nearest
+    bound continued flat) and per_bin (noise by grid bin).
+    """
+    per_bin, r_open = np.zeros(len(GRID)), 0.0
+    for w, b in zip(error_weights(gate_time_us, alpha_mhz), (pm, ssb), strict=True):
+        have = np.flatnonzero(~np.isnan(b))
+        use = have[w[have] > 0]  # a bound may be infinite: not at an offset that does not count
+        per_bin[use] += w[use] * b[use]
+        for rest, edge in ((w[: have[0]].sum(), have[0]), (w[have[-1] + 1 :].sum(), have[-1])):
+            r_open += rest * b[edge] if rest else 0.0
+    out = {"noise": per_bin.sum(), "lines": float(np.sum(lines)), "open": r_open}
+    out["additive"] = SHAPED * float(additive_error(db(additive), gate_time_us))
+    return {"r": sum(out.values()), **out, "per_bin": per_bin}
+
+
+def deciding(most, line_errors, target):
+    """The fewest parts of error_bound that have to get better before the rest is below target.
+
+    Returns ([(from Hz, to Hz), ...], [indices of lines], [names of other parts]).
+    """
+    parts = [(c, "bin", k) for k, c in enumerate(most["per_bin"])]
+    parts += [(c, "line", k) for k, c in enumerate(line_errors)]
+    parts += [(most[k], "part", k) for k in ("additive", "open")]
+    parts.sort(key=lambda p: -p[0])
+    left = np.append(np.cumsum([p[0] for p in parts[::-1]])[::-1], 0.0)
+    worst = parts[: int(np.argmax(left < target))]
+    mask = np.zeros(len(GRID), bool)
+    mask[[k for _, kind, k in worst if kind == "bin"]] = True
+    mask[1:-1] |= mask[:-2] & mask[2:]  # one better bin does not split a range
+    names = [[k for _, kind, k in worst if kind == want] for want in ("line", "part")]
+    return _ranges(mask), *names
+
+
 def error_against_carrier(pm, ssb, measured_mhz, carriers_mhz, gate_time_us, alpha_mhz):
     """Error per gate at other carriers if the noise is timing noise (L grows as carrier^2)."""
     one = gate_error(pm, ssb, gate_time_us, alpha_mhz)["r"]
@@ -458,9 +560,10 @@ def analyze_carrier(d, i, analyzer=None):
     """All results of carrier i of a saved run d (the datasets of the h5 file, as arrays).
 
     `analyzer`: optional (offsets Hz, dBc/Hz) of a trace taken at this carrier; it replaces the
-    loopback at its offsets.
+    loopback at its offsets. "error" is what the loop shows, "most" the 95 % limit for a qubit.
     """
     dt, delay = float(d["dt_us"]), float(d["cable_delay_us"])
+    tau, alpha = float(d["gate_time_us"]), float(d["alpha_mhz"])
     kinds = [_text(k) for k in np.atleast_1d(d["capture_kind"])]
     rec = {k: np.asarray(d["records"][i][j]) for j, k in enumerate(kinds)}
     out, ro = np.asarray(d["capture_out_mhz"])[i], np.asarray(d["capture_ro_mhz"])[i]
@@ -468,8 +571,15 @@ def analyze_carrier(d, i, analyzer=None):
     n = rec["near"].shape[-1]
     f_res = 1e6 / (n * dt)
     two = rec["near"].shape[1] > 1
-    response, scale_err = filter_response(np.concatenate([rec["off_near"], rec["off_far"]]), dt)
-    res = {"lines": [], "two_channels": two}
+    reads = np.asarray(d["reads"])[i] if np.size(d["reads"]) else None
+    j = kinds.index("far")
+    sign = readout_sign(rec["far"], dt, float(out[j] - ro[j]))
+    if sign < 0:  # from here on a tone at out sits at out - ro
+        rec = {k: z.conj() for k, z in rec.items()}
+        reads = None if reads is None else reads.conj()
+    off_z = np.concatenate([rec["off_near"], rec["off_far"]])
+    response, scale_err = filter_response(off_z, dt)
+    res = {"two_channels": two, "sign": sign, "adc_floor_dbfs": noise_dbfs(off_z, dt)}
 
     # near: tone at the readout frequency, phase and amplitude apart
     j = kinds.index("near")
@@ -482,6 +592,9 @@ def analyze_carrier(d, i, analyzer=None):
     known = known_lines(out[j], ro[j], fs_adc, fs_dac, 0.5 / dt)
     masks = [find_lines(f, x) for x in (pm, am)]
     lines = _line_table(masks[0][1] + masks[1][1], known, 0, bb, f_res)
+    for k, line in enumerate(lines):
+        power = 10 ** (line["dbc"] / 10)
+        line |= {"pm": power if k < len(masks[0][1]) else 0.0, "ssb": power}
     drop = masks[0][0] | masks[1][0]
     near_pm, near_am = (on_grid(f, x, fix, drop) for x in (pm, am))
     imag = on_grid(f, pm * -1j, fix, drop)  # zero unless the two arms differ in delay
@@ -497,22 +610,34 @@ def analyze_carrier(d, i, analyzer=None):
     known = known_lines(out[j], ro[j], fs_adc, fs_dac, 0.5 / dt)
     drop, found = find_lines(f, ssb)
     for line in _line_table(found, known, -np.sign(bb), bb, f_res):
-        if not any(abs(line["f_hz"] - k["f_hz"]) < 2 * f_res for k in lines):
-            lines.append(line)
+        power = 10 ** (line["dbc"] / 10)
+        same = [k for k in lines if abs(line["f_hz"] - k["f_hz"]) < 2 * f_res]
+        for k in same:  # this sideband is the one that leaks: its power replaces the guess
+            k["ssb"] = power if k is same[0] else 0.0
+        if not same:
+            lines.append(line | {"pm": power, "ssb": power})
     far = on_grid(f, ssb, fix, drop)
 
     # reads: slow noise from the series of short accumulated reads
     slow_pm, slow_am = empty(), empty()
-    if np.size(d["reads"]):
+    if reads is not None:
         period, window = float(d["read_period_us"]), float(d["read_window_us"])
-        f, pm, am = tone_spectra(np.asarray(d["reads"])[i], period)
+        f, pm, am = tone_spectra(reads, period)
         inside = f * period * 1e-6 < READ_BAND  # above, noise folded from 1/period dominates
         fix = np.where(inside, 1 / np.sinc(f * window * 1e-6) ** 2, np.nan)
         masks = [find_lines(f, x) for x in (pm, am)]
-        slow = [x | {"name": "read series, maybe folded"} for x in masks[0][1] + masks[1][1]]
-        lines = slow + lines
+        slow = [x | {"pm": 10 ** (x["dbc"] / 10), "ssb": 0.0} for x in masks[0][1]]
+        slow += [x | {"pm": 0.0, "ssb": 0.0} for x in masks[1][1]]
+        lines = [x | {"name": "read series, maybe folded"} for x in slow] + lines
         drop = masks[0][0] | masks[1][0]
         slow_pm, slow_am = (on_grid(f, x, fix, drop) for x in (pm, am))
+    for x in lines:  # a line of the shared clock is weaker in the loop, like its noise
+        real = x["name"] in ("", "read series, maybe folded")  # the converters' own are elsewhere
+        covered = analyzer is not None and analyzer[0][0] <= x["f_hz"] <= analyzer[0][-1]
+        with np.errstate(divide="ignore"):
+            power = np.array([x["pm"], x["ssb"]])
+            power = power / (1 if covered else least_transfer(x["f_hz"], delay))
+        x["error"] = line_error(x["f_hz"], *power, tau, alpha) if real else 0.0
     res["lines"] = lines
 
     def add(a, b):
@@ -531,38 +656,39 @@ def analyze_carrier(d, i, analyzer=None):
         ]
     )
     res["am"] = stitch([("reads", slow_am), ("decimated AM", near_am)])
-    bound = absolute_bound(res["pm"], delay)
-    from_analyzer = res["pm"]["source"] == "analyzer"
-    bound[from_analyzer] = res["pm"]["L"][from_analyzer]
-    res["bound"] = bound
+    res["bound"] = absolute_bound(res["pm"], delay)
 
     # noise with the tone off, relative to the tone
-    off, scale = [], ADC_FULL_SCALE**2
+    off = []
     for kind in ("off_near", "off_far"):
         p = _cross(rec[kind].astype(complex), dt)
         fb = np.fft.fftfreq(n, dt * 1e-6)
         use = (response(fb) > 0.8) & (np.abs(fb) > 5e6)
-        auto = np.abs(np.fft.fft(rec[kind] * _window(n), axis=-1)) ** 2 * dt * 1e-6 / n
-        flat = np.maximum(response(fb), 1e-9)
-        off.append((_trimmed(p.real / flat, use), _trimmed(auto.mean(1) / flat, use)))
-    x = np.concatenate([o[0] for o in off])
+        off.append(_trimmed(p.real / np.maximum(response(fb), 1e-9), use))
+    x = np.concatenate(off)
     carrier = float(np.mean(amp[:, 0] * amp[:, -1]))
     res["additive"] = {
         "L": np.array(x.mean() / carrier),
         "err": np.array(x.std(ddof=1) / np.sqrt(len(x)) / carrier),
     }
-    res["adc_floor_dbfs"] = float(db(np.mean([o[1] for o in off]) / scale))
-    res["adc_floor_dbc"] = float(db(np.mean([o[1] for o in off]) / carrier))
+    res["adc_floor_dbc"] = res["adc_floor_dbfs"] - float(db(carrier / ADC_FULL_SCALE**2))
 
     # density around |alpha| against gain: additive + proportional part
     res["gain"] = _gain_series(d, i, kinds, rec, dt, response)
 
-    tau, alpha = float(d["gate_time_us"]), float(d["alpha_mhz"])
+    # added noise: what is there with the tone off, or what does not scale with the gain
+    limits = [np.maximum(res["additive"]["L"], 0) + Z95 * res["additive"]["err"]]
+    limits.append(np.maximum(res["gain"]["additive"], 0) + Z95 * res["gain"]["additive_err"])
     res["error"] = gate_error(res["pm"], res["ssb"], tau, alpha, scale_err)
+    ssb_bound = absolute_bound(res["ssb"], delay)
+    costs = [x["error"] for x in lines]
+    most = error_bound(res["bound"], ssb_bound, costs, np.nanmax(limits), tau, alpha)
+    res["most"] = most
     scatter = _relative(rec["near"], dt, float(out[0] - ro[0]))[0]
     res["tone_ok"] = bool(np.sqrt(np.mean(np.abs(scatter) ** 2)) < MAX_SCATTER)
-    if not res["tone_ok"]:  # phase and amplitude noise are not defined
+    if not (res["tone_ok"] and sign):  # noise relative to the tone, or its sidebands, not defined
         res["error"] = dict.fromkeys(res["error"], np.nan)
+        res["most"] = dict.fromkeys(most, np.nan)
     additive_unit = float(additive_error(0.0, tau))
     r_add, e_add = (
         additive_unit * float(res["additive"]["L"]),
@@ -621,17 +747,24 @@ def _gain_series(d, i, kinds, rec, dt, response, band_hz=(80e6, 200e6)):
 def analyze_level(d, i):
     """Noise of a held level (output frequency 0) around the readout frequency, both sidebands.
 
-    Relative to a tone of the same gain at the readout frequency. Returns absolute frequencies
-    (Hz) and L of the held level and of the output at gain 0, as cross-spectra.
+    Relative to a tone of the same gain at the readout frequency. Returns L of the held level and of
+    the output at gain 0 against the absolute frequency (Hz), as cross-spectra. "sign" is 0 if the
+    capture of a tone beside the readout frequency is missing or shows none: the frequencies may
+    then be mirrored about the readout frequency.
     """
     dt = float(d["dt_us"])
     kinds = [_text(k) for k in np.atleast_1d(d["capture_kind"])]
     rec = {k: np.asarray(d["records"][i][j]).astype(complex) for j, k in enumerate(kinds)}
+    sign = 0
+    if "side_records" in d:
+        sign = readout_sign(d["side_records"][i], dt, float(np.asarray(d["side_offset_mhz"])[i]))
+    if sign < 0:
+        rec = {k: z.conj() for k, z in rec.items()}
     ro = float(np.asarray(d["capture_ro_mhz"])[i][kinds.index("held")])
     response, _ = filter_response(rec["off_near"], dt)
     j = kinds.index("near")
     bb = float(np.asarray(d["capture_out_mhz"])[i][j] - np.asarray(d["capture_ro_mhz"])[i][j])
-    amp = _relative(rec["near"], dt, bb)[1]
+    scatter, amp = _relative(rec["near"], dt, bb)
     power = float(np.mean(amp[:, 0] * amp[:, -1]))
     fb = np.fft.fftfreq(rec["near"].shape[-1], dt * 1e-6)
     order = np.argsort(fb)
@@ -640,7 +773,10 @@ def analyze_level(d, i):
     fix = np.where((h > MIN_RESPONSE) & (f_abs > 0), 1 / np.maximum(h, 1e-9), np.nan) / power
     out = {
         "level_dbfs": 2 * db(amp.mean(0) / ADC_FULL_SCALE),
+        "adc_floor_dbfs": noise_dbfs(rec["off_near"], dt),
         "two_channels": rec["near"].shape[1] > 1,
+        "tone_ok": bool(np.sqrt(np.mean(np.abs(scatter) ** 2)) < MAX_SCATTER),
+        "sign": sign,
         "lines": [],
     }
     for kind, name in (("held", "held"), ("off_near", "off")):
@@ -670,8 +806,11 @@ def analyze(d, analyzer=None):
 def settled_ranges(bound, required_dbc):
     """[(from Hz, to Hz), ...] where the 95 % bound on the absolute noise is below the need."""
     with np.errstate(invalid="ignore"):
-        ok = np.concatenate([[False], bound < 10 ** (required_dbc / 10), [False]])
-    edges = np.flatnonzero(np.diff(ok.astype(int)))
+        return _ranges(bound < 10 ** (required_dbc / 10))
+
+
+def _ranges(mask):
+    edges = np.flatnonzero(np.diff(np.concatenate([[0], mask.astype(int), [0]])))
     return [(GRID_EDGES[a], GRID_EDGES[b]) for a, b in zip(edges[::2], edges[1::2], strict=True)]
 
 
