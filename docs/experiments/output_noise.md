@@ -103,8 +103,8 @@ PLAN = [R.output_noise(out_freqs=(0,), level_ro_freq=330)]                      
 2. Set `cable_delay_us` to the length of the loop: about 5 ns per meter of cable plus the board
    traces (to be checked, about 0.5 to 1 ns).
 3. Run. Repeat with a 10 m cable if the 3 to 17 MHz range matters.
-4. `run()` opens the charge source and sets `bias_v` for this step as for any other, so the source has
-   to be on the bus. Use `bias_v=0` with nothing connected to it.
+4. Use the bench session, `python -m runners.bench --data <folder>`: it opens no charge source. In a
+   session of a device file, `run()` opens the source and ramps it to `bias_v` first.
 5. Repeat with the tone on another output and once with the output connector terminated at the
    splitter input: the second one is the noise floor of the whole method.
 

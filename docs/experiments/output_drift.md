@@ -73,7 +73,8 @@ PLAN = [R.output_drift(out_ch=2, ref_chs=(5, 6), duration_s=3600, interval_s=10)
 2. Use two references. The program then also prints their ratio (`control`): what the method shows for
    two outputs nobody suspects. A drift of the output counts only if it is larger.
 3. Run for an hour first, then for a day. Ctrl-C ends the run and analyzes what is there.
-4. `run()` opens the charge source and sets `bias_v` first, see [output_noise](output_noise.md#how-to-run).
+4. Use the bench session, `python -m runners.bench --data <folder> --step drift_hour`
+   ([output_noise](output_noise.md#how-to-run)).
 5. Swap the cables of output and reference at the combiner and repeat. A drift that stays with
    the cable is not a drift of the output.
 
