@@ -448,7 +448,7 @@ Exceptions to the pattern:
 | `t2_echo` | h5 renamed to `..._data_n<num_pi_pulses>.h5`; two pngs, `..._dataI_Data.png` and `..._dataQ_Data.png` |
 | `charge_transmission_sweep` | one file set per bias slice under `ChargeTransmissionFF/`; the map lands beside the last slice as `_ChargeTransmissionHeatmap.png/.npz` |
 | `active_reset_verify` | per-condition files, plus an overlay png and npz in `<folder>/ActiveResetVerify/` |
-| `zero_span_parity` | data under `<folder>/ZeroSpanParity/`; analysis plots and sidecars in the same run directory; `EVIDENCE.md` when the evidence report is built |
+| `zero_span_parity` | data under `<folder>/ZeroSpanParity/`; analysis plots and sidecars in the same run directory; `<record>_EVIDENCE.md` when the evidence report is built |
 | `undriven_single_shot` | one file set per repeat |
 | `interleaved_coherence` | every sub-step writes its own files; cfg carries `interleave_run_id`, `interleave_cycle`, `interleave_cycles_total`, `interleave_step` |
 | `auto_coherence` | see tree below |
