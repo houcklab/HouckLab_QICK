@@ -1,0 +1,292 @@
+"""Randomized benchmarking: circuits, analysis, and whole runs on the simulated transmon.
+
+The runs go through run_clifford_rb: the compiled programs play on the tProc emulator and drive the
+4-level transmon of tests/sim/transmon.py, whose own error per gate (`gate_errors`) is the truth.
+"""
+
+import json
+from dataclasses import asdict
+
+import h5py
+import numpy as np
+import pytest
+
+from qicklab.analysis import clifford_rb as rb
+from qicklab.core.context import Context
+from qicklab.experiments.clifford_rb import CliffordRB
+from qicklab.experiments.gate_sequence import Gate, GateSequenceProgram
+from qicklab.runs.clifford_rb import rb_gates, run_clifford_rb
+from tests.sim import transmon as sim
+from tests.sim.device import SimSoc
+from tests.sim.transmon import Transmon, gate_errors
+from tests.test_gate_sequence import base_cfg, make_gate
+
+SLOT_US = 10 / 430.08
+STEP = dict(
+    gates=None, gate_cycles=None, idle_cycles=0, gain=None, drag=0.0, detuning_mhz=0.0, vz_deg=0.0,
+    anharm_mhz=-200.0, lengths=None, circuits=20, purity_circuits=6, shots=200, passes=1, seed=0,
+    relax_delay=100, t1_us=10.0, t2_us=15.0,
+)  # fmt: skip
+
+
+# --- circuits --------------------------------------------------------------------------------
+
+
+def test_the_clifford_group():
+    assert len({tuple(np.round(U * np.exp(-1j * np.angle(U[np.abs(U) > 0.4][0])), 6).ravel())
+                for U in rb._U}) == 24  # fmt: skip
+    assert rb.GATES_PER_CLIFFORD == 53 / 24
+    for a, b in [(3, 17), (23, 5), (11, 11)]:
+        assert rb.clifford_index(rb._U[b] @ rb._U[a]) == rb.MULT[a, b]
+    assert np.all(rb.MULT[np.arange(24), rb.INV] == 0)
+
+
+def test_circuits_end_in_their_target_and_the_tomography_reads_the_axes():
+    c = rb.circuit_set([1, 7, 40], 4, [1, 20], 3, seed=5)
+    assert len(c.names) == 3 * 4 + 2 * 3 * 6
+    for names, target in zip(c.names, c.target, strict=True):
+        if target >= 0:
+            assert abs(rb.unitary(names)[target, 0]) ** 2 == pytest.approx(1)
+    # over a circuit's six turns the Bloch vector has length 1 and +- turns read opposite values
+    p0 = np.array([abs(rb.unitary(n)[0, 0]) ** 2 for n in c.names[12:]]).reshape(-1, 6)
+    assert np.allclose(p0[:, 0::2] + p0[:, 1::2], 1)
+    assert np.allclose(((p0[:, 0::2] - p0[:, 1::2]) ** 2).sum(1), 1)
+    assert c.names == rb.circuit_set([1, 7, 40], 4, [1, 20], 3, seed=5).names
+
+
+def test_paired_circuits_differ_only_in_the_recovery():
+    """So P0 of the two adds up to 1 whatever unitary error the random part collected."""
+    c = rb.circuit_set([9], 6, seed=2, paired=True)
+    assert c.circuit.tolist() == [0, 0, 1, 1, 2, 2] and c.target.tolist() == [0, 1] * 3
+    error = rb._pi2(0.3) @ rb._pi2(1.1)
+    for a, b in zip(c.names[::2], c.names[1::2], strict=True):
+        n = next(i for i, (x, y) in enumerate(zip([*a, None], [*b, None], strict=False)) if x != y)
+        assert n >= 9  # at least one pulse per random Clifford is common
+        p0 = [abs((rb.unitary(s[n:]) @ error @ rb.unitary(s[:n]))[0, 0]) ** 2 for s in (a, b)]
+        assert sum(p0) == pytest.approx(1)
+    with pytest.raises(ValueError, match="even number"):
+        rb.circuit_set([9], 5, paired=True)
+
+
+# --- readout ---------------------------------------------------------------------------------
+
+
+def shots_of(p, clouds, n, rng, noise=0.35):
+    level = (rng.random((n, 1)) > np.cumsum(p)[:-1]).sum(1)
+    return np.asarray(clouds)[level] + rng.normal(0, noise, (n, 2)) @ np.array([1, 1j])
+
+
+def test_populations_after_the_assignment_matrix():
+    rng = np.random.default_rng(0)
+    clouds = (-1, 0.2, 0.3 + 1.1j)  # overlapping on purpose
+    r = rb.calibrate_readout(*(shots_of(p, clouds, 50000, rng) for p in np.eye(3)))
+    assert r.reads_two and r.assign[0, 0] < 0.98
+    p, err = rb.state_probabilities(shots_of([0.7, 0.1, 0.2], clouds, 50000, rng), r)
+    assert np.all(np.abs(p - [0.7, 0.1, 0.2]) < 4 * np.hypot(err, 0.002))
+    assert p.sum() == pytest.approx(1)
+
+
+def test_a_hidden_level_two_is_noticed():
+    rng = np.random.default_rng(0)
+    r = rb.calibrate_readout(*(shots_of(p, (-1, 1, 1.05), 5000, rng) for p in np.eye(3)))
+    assert not r.reads_two and "not told from" in r.note
+    p, _ = rb.state_probabilities(shots_of([0.3, 0.7, 0], (-1, 1, 1.05), 50000, rng), r)
+    assert p == pytest.approx([0.3, 0.7], abs=0.02)
+
+
+# --- errors of the estimates -----------------------------------------------------------------
+
+
+def test_leakage_that_scatters_like_speckle_is_not_read_low():
+    """Weights from the scatter of each length would favor the lengths that came out low."""
+    rng, m = np.random.default_rng(0), np.array([1.0, 60, 150, 300, 450, 600])
+    decay, found, naive = (1e-4, 5e-5), [], []
+    for _ in range(200):
+        y = rb.leakage_model(m, 1e-3, 1.1e-3, 0.0) * rng.exponential(size=(10, 6))
+        y = y + rng.normal(0, 0.005, y.shape)
+        mean, shot, seen = y.mean(0), np.full(6, 0.005**2 / 10), y.var(0, ddof=1) / 10
+        found.append(rb.fit_leakage(m, mean, rb._outside_errors(m, mean, shot, seen, decay), decay))
+        naive.append(rb.fit_leakage(m, mean, np.sqrt(np.maximum(shot, seen)), decay))
+    assert np.mean([f["L1"] for f in found]) == pytest.approx(1e-3, rel=0.05)
+    assert np.mean([f["L1"] for f in naive]) < 0.9e-3
+
+
+class SlotPlayer:
+    """Plays circuits with the superoperators of single slots, taken from the compiled program:
+    the same physics as SimSoc without idles and tails, fast enough for many repetitions."""
+
+    def __init__(self, device, gate):
+        catch, names = sim._Catch(), list(rb.GATE_U)
+        soc = SimSoc(catch)
+        GateSequenceProgram(soc.soccfg, base_cfg(shots=3), [(gate, [n]) for n in names]).acquire(
+            soc
+        )
+        ends = [p.t_us for p in catch.block.pulses if p.gen == 0]
+        drive = [p for p in catch.block.pulses if p.gen == 1]
+        slot = gate.slot_cycles / 430.08
+        ops = [
+            device.channel([p for p in drive if end - slot - 1e-6 < p.t_us < end - 1e-6],
+                           end - slot, end, gate.freq_mhz, gate.vz_deg * (n != "I"), gate.vz_deg)
+            for n, end in zip(names, ends, strict=True)
+        ]  # fmt: skip
+        ops.append(np.eye(device.n**2))
+        self.pairs = np.array([[b @ a for b in ops] for a in ops]).reshape(-1, *ops[0].shape)
+        self.code = {n: i for i, n in enumerate(names)}
+        self.device, self.slot = device, slot
+
+    def populations(self, circuits):
+        n = max(map(len, circuits)) + 1
+        n += n % 2
+        index = np.full((len(circuits), n), len(self.code))
+        for row, names in zip(index, circuits, strict=True):
+            row[n - len(names) :] = [self.code[x] for x in names]
+        v = np.tile(self.device.thermal, (len(circuits), 1))[..., None]
+        for pair in (index[:, 0::2] * (len(self.code) + 1) + index[:, 1::2]).T:
+            v = self.pairs[pair] @ v
+        return v[:, :: self.device.n + 1, 0].real
+
+    def record(self, lengths, seed, shots=300):
+        rng = np.random.default_rng(seed)
+        clouds, noise = self.device.clouds, self.device.noise
+        cal = [shots_of(p, clouds, 5000, rng, noise) for p in np.eye(3)]
+        c = rb.circuit_set(lengths, 20, np.maximum(1, lengths // 2), 8, seed, paired=True)
+        p = np.clip(self.populations(c.names), 0, 1)
+        p = np.c_[p[:, :2], p[:, 2:].sum(1)]
+        iq = np.array([shots_of(q / q.sum(), clouds, shots, rng, noise) for q in p])
+        return rb.analyze_record(iq, c, rb.calibrate_readout(*cal), self.slot)
+
+
+def test_quoted_errors_are_the_scatter_of_the_estimates():
+    """An over-rotated gate at T1 = 10 us, 24 repetitions with new circuits and new shots."""
+    dev, gate = Transmon(t1_us=10.0, tphi_us=60.0, noise=0.35), make_gate(10, 1.0408, drag=0.5)
+    errors = gate_errors(dev, base_cfg(), gate, rb.CLIFFORDS)
+    truth = {k: np.mean([e[k] for e in errors]) / rb.GATES_PER_CLIFFORD for k in errors[0]}
+    player = SlotPlayer(dev, gate)
+    fits = [player.record(np.array([1, 26, 65, 130, 195, 261]), seed) for seed in range(24)]
+    for name, key in (("error", "total"), ("incoherent",) * 2, ("coherent",) * 2, ("leakage",) * 2):
+        pull = [(f[f"{name}_per_gate"] - truth[key]) / f[f"{name}_per_gate_err"] for f in fits]
+        assert 0.5 < np.std(pull, ddof=1) < 1.45, name  # 24 values: 1 +- 0.15, larger with tails
+        assert abs(np.mean(pull)) < 0.7, name
+
+
+# --- whole runs ------------------------------------------------------------------------------
+
+
+def context(device, folder):
+    soc = SimSoc(device, seed=1)
+    sigma = 0.02  # a Gaussian pi/2 pulse at a peak Rabi rate of 100 MHz * gain / 2^15
+    pi2 = round(2**15 / 4 / device.rabi_mhz / (sigma * np.sqrt(np.pi)))
+    return Context(
+        soc=soc, soccfg=soc.soccfg, yoko=None, config=base_cfg(), outerFolder=f"{folder}/",
+        Qubit_Readout=1, Qubit_Pulse=1, Qubit_Parameters={}, start_voltage=0.0, yoko_fixed=True,
+        cavity_min=True, cavity_gain=1500, resonator_frequency_center=7000.0, qubit_gain=2 * pi2,
+        pi2_gain=pi2, qubit_frequency_center=2600.0, qubit_sigma=sigma, qubit_flattop=None,
+    )  # fmt: skip
+
+
+def measure(device, folder, **step):
+    ctx = context(device, folder)
+    gates, _ = rb_gates(ctx, STEP | step)
+    errors = gate_errors(device, base_cfg(), gates[0], rb.CLIFFORDS)
+    truth = {k: np.mean([e[k] for e in errors]) / rb.GATES_PER_CLIFFORD for k in errors[0]}
+    return run_clifford_rb(ctx, STEP | step)[0]["data"], truth
+
+
+def near(fit, name, truth, sigmas=3.5):
+    value, err = fit[f"{name}_per_gate"], fit[f"{name}_per_gate_err"]
+    assert abs(value - truth) < sigmas * err, f"{name}: {value:.3g} +- {err:.1g}, true {truth:.3g}"
+
+
+def test_a_good_gate_is_at_its_coherence_limit(tmp_path):
+    """Also the absent case: no coherent error and no leakage are seen, and leakage gets a limit."""
+    fit, truth = measure(Transmon(t1_us=10.0, tphi_us=60.0, noise=0.35), tmp_path,
+                         gate_cycles=10, drag=0.5)  # fmt: skip
+    limit = rb.coherence_limit(SLOT_US, 10.0, 15.0)
+    assert truth["total"] == pytest.approx(limit, rel=0.01)
+    assert fit["rb_ok"] and fit["purity_ok"] and fit["coherence_ok"] and fit["reads_two"]
+    near(fit, "error", limit)
+    near(fit, "incoherent", limit)
+    near(fit, "coherent", 0.0)
+    assert fit["error_per_gate_err"] < 0.08 * limit
+    assert abs(fit["t1_us"] - 10) < 3.5 * fit["t1_us_err"]
+    assert abs(fit["t2e_us"] - 15) < 3.5 * fit["t2e_us_err"]
+    assert abs(fit["coherence_limit_per_gate"] - limit) < 3.5 * fit["coherence_limit_per_gate_err"]
+    near(fit, "leakage", truth["leakage"])
+    assert truth["leakage"] < fit["leakage_per_gate_upper95"] < 0.03 * limit
+
+
+def test_an_over_rotation_is_a_coherent_error(tmp_path):
+    dev = Transmon(t1_us=10.0, tphi_us=60.0, noise=0.35)
+    gain = round(1.05 * rb_gates(context(dev, tmp_path), STEP | dict(gate_cycles=10))[0][0].gain)
+    fit, truth = measure(dev, tmp_path, gate_cycles=10, gain=gain, drag=0.5)
+    assert truth["coherent"] > truth["incoherent"]
+    for name, key in (("error", "total"), ("incoherent",) * 2, ("coherent",) * 2):
+        near(fit, name, truth[key])
+    assert fit["coherent_per_gate"] > 4 * fit["coherent_per_gate_err"]
+
+
+@pytest.mark.parametrize("hidden", [False, True])
+def test_leakage_of_a_short_pulse(tmp_path, hidden):
+    """11.6 ns without a derivative part, with |2> readable and with |2> read like |1>."""
+    clouds = (-1, 1, 1.05) if hidden else (-1, 1, 0.5 + 2j)
+    dev = Transmon(t1_us=20.0, tphi_us=60.0, noise=0.35, clouds=clouds)
+    fit, truth = measure(dev, tmp_path, gate_cycles=5, vz_deg=9.5, t1_us=20.0, t2_us=24.0, shots=200, circuits=40,
+                         lengths=[1, 40, 100, 200, 300, 400], purity_circuits=0)  # fmt: skip
+    assert fit["reads_two"] == (not hidden)
+    assert truth["leakage"] > 3e-4
+    near(fit, "leakage", truth["leakage"])
+    assert fit["leakage_per_gate"] > (2 if hidden else 4) * fit["leakage_per_gate_err"]
+    near(fit, "error", truth["total"])
+    assert not fit["purity_ok"] and np.isnan(fit["coherent_per_gate"])
+
+
+# --- the record ------------------------------------------------------------------------------
+
+
+def test_one_record_per_setting_and_the_saved_shots_give_the_result_again(tmp_path):
+    dev = Transmon(t1_us=5.0, noise=0.35)
+    small = dict(circuits=4, purity_circuits=2, shots=40, lengths=[1, 20, 60], t1_us=5.0)
+    out = run_clifford_rb(
+        context(dev, tmp_path), STEP | small | dict(gate_cycles=[8, 12], idle_cycles=[0, 4])
+    )
+    assert [d["config"]["gate"]["gate_cycles"] for d in out] == [8, 8, 12, 12]
+    files = sorted(tmp_path.rglob("*_data*.h5"))
+    assert len(files) == 4
+    with h5py.File(files[0]) as f:
+        saved = {k: f[k][()] for k in f}
+        cfg = json.loads(f.attrs["config"])
+    again = CliffordRB.analyze(None, {"data": saved})
+    assert again["error_per_gate"] == saved["error_per_gate"]
+    assert cfg["gate"]["idle_cycles"] == 0 and len(saved["sequence"]) == 3 * 4 + 3 * 2 * 6
+
+
+def test_shots_without_a_signal_are_saved_and_marked(tmp_path):
+    dev = Transmon(t1_us=5.0, clouds=(0, 0, 0))
+    fit, _ = measure(dev, tmp_path, gate_cycles=8, circuits=4, purity_circuits=2, shots=40,
+                     lengths=[1, 20, 60])  # fmt: skip
+    assert not (fit["rb_ok"] or fit["purity_ok"] or fit["coherence_ok"])
+    assert not fit["leakage_ok"] and "not told apart" in fit["notes"]
+    assert len(list(tmp_path.rglob("*_data*.h5"))) == 1
+
+
+def test_gates_from_the_tuneup(tmp_path):
+    ctx = context(Transmon(), tmp_path)
+    gate, ef = make_gate(9, drag=0.7, vz_deg=1.0), make_gate(20)
+    file = tmp_path / "gates.json"
+    file.write_text(json.dumps({"gates": [asdict(gate)], "ef": asdict(ef)}), encoding="utf-8")
+    assert rb_gates(ctx, STEP | dict(gates=str(file))) == ([gate], ef)
+    assert rb_gates(ctx, STEP | dict(gates=[asdict(gate)])) == ([gate], None)
+    for wrong in (dict(), dict(gates=[asdict(gate)], gate_cycles=9),
+                  dict(gate_cycles=9, drag=0.5, anharm_mhz=None)):  # fmt: skip
+        with pytest.raises(ValueError, match="clifford_rb"):
+            rb_gates(ctx, STEP | wrong)
+    # without a tune-up: the area of the calibrated Gaussian, the same for every length
+    (short, long), ef = rb_gates(ctx, STEP | dict(gate_cycles=[8, 16]))
+    assert short.gain == pytest.approx(make_gate(8).gain, rel=2e-3)
+    assert short.gain == pytest.approx(2 * long.gain, rel=1e-3)
+    assert ef.freq_mhz == 2400.0
+    assert ef.gain == pytest.approx(2**0.5 * make_gate(20).gain, rel=2e-3)
+    ctx.pi2_gain = 30 * ctx.pi2_gain  # a line with 30 dB too much attenuation for short pulses
+    with pytest.raises(ValueError, match="dB more drive"):
+        rb_gates(ctx, STEP | dict(gate_cycles=8))
+    assert isinstance(Gate(**asdict(ef)), Gate)

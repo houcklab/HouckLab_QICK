@@ -26,6 +26,7 @@ from qicklab.runs.charge_dispersion import (
     run_two_tone_charge_dispersion_quasicw,
 )
 from qicklab.runs.charge_sweep import run_charge_sweep, run_charge_transmission_sweep
+from qicklab.runs.clifford_rb import run_clifford_rb
 from qicklab.runs.coherence import run_t1, run_t1_t2e, run_t1_t2r_t2e, run_t2, run_t2e
 from qicklab.runs.interleave import run_interleaved_coherence
 from qicklab.runs.modified_ramsey import run_modified_ramsey, run_modified_ramsey_control
@@ -235,6 +236,61 @@ def output_drift(
     docs/experiments/output_drift.md
     """
     return _step("output_drift", locals())
+
+
+_RB = _Slot(
+    "rb_params",
+    _keys(
+        "gates",
+        "gate_cycles",
+        "idle_cycles",
+        "gain",
+        "drag",
+        "detuning_mhz",
+        "vz_deg",
+        "anharm_mhz",
+        "lengths",
+        "circuits",
+        "purity_circuits",
+        "shots",
+        "passes",
+        "seed",
+        "relax_delay",
+        "t1_us",
+        "t2_us",
+    ),
+)
+
+
+def clifford_rb(
+    *,
+    gates=None,
+    gate_cycles=None,
+    idle_cycles=0,
+    gain=None,
+    drag=0.0,
+    detuning_mhz=0.0,
+    vz_deg=0.0,
+    anharm_mhz=None,
+    lengths=None,
+    circuits=30,
+    purity_circuits=8,
+    shots=500,
+    passes=2,
+    seed=0,
+    relax_delay=500,
+    t1_us=100,
+    t2_us=100,
+):
+    """Standard, leakage and purity randomized benchmarking (CliffordRB) of pi/2 pulses, regime B.
+
+    gates: the tune-up's settings (list of dicts, or the path of its json); or gate_cycles and
+    idle_cycles [generator cycles of 2.325 ns], numbers or lists, with gain, drag, detuning_mhz,
+    vz_deg. One record per setting. anharm_mhz (signed) is needed for drag and for leakage.
+    t1_us / t2_us: expected values, they set the circuit lengths; relax_delay: 5 T1 or more.
+    docs/experiments/clifford_rb.md
+    """
+    return _step("clifford_rb", locals())
 
 
 # live_plot rides in the group overrides: a None is dropped there, so with it off the run
@@ -1533,6 +1589,7 @@ _register("constant_tone", run_constant_tone, "A", _CW)
 _register("constant_two_tone", run_constant_two_tone, "A", _CW)
 _register("output_noise", run_output_noise, "A", _NOISE)
 _register("output_drift", run_output_drift, "A", _DRIFT)
+_register("clifford_rb", run_clifford_rb, "B", _RB)
 _register("transmission_fit", run_transmission_fit, "A", _TRANSMISSION_OVERRIDES)
 _register("transmission_sweep", run_transmission_sweep, "A", _TRANSMISSION_OVERRIDES)
 _register(

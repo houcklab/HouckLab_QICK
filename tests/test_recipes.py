@@ -70,10 +70,12 @@ CANONICAL = {  # design.md "Device / session layer": step -> regime
 }
 
 # Steps added after the golden was frozen (docs/dev/READINESS.md):
-# step -> (regime, the slot merged whole into the experiment's cfg, the class that reads that cfg)
+# step -> (regime, the slot merged whole into the experiment's cfg, the class that reads that cfg);
+# None, None: the run reads the slot key by key
 ADDED_STEPS = {
     "output_noise": ("A", "noise_params", "OutputNoise"),
     "output_drift": ("A", "drift_params", "OutputDrift"),
+    "clifford_rb": ("B", None, None),
 }
 CANONICAL |= {step: regime for step, (regime, _, _) in ADDED_STEPS.items()}
 

@@ -186,6 +186,7 @@ nav:
           - Single shot: experiments/single_shot.md
           - Readout optimisation: experiments/readout_optimize.md
           - Qubit pulse optimisation: experiments/qubit_optimize.md
+          - Randomized benchmarking: experiments/clifford_rb.md
       - Coherence:
           - T1 (energy relaxation): experiments/t1.md
           - T2 Ramsey: experiments/t2_ramsey.md

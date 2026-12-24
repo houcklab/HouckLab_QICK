@@ -43,6 +43,7 @@ UNITS = frozenset(
         "dB",
         "dBm",
         "rad",
+        "deg",
         "shots",
         "points",
         "flag",
@@ -414,6 +415,7 @@ for _group, _rows in _GROUPS.items():
 STEP_FUNCTIONS = {
     "constant_tone": "run_constant_tone",
     "constant_two_tone": "run_constant_two_tone",
+    "clifford_rb": "run_clifford_rb",
     "output_noise": "run_output_noise",
     "output_drift": "run_output_drift",
     "transmission_fit": "run_transmission_fit",
@@ -789,6 +791,32 @@ _F_VIRT = {"f_virt_mhz": ("MHz", "virtual detuning: phase advance of the second 
 
 _recipe("constant_tone", "hold_s")
 _recipe("constant_two_tone", "hold_s")
+_recipe("clifford_rb",
+        "gates gate_cycles idle_cycles gain drag detuning_mhz vz_deg anharm_mhz lengths circuits "
+        "purity_circuits shots passes seed relax_delay t1_us t2_us", own={
+    "gates":           ("object", "gate settings of the tune-up: list of dicts or path of its json",
+                        "runs", "None: gate_cycles and the numbers below"),
+    "gate_cycles":     ("tProc cycles", "pulse length(s), one record each", "runs",
+                        "2.325 ns each; needed without gates"),
+    "idle_cycles":     ("tProc cycles", "idle time(s) after each pulse, one record each"),
+    "gain":            ("DAC units", "peak gain at the first gate_cycles; same area at the others",
+                        "runs", "None: area of the qubit's Gaussian pi/2 pulse"),
+    "drag":            ("1", "weight of the derivative part", "runs",
+                        "1 removes leakage to first order, 0.5 the phase error"),
+    "detuning_mhz":    ("MHz", "shift of the tone during the pulse only"),
+    "vz_deg":          ("deg", "phase added after every pulse"),
+    "anharm_mhz":      ("MHz", "f12 - f01, negative for a transmon", "runs",
+                        "None: drag must be 0 and state 2 is not prepared"),
+    "lengths":         ("1", "numbers of Cliffords", "runs",
+                        "None: six lengths from the coherence limit of t1_us and t2_us"),
+    "circuits":        ("1", "circuits per length, an even number: pairs that end in 0 and in 1"),
+    "purity_circuits": ("1", "random circuits per length for purity RB (0: none)"),
+    "shots":           ("shots", "shots per circuit"),
+    "passes":          ("1", "passes through all circuits, each with shots / passes"),
+    "seed":            ("1", "seed of the circuits and of their order"),
+    "t1_us":           ("us", "expected T1: circuit lengths, idle times"),
+    "t2_us":           ("us", "expected T2: circuit lengths"),
+})
 _BENCH = {
     "out_ch":    ("index", "generator under test", "runs", "None: qubit_ch"),
     "out_nqz":   ("1", "Nyquist zone of the generators", "runs", "None: qubit_nqz"),
@@ -1164,6 +1192,21 @@ _ARV, _MRC, _ZSPC = "ActiveResetVerify", "ModifiedRamsey", "ZeroSpanParity"
 _ROPT, _QOPT = "ReadOpt_wSingleShotFF", "QubitPulseOpt_wSingleShotFF"
 
 _CFG = (
+    # randomized benchmarking (clifford_rb); the tune-up classes read ef_gate too
+    ("gate", "cfg", "dict", "gate setting of the record (gate_sequence.Gate)", "experiments",
+     "CliffordRB", ""),
+    ("ef_gate", "cfg", "dict", "pi pulse on 1-2 (gate_sequence.Gate)", "experiments",
+     "CliffordRB", "None: state 2 is not prepared"),
+    ("rb_lengths", "cfg", "1", "numbers of Cliffords", "experiments", "CliffordRB",
+     "None: chosen from t1_guess_us and t2_guess_us"),
+    ("rb_circuits", "cfg", "1", "random circuits per length", "experiments", "CliffordRB", ""),
+    ("purity_circuits", "cfg", "1", "random circuits per length for purity RB", "experiments",
+     "CliffordRB", ""),
+    ("passes", "cfg", "1", "passes through all circuits", "experiments", "CliffordRB", ""),
+    ("seed", "cfg", "1", "seed of the circuits and of their order", "experiments", "CliffordRB",
+     ""),
+    ("t1_guess_us", "cfg", "us", "expected T1", "experiments", "CliffordRB", ""),
+    ("t2_guess_us", "cfg", "us", "expected T2", "experiments", "CliffordRB", ""),
     # bench loopback (output_noise, output_drift)
     ("out_ch", "cfg", "index", "generator under test", "experiments", "OutputDrift OutputNoise",
      ""),
@@ -1449,6 +1492,9 @@ for _row in _CFG:
 # run functions carry them on ctx.config). Each cites the qicklab/experiments, qicklab/analysis
 # or qicklab/runs file in which the AST lint finds its literal cfg subscript.
 UNRECORDED_CFG = {
+    **{(k, "cfg"): "clifford_rb.py: added after the golden was frozen" for k in (
+        "gate", "ef_gate", "rb_lengths", "rb_circuits", "purity_circuits", "passes", "seed",
+        "t1_guess_us", "t2_guess_us")},
     **{(k, "cfg"): "output_noise.py: bench loopback, added after the golden was frozen" for k in (
         "out_ch", "out_nqz", "out_freqs", "out_freq", "out_gain", "out_gains", "ro_freq",
         "read_samples", "level_ro_freq", "far_detuning", "records", "read_period_us",
@@ -1584,6 +1630,9 @@ for _key, _units, _meaning, _read_by, _notes in _UNRECORDED:
 # that these and the golden's recorded classes are every ExperimentClass under
 # qicklab/experiments, and that every literal key of the class and its program is listed.
 UNREACHED_CLASSES = {
+    "CliffordRB": ("clifford_rb.py", "CliffordRB",
+                   "added 2026-12-24, after the golden was frozen; tested on the emulator; its "
+                   "program is gate_sequence.GateSequenceProgram"),
     "OutputDrift": ("output_drift.py", "InterleavedOutputsProgram",
                     "added 2026-12-24, after the golden was frozen; tested on the emulator"),
     "OutputNoise": ("output_noise.py", "BenchToneProgram",
@@ -1599,6 +1648,10 @@ UNREACHED_CLASSES = {
                                 "runs undriven_readout_optimize"),
 }
 _UNREACHED_READS = {
+    # its program is gate_sequence.GateSequenceProgram
+    "CliffordRB": (
+        "res_ch qubit_ch ro_chs nqz qubit_nqz pulse_freq pulse_gain length readout_length "
+        "adc_trig_offset res_phase shots relax_delay"),
     "OutputDrift": "ro_chs reps rounds soft_avgs",
     "OutputNoise": "ro_chs reps rounds soft_avgs",
     # class: the cfg keys it reads in their plain "cfg" meaning (its cfg:<variant> and
