@@ -49,7 +49,9 @@ BACKACTION_MIN_SEP_SIGMA = RESOLVED_SIGMA
 RATE_RATIO_MAX = 1.3
 RATE_RATIO_ERR_MAX = 0.15
 RATE_MAX_HZ = 1000.0
-# parity_rate fits N_BLOCKS blocks of at most this many shots each, spread over the record
+# parity_rate fits N_BLOCKS blocks spread over the record, each of a tenth of it and at least this
+# many shots (or all there are): 40 % of a record of 1M shots or more, so a longer one gives a
+# smaller error
 RATE_BLOCK_SHOTS = 100_000
 _RATE_SEGMENT = 500  # shots per independent HMM segment
 
@@ -210,14 +212,14 @@ def backaction_ok(
     return ok
 
 
-def parity_rate(i_shots, q_shots, dt_us, n_blocks=N_BLOCKS, block_shots=RATE_BLOCK_SHOTS):
+def parity_rate(i_shots, q_shots, dt_us, n_blocks=N_BLOCKS, block_shots=None):
     """Parity switching rate of one undriven record, for comparing two readouts; never raises.
 
     The parity x blob HMM of the live-rate monitor (live_rate.fit_parity_blob_hmm): a slow parity
     state and, within each, fast blob flips (thermal |e>), so |e> excursions are not counted as
     parity switches as a plain two-state HMM would. Fitted on its own in each of `n_blocks` equal
-    stretches of the record (at most `block_shots` shots of each), on segments without a readout
-    dropout. Returns floats, NaN when the record shows one blob, is too short or a block's fit
+    stretches of the record (at most `block_shots` shots of each; None: a tenth of the record, at
+    least RATE_BLOCK_SHOTS), on segments without a readout dropout. Returns floats, NaN when the record shows one blob, is too short or a block's fit
     fails: rate_hz (mean over the blocks of (gamma01 + gamma10) / 2), rate_err_hz (its standard
     error, from the scatter of the blocks) and rate_lo_hz / rate_hi_hz (the slower and the faster
     direction; which parity state is which is not known across readouts).
@@ -226,6 +228,8 @@ def parity_rate(i_shots, q_shots, dt_us, n_blocks=N_BLOCKS, block_shots=RATE_BLO
     try:
         i = np.asarray(i_shots, dtype=float).ravel()
         q = np.asarray(q_shots, dtype=float).ravel()
+        if block_shots is None:
+            block_shots = max(RATE_BLOCK_SHOTS, i.size // 10)
         qual = trace_point_quality(i, q, np.arange(i.size) * dt_us, max_shots=max(i.size, 1))
         if not qual["separation_sigma"] > 0:
             return out

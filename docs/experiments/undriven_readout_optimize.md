@@ -235,7 +235,7 @@ The confirm fits the parity switching rate of each of its three records and comp
   parity state and, within each, fast blob flips from thermal |e⟩. The two-state `hmm_*` rate of a
   USS record counts those flips as switches (1.4-2.1 kHz against ~400 Hz on the nucell records), so
   it is not used here. The rate is the mean of the two directions, fitted separately in 4 stretches
-  of the record (up to 100k shots each); their scatter gives the standard error.
+  of the record (each a tenth of it, at least 100k shots); their scatter gives the standard error.
 - **Rule**: mean rate at the recommendation / rate at the reference between 1/1.3 and 1.3
   (`RATE_RATIO_MAX`), with that ratio known to 15 % (`RATE_RATIO_ERR_MAX`). A slower rate fails too:
   either way the new readout does not measure what the reference measures.

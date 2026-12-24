@@ -18,6 +18,7 @@ import pytest
 
 import qicklab.experiments.undriven_readout_optimize as uro
 import qicklab.hardware.yoko as yoko_mod
+from qicklab.analysis import uss_readout
 from qicklab.analysis.undriven import analyze_undriven_cloud, analyze_undriven_timeseries
 from qicklab.analysis.uss_readout import (
     BACKACTION_W_MINOR_TOL,
@@ -140,6 +141,22 @@ def test_parity_rate_is_nan_without_two_blobs():
         assert all(np.isnan(v) for v in out.values())
     i, q, _ = _record(4_000, 4.0)  # two blobs, but blocks too short to fit
     assert np.isnan(parity_rate(i, q, DT_US)["rate_hz"])
+
+
+@pytest.mark.parametrize(("shots", "fitted"), [(20_000, 5_000), (50_000, 5_000), (200_000, 20_000)])
+def test_parity_rate_uses_more_of_a_longer_record(monkeypatch, shots, fitted):
+    """The report advises a larger confirm_shots when the rates are not known well enough."""
+    used = []
+
+    def fit(z, *args, **kwargs):
+        used.append(z.size)
+        return {"g01_hz": 350.0, "g10_hz": 350.0}
+
+    monkeypatch.setattr(uss_readout, "RATE_BLOCK_SHOTS", 5_000)
+    monkeypatch.setattr(uss_readout, "fit_parity_blob_hmm", fit)
+    i, q, _ = _record(shots, 4.0)
+    parity_rate(i, q, DT_US)
+    assert used == [fitted] * 4
 
 
 def _rate(hz, err=10.0):

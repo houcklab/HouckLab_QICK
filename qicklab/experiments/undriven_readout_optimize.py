@@ -325,7 +325,8 @@ class UndrivenReadoutOptimize(ExperimentClass):
             records[name] = self._acquire_point(*point, cs, f"confirm_{name}")
             iq[name] = self._last_iq
         print(
-            f"{_LOG} confirm: fitting the switching rates of the three records (1-2 min for 1M shots)"
+            f"{_LOG} confirm: fitting the switching rates of the three records "
+            f"(1-2 min per 1M shots of each)"
         )
         for name, (i, q) in iq.items():
             records[name].update(parity_rate(i, q, records[name]["period_us"]))
