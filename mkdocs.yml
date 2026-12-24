@@ -197,6 +197,7 @@ nav:
           - Single-shot T1: experiments/t1_single_shot.md
           - Photons in the readout mode: experiments/photon_dephasing.md
           - Noise spectrum: experiments/noise_spectrum.md
+          - Level populations and heating: experiments/level_populations.md
           - Interleaved coherence: experiments/interleaved_coherence.md
           - Automated coherence: experiments/auto_coherence.md
       - Active reset:

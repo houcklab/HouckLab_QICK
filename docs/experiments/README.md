@@ -78,6 +78,7 @@ consecutive steps differ in regime. Details in
 | t2_echo | `T2EMUX` | A | Hahn / CPMG echo T2E | [t2_echo.md](t2_echo.md) |
 | photon_dephasing | `PhotonDephasing` | A | Echo with a tone on the readout mode: 2chi, photon number, limit on thermal photons | [photon_dephasing.md](photon_dephasing.md) |
 | noise_spectrum | `NoiseSpectrum` | A | T1, echo and CPMG / XY trains or spin locking in one record: noise spectrum, photon step | [noise_spectrum.md](noise_spectrum.md) |
+| level_populations | `LevelPopulations` | A | Populations of levels 0, 1, 2 against temperature or after a burst, and the 1-2 heating rate | [level_populations.md](level_populations.md) |
 | t1_t2e, t1_t2r_t2e | `T1FF`, `T2EMUX`, `T2R` | A | Back-to-back coherence sets, repeated | [coherence_combos.md](coherence_combos.md) |
 | interleaved_coherence | `UndrivenSingleShot`, `T1FF`, `T2R`, `T2EMUX` | A, swaps to B per sub-step | Long unattended loop: undriven single shot, T1, T2R, T2E | [interleaved_coherence.md](interleaved_coherence.md) |
 | two_tone_charge_dispersion_quasicw | `QubitSpecSliceFF`, `ChargeDispersionQuasiCW` | A | Find the parity doublet, then stream shots at it | [charge_dispersion.md](charge_dispersion.md) |

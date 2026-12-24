@@ -79,6 +79,7 @@ ADDED_STEPS = {
     "clifford_rb": ("B", None, None),
     "ef_calibration": ("B", None, None),
     "gate_tuneup": ("B", None, None),
+    "level_populations": ("A", None, None),
     "photon_dephasing": ("A", None, None),
     "noise_spectrum": ("A", None, None),
     "hidden_share": ("B", None, None),

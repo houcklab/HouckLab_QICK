@@ -231,11 +231,6 @@ parameters.
 |---|---|---|---|---|
 | `constant_tone` | SingleTone | `TransmissionFF` | A | |
 | `constant_two_tone` | ConstantTwoTone | `ConstantTwoTone` | A | tones |
-
-The two CW steps hold their tones until you press Enter (or for `hold_s` seconds when the step is
-given `hold_s`; with no interactive stdin and no `hold_s` the tones stop at once) and always call
-`soc.reset_gens()` before returning. After a hard kill, run `soc.reset_gens()` yourself: a periodic
-tone keeps playing otherwise ([cw_tones](experiments/cw_tones.md#stray-tone-hazard)).
 | `transmission_fit` | CavitySpecFF | `TransmissionFF` | A | transmission |
 | `transmission_sweep` | CavitySpecFF | `TransmissionFF` | A | transmission |
 | `two_tone_spec` | QubitSpecSliceFF | `QubitSpecFF` | A | spec |
@@ -264,6 +259,16 @@ tone keeps playing otherwise ([cw_tones](experiments/cw_tones.md#stray-tone-haza
 | `qubit_optimize` | QubitPulseOpt_wSingleShotFF | `SingleShot_OptQubit` | B | single_shot |
 | `auto_coherence` | (orchestrator) | `AutoCoherence/run_<timestamp>/auto-*` | B | |
 | `zero_span_parity` | ZeroSpanParity, QubitSpecSliceFF, SingleShotProgramFFMUX | `ZeroSpanParity`, `ZeroSpanParity/ZeroSpanParity_Spec` | B | |
+| `output_noise`, `output_drift`, `line_response` | OutputNoise, OutputDrift, LineResponse (cable loop, no qubit) | the class name | A | |
+| `photon_dephasing`, `noise_spectrum` | PhotonDephasing, NoiseSpectrum | the class name | A | |
+| `level_populations` | LevelPopulations | the class name | A | |
+| `ef_calibration`, `gate_tuneup`, `clifford_rb` | EFCalibration, GateTuneup, CliffordRB | the class name | B | single_shot |
+| `hidden_share`, `parity_recovery`, `two_qubit_parity` | HiddenShare, ParityRecovery, TwoQubitParity | the class name | B | single_shot |
+
+The two CW steps hold their tones until you press Enter (or for `hold_s` seconds when the step is
+given `hold_s`; with no interactive stdin and no `hold_s` the tones stop at once) and always call
+`soc.reset_gens()` before returning. After a hard kill, run `soc.reset_gens()` yourself: a periodic
+tone keeps playing otherwise ([cw_tones](experiments/cw_tones.md#stray-tone-hazard)).
 
 The legacy runner always ran regime A steps first, then switched once to regime B. A PLAN
 written in that order gives exactly the legacy behaviour. The regression harness checks this:

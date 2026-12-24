@@ -31,6 +31,7 @@ UNITS = frozenset(
         "DAC units",
         "phase register units",
         "tProc cycles",
+        "mK",
         "MHz",
         "GHz",
         "Hz",
@@ -415,6 +416,7 @@ for _group, _rows in _GROUPS.items():
 STEP_FUNCTIONS = {
     "constant_tone": "run_constant_tone",
     "constant_two_tone": "run_constant_two_tone",
+    "level_populations": "run_level_populations",
     "ef_calibration": "run_ef_calibration",
     "gate_tuneup": "run_gate_tuneup",
     "two_qubit_parity": "run_two_qubit_parity",
@@ -799,6 +801,26 @@ _F_VIRT = {"f_virt_mhz": ("MHz", "virtual detuning: phase advance of the second 
 
 _recipe("constant_tone", "hold_s")
 _recipe("constant_two_tone", "hold_s")
+_recipe("level_populations",
+        "ef t1_us shots waits relax_delay mxc_mk series burst_gains burst_freq burst_length "
+        "plot_disp", own={
+    "ef":           ("object", "1-2 pi pulse: dict of its fields or path of a _gates.json", "runs",
+                     "required: None raises; from R.ef_calibration"),
+    "t1_us":        ("us", "guess of T1, good to a factor of 2"),
+    "shots":        ("shots", "shots, each with all sequences"),
+    "waits":        ("us", "two or more waits in state 1 and in state 2", "runs",
+                     "None: 0.3 and 1 t1_us"),
+    "relax_delay":  ("us", "wait after each readout; at least 3 t1_us", "runs", "None: 5 t1_us"),
+    "mxc_mk":       ("mK", "reading of the mixing-chamber thermometer, typed in", "runs",
+                     "None: the run is left out of the temperature fit"),
+    "series":       ("text", "name of the file that collects runs at several temperatures", "runs",
+                     "None: no series"),
+    "burst_gains":  ("DAC units", "gains of the off-resonant burst; 0 is always played", "runs",
+                     "None: no bursts"),
+    "burst_freq":   ("MHz", "frequency of the burst, 30 MHz or more from every transition", "runs",
+                     "required with burst_gains"),
+    "burst_length": ("us", "length of the burst"),
+})
 _recipe("ef_calibration", "anharm_mhz ef_span_mhz ef_points ef_cycles shots relax_delay", own={
     "anharm_mhz":  ("MHz", "guess of f12 - f01, negative for a transmon", "runs", "required"),
     "ef_span_mhz": ("MHz", "half-width of the sweep around the guess"),
@@ -1309,6 +1331,17 @@ _ARV, _MRC, _ZSPC = "ActiveResetVerify", "ModifiedRamsey", "ZeroSpanParity"
 _ROPT, _QOPT = "ReadOpt_wSingleShotFF", "QubitPulseOpt_wSingleShotFF"
 
 _CFG = (
+    # populations of levels 0, 1, 2 (level_populations)
+    ("waits", "cfg", "us", "waits in state 1 and in state 2", "experiments",
+     "LevelPopulations", ""),
+    ("mxc_mk", "cfg", "mK", "thermometer reading, typed in", "experiments",
+     "LevelPopulations", ""),
+    ("series", "cfg", "text", "name of the file that collects runs at several temperatures",
+     "experiments", "LevelPopulations", ""),
+    ("burst_gains", "cfg", "DAC units", "gains of the off-resonant burst", "experiments",
+     "LevelPopulations", "0 is always played"),
+    ("burst_freq", "cfg", "MHz", "frequency of the burst", "experiments", "LevelPopulations", ""),
+    ("burst_length", "cfg", "us", "length of the burst", "experiments", "LevelPopulations", ""),
     # tune-up of a gate and 1-2 calibration (gate_tuneup, ef_calibration)
     ("start_gate", "cfg", "dict", "gate setting the tune-up starts from (gate_sequence.Gate)",
      "experiments", "GateTuneup", ""),
@@ -1674,6 +1707,8 @@ for _row in _CFG:
 # run functions carry them on ctx.config). Each cites the qicklab/experiments, qicklab/analysis
 # or qicklab/runs file in which the AST lint finds its literal cfg subscript.
 UNRECORDED_CFG = {
+    **{(k, "cfg"): "level_populations.py: added after the golden was frozen" for k in (
+        "waits", "mxc_mk", "series", "burst_gains", "burst_freq", "burst_length")},
     **{(k, "cfg"): "gate_tuneup.py: added after the golden was frozen" for k in (
         "start_gate", "tune_rounds", "ge_gate", "ef_span_mhz", "ef_points")},
     **{(k, "cfg"): "two_qubit_parity.py: added after the golden was frozen" for k in (
@@ -1829,6 +1864,9 @@ for _key, _units, _meaning, _read_by, _notes in _UNRECORDED:
 # that these and the golden's recorded classes are every ExperimentClass under
 # qicklab/experiments, and that every literal key of the class and its program is listed.
 UNREACHED_CLASSES = {
+    "LevelPopulations": ("level_populations.py", "LevelProgram",
+                         "added 2026-12-24, after the golden was frozen; tested on the emulator; "
+                         "its program extends noise_spectrum.PulseTrainProgram"),
     "EFCalibration": ("gate_tuneup.py", "EFCalibration",
                       "added 2026-12-24, after the golden was frozen; tested on the emulator; its "
                       "program is gate_sequence.GateSequenceProgram"),
@@ -1867,6 +1905,11 @@ UNREACHED_CLASSES = {
                                 "runs undriven_readout_optimize"),
 }
 _UNREACHED_READS = {
+    # its program is a noise_spectrum.PulseTrainProgram
+    "LevelPopulations": (
+        "res_ch qubit_ch ro_chs nqz qubit_nqz pulse_freq pulse_gain length readout_length "
+        "adc_trig_offset res_phase f_ge pi_gain pi2_gain sigma flattop_length relax_delay shots "
+        "reps rounds soft_avgs ef_gate t1_guess_us"),
     # their program is gate_sequence.GateSequenceProgram
     **dict.fromkeys(("EFCalibration", "GateTuneup"), (
         "res_ch qubit_ch ro_chs nqz qubit_nqz pulse_freq pulse_gain length readout_length "

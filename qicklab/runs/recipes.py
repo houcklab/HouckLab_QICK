@@ -31,6 +31,7 @@ from qicklab.runs.coherence import run_t1, run_t1_t2e, run_t1_t2r_t2e, run_t2, r
 from qicklab.runs.dephasing import run_noise_spectrum, run_photon_dephasing
 from qicklab.runs.gate_tuneup import run_ef_calibration, run_gate_tuneup
 from qicklab.runs.interleave import run_interleaved_coherence
+from qicklab.runs.level_populations import run_level_populations
 from qicklab.runs.line_response import run_line_response
 from qicklab.runs.modified_ramsey import run_modified_ramsey, run_modified_ramsey_control
 from qicklab.runs.parity_studies import run_hidden_share, run_parity_recovery
@@ -572,6 +573,49 @@ def gate_tuneup(
     clifford_rb takes as gates. docs/experiments/gate_tuneup.md
     """
     return _step("gate_tuneup", locals())
+
+
+_LEVELS = _Slot(
+    "LP_params",
+    _keys(
+        "ef",
+        "t1_us",
+        "shots",
+        "waits",
+        "relax_delay",
+        "mxc_mk",
+        "series",
+        "burst_gains",
+        "burst_freq",
+        "burst_length",
+        "plot_disp",
+    ),
+)
+
+
+def level_populations(
+    *,
+    ef=None,
+    t1_us=100,
+    shots=20000,
+    waits=None,
+    relax_delay=None,
+    mxc_mk=None,
+    series=None,
+    burst_gains=None,
+    burst_freq=None,
+    burst_length=20,
+    plot_disp=False,
+):
+    """Populations of levels 0, 1, 2 and the 1-2 heating rate (LevelPopulations).
+
+    ef: the 1-2 pi pulse, the result or the _gates.json of R.ef_calibration; required. t1_us: a
+    guess of T1, which sets waits [us] (None: 0.3 and 1 T1) and relax_delay [us] (None: 5 T1).
+    mxc_mk [mK]: thermometer reading, typed in; series: name of the file that collects the runs at
+    several temperatures. burst_gains [DAC units]: off-resonant bursts at burst_freq [MHz] of
+    burst_length [us] before the sequences. docs/experiments/level_populations.md
+    """
+    return _step("level_populations", locals())
 
 
 # live_plot rides in the group overrides: a None is dropped there, so with it off the run
@@ -1879,6 +1923,7 @@ _register("line_response", run_line_response, "A", _LINE)
 _register("two_qubit_parity", run_two_qubit_parity, "B", _TWO_QUBIT)
 _register("ef_calibration", run_ef_calibration, "B", _EF)
 _register("gate_tuneup", run_gate_tuneup, "B", _TUNEUP)
+_register("level_populations", run_level_populations, "A", _LEVELS)
 _register("transmission_fit", run_transmission_fit, "A", _TRANSMISSION_OVERRIDES)
 _register("transmission_sweep", run_transmission_sweep, "A", _TRANSMISSION_OVERRIDES)
 _register(
