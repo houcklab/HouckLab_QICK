@@ -521,10 +521,10 @@ def test_run_qubit_loop_checks_its_qubits_before_connecting(fake_board, device):
         run_qubit_loop(Session(device, 5, 5), [R.t1()], (1,), cycles=0)
 
 
-def test_run_qubit_loop_dry_runs_each_qubit_once(monkeypatch, tmp_path):
+def test_run_qubit_loop_dry_runs_each_qubit_once(monkeypatch, tmp_path, device):
     _no_real_hardware(monkeypatch)
     monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
-    reports = run_qubit_loop(Session(DEVICE, 5, 5), [R.t1()], (2, 5), dry_run=True)
+    reports = run_qubit_loop(Session(device, 5, 5), [R.t1()], (2, 5), dry_run=True)
     assert list(reports) == [2, 5]
     assert all(r[0]["status"] == "ok" for r in reports.values()), reports
 
@@ -564,16 +564,16 @@ def test_dry_run_compiles_every_step_and_writes_nothing(monkeypatch, tmp_path, c
     assert "DRY RUN" in out and "regime A -> B" in out and "'relax_delay': 5000" in out
 
 
-def test_dry_run_reports_failures_and_goes_on(monkeypatch, tmp_path):
+def test_dry_run_reports_failures_and_goes_on(monkeypatch, tmp_path, device):
     _no_real_hardware(monkeypatch)
     monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
     plan = [R.t1(repetitions=2), R.charge_dispersion_ramsey(), R.t1()]
     with pytest.raises(RuntimeError, match=r"1 step\(s\) failed: charge_dispersion_ramsey"):
-        run(Session(DEVICE, 5, 5), plan, dry_run=True)
+        run(Session(device, 5, 5), plan, dry_run=True)
     assert list(tmp_path.iterdir()) == []
 
 
-def test_dry_run_of_zero_span_parity_with_a_given_doublet(monkeypatch, tmp_path):
+def test_dry_run_of_zero_span_parity_with_a_given_doublet(monkeypatch, tmp_path, device):
     # the fake spectroscopy resolves no doublet: the documented offline form skips the search
     _no_real_hardware(monkeypatch)
     monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
@@ -581,12 +581,12 @@ def test_dry_run_of_zero_span_parity_with_a_given_doublet(monkeypatch, tmp_path)
         recalibrate_parity_freqs=False,
         parity_freqs_cached={"lower_peak_MHz": 2649.0, "higher_peak_MHz": 2651.7},
     )
-    (entry,) = run(Session(DEVICE, 5, 5), [step], dry_run=True)
+    (entry,) = run(Session(device, 5, 5), [step], dry_run=True)
     assert entry["status"] == "ok" and entry["programs"] > 1, entry
     assert list(tmp_path.iterdir()) == []
 
 
-def test_dry_run_compiles_every_stage_of_multi_stage_steps(monkeypatch, tmp_path):
+def test_dry_run_compiles_every_stage_of_multi_stage_steps(monkeypatch, tmp_path, device):
     # repeats of one experiment are not cut: the stages after a calibration loop compile too
     _no_real_hardware(monkeypatch)
     monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
@@ -598,7 +598,7 @@ def test_dry_run_compiles_every_stage_of_multi_stage_steps(monkeypatch, tmp_path
         ss_gain_pts=3,
         ss_max_scan_expansions=0,
     )
-    arv, ac = run(Session(DEVICE, 5, 5), [R.active_reset_verify(), auto], dry_run=True)
+    arv, ac = run(Session(device, 5, 5), [R.active_reset_verify(), auto], dry_run=True)
     assert arv["status"] == "ok" and ac["status"] == "ok", (arv, ac)
     assert arv["built"]["SingleShotProgramFFMUX/SingleShot_MRCalib"] == 3  # separator, +, -
     assert arv["built"]["ActiveResetVerify/ActiveResetVerify"] >= 1
@@ -610,10 +610,10 @@ def test_dry_run_compiles_every_stage_of_multi_stage_steps(monkeypatch, tmp_path
     assert list(tmp_path.iterdir()) == []
 
 
-def test_dry_run_guards_report_an_incomplete_step(monkeypatch, tmp_path, capsys):
+def test_dry_run_guards_report_an_incomplete_step(monkeypatch, tmp_path, device, capsys):
     _no_real_hardware(monkeypatch)
     monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
-    session = Session(DEVICE, 5, 5)
+    session = Session(device, 5, 5)
     monkeypatch.setattr(session_module, "DRY_RUN_MAX_REPEATS", 2)  # consecutive repeats
     first, second = run(session, [R.t1(repetitions=5), R.t1()], dry_run=True)
     assert first["status"].startswith("INCOMPLETE") and first["experiments"] == 4

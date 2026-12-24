@@ -6,7 +6,41 @@ REPO = str(Path(__file__).resolve().parents[1])
 if REPO not in sys.path:
     sys.path.insert(0, REPO)
 
+import functools  # noqa: E402
+import os  # noqa: E402
+
 import pytest  # noqa: E402
+
+
+def _on_share(path):
+    """True for the lab share (drive V:) and any UNC path."""
+    try:
+        text = os.fspath(path)
+    except TypeError:  # an open file descriptor
+        return False
+    text = os.fsdecode(text).replace("/", "\\")
+    return text[:2].upper() == "V:" or (text.startswith("\\\\") and text[2:4] not in ("?\\", ".\\"))
+
+
+def _refuse_share(owner, name):
+    real = getattr(owner, name)
+
+    @functools.wraps(real)
+    def guarded(path=".", *args, **kwargs):
+        if _on_share(path):
+            raise AssertionError(f"a test reached for the lab share: {name}({path!r})")
+        return real(path, *args, **kwargs)
+
+    setattr(owner, name, guarded)
+
+
+# A device file's data_root is on the share. A dry run of an unchanged device file asks there for
+# cache files, which no test may do, not even as an existence check: the call is refused before it
+# is made. Give the device a temporary data_root (dataclasses.replace(DEVICE, data_root=...)).
+for _name in ("stat", "lstat", "listdir", "scandir", "mkdir", "makedirs"):
+    _refuse_share(os, _name)
+for _name in ("exists", "lexists", "isfile", "isdir"):
+    _refuse_share(os.path, _name)
 
 
 @pytest.fixture(scope="session")

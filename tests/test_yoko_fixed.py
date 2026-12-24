@@ -5,6 +5,7 @@ does), with and without the flag, and the writes the fake GS200 received are com
 docs/hardware.md#holding-the-bias-yoko_fixed
 """
 
+import dataclasses
 import re
 from pathlib import Path
 
@@ -89,10 +90,11 @@ MOVING_STEPS = {
 }
 
 
-def _yoko_writes(plan, held):
+def _yoko_writes(plan, held, data_root):
     """The writes the fake GS200 got from connect to disconnect of a dry run of `plan`."""
     start = len(fakes.STATE.yoko)
-    session = Session(DEVICE, 5, 5, bias_v=BIAS_V, yoko_fixed=held, charge=GRID)
+    device = dataclasses.replace(DEVICE, data_root=data_root.as_posix())  # not the lab share
+    session = Session(device, 5, 5, bias_v=BIAS_V, yoko_fixed=held, charge=GRID)
     np.random.seed(0)
     (entry,) = run(session, plan, dry_run=True)
     assert entry["status"] == "ok", entry
@@ -100,19 +102,23 @@ def _yoko_writes(plan, held):
 
 
 @pytest.mark.parametrize("name", MOVING_STEPS)
-def test_no_step_moves_a_held_bias(name, capsys):
-    connect_only = _yoko_writes([R.transmission_fit(reps=2, rounds=1)], held=True)
+def test_no_step_moves_a_held_bias(name, capsys, tmp_path):
+    connect_only = _yoko_writes(
+        [R.transmission_fit(reps=2, rounds=1)], held=True, data_root=tmp_path
+    )
     assert connect_only[-1] == f"W :SOUR:LEV {BIAS_V}"  # the one ramp, at connect
     capsys.readouterr()
 
-    assert _yoko_writes([MOVING_STEPS[name]()], held=True) == connect_only
+    assert _yoko_writes([MOVING_STEPS[name]()], held=True, data_root=tmp_path) == connect_only
     out = capsys.readouterr().out
     assert "bias 0.002 V (HELD: yoko_fixed, no step moves it)" in out  # the plan line
     assert "held at 0.002 V, no step moves it" in out  # connect
     assert "yoko_fixed: bias held at 2.000 mV; " in out  # what the step does instead
 
     # the same step does move a bias that is not held: the check above is not vacuous
-    assert len(_yoko_writes([MOVING_STEPS[name]()], held=False)) > len(connect_only)
+    assert len(_yoko_writes([MOVING_STEPS[name]()], held=False, data_root=tmp_path)) > len(
+        connect_only
+    )
     assert "HELD" not in capsys.readouterr().out
 
 
