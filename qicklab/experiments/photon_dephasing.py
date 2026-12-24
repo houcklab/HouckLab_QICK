@@ -128,7 +128,7 @@ class PhotonDephasing(ExperimentClass):
         d, cfg = (data or self.data)["data"], self.cfg
         shots = d["shots_i"] + 1j * d["shots_q"]
         r = analyze_photon_dephasing(
-            dict(d, shots=shots),
+            dict(d, shots=shots, relax_delay_us=cfg["relax_delay"]),
             center_mhz=cfg["tone_center"],
             kappa_mhz=cfg["kappa_mhz"],
             read_freq_mhz=cfg["pulse_freq"],
@@ -197,9 +197,11 @@ class PhotonDephasing(ExperimentClass):
             f"{1e6 * d['photons_per_gain2_err']:.2g} per (1000 DAC units)^2; readout at gain "
             f"{cfg['pulse_gain']}: {d['read_photons']:.2g} +/- {d['read_photons_err']:.1g} photons "
             "if linear up to there (it is not above the critical photon number)\n"
-            f"  thermal photons: at most {d['n_th_limit']:.2g} (95 %)"
-            + (f"; {d['n_residual']:.2g} would explain all residual dephasing"
-               if d["residual_seen"] else "; no residual dephasing seen")
+            + (f"  thermal photons: no limit, relax_delay is only {d['wait_t1']:.1f} T1"
+               if np.isnan(d["n_th_limit"])
+               else f"  thermal photons: at most {d['n_th_limit']:.2g} (95 %)"
+               + (f"; {d['n_residual']:.2g} would explain all residual dephasing"
+                  if d["residual_seen"] else "; no residual dephasing seen"))
         )  # fmt: skip
         if d["warnings"]:
             print(f"  WARNING: {d['warnings']}")

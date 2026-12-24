@@ -87,6 +87,10 @@ R.photon_dephasing(kappa_mhz=0.2, tone_center=7000.0, times=(6, 12, 24, 48)),
   step says so when a tone does nothing or too much.
 - `times`: tau, one half of the echo. The longest total time, 2 tau, should reach about T1.
 - `relax_delay`: 5 T1 or more. The analysis assumes that every sequence starts in the same state.
+  With a shorter wait T1 reads low, and the residual dephasing with it: 366 /s came out as 354, 343,
+  307 and 263 /s after 4, 3.3, 2.5 and 2 T1 (T1 1 ms). The step compares the wait with the T1 of the
+  record. Below 5 T1 it warns and says how much is missing, below 3 T1 it gives no limit on the
+  photons. 2chi and kappa stand: 2chi was 2 % low at 2 T1.
 
 Wiring: nothing beyond a normal qubit measurement. Tone and readout share the readout output.
 
@@ -106,7 +110,8 @@ echo with errors (`coherence_*`), the fitted curves (`model_*`), and
 | `read_photons` | photons of the readout pulse in its steady state, by extrapolation |
 | `residual_per_s` | dephasing rate without a tone: 1/T2echo - 1/(2 T1) |
 | `n_residual` | thermal photon number that would explain all of it |
-| `n_th_limit` | 95 % upper limit on the thermal photon number |
+| `n_th_limit` | 95 % upper limit on the thermal photon number; NaN below 3 T1 of wait |
+| `wait_t1` | `relax_delay` in units of T1, with the effect of the wait on T1 taken out |
 
 Errors (`*_err`) are one standard deviation. `ok` is False with a `reason` when there is no result,
 and the numbers are then NaN.
@@ -145,6 +150,20 @@ frequency, which takes up T1, the residual dephasing and pulse errors.
   stronger at one of the three moved 2chi by 3 to 8 % without a warning; 30 % moved it by 5 to 10 %
   and showed as chi^2 above 2 per degree of freedom. The step then warns and widens the errors by
   its square root.
+- **A line that is weaker at both outer tones makes 2chi too small, and chi^2 stays good**, because
+  the free kappa takes up the difference. The step therefore warns when the fitted kappa is off the
+  given one by more than 3 sigma and 10 %. Check this before 2chi is held against 0.17 MHz.
+
+| Amplitude at both outer tones | 2chi 0.15 / 0.19 MHz at kappa 0.21 | the same at kappa 0.42 | Fitted kappa for 0.21 / 0.42 |
+|---|---|---|---|
+| 20 % less | 0.125 / 0.167 | 0.115 / 0.149 | 0.17 to 0.18 / 0.33 |
+| 10 % less | 0.138 / 0.179 | 0.131 / 0.169 | 0.19 to 0.20 / 0.37 |
+| 10 % more | 0.152 / 0.195 | 0.152 / 0.192 | 0.23 / 0.47 |
+| 20 % more | 0.157 / 0.202 | 0.157 / 0.197 | 0.25 / 0.52 |
+
+8 records of 1.5 min each, errors 0.005 to 0.008 MHz. At this length the error of kappa is 10 to
+15 kHz: of the records with 20 % less, all 8 gave the warning at 2chi 0.19 and kappa 0.42 MHz, but
+only 3 of 8 at kappa 0.21 MHz. Take 6 min or more when 2chi comes out near the line.
 
 **Residual dephasing and thermal photons.** Without a tone, 1/T2echo - 1/(2 T1) is whatever is left:
 photons, but just as well noise of any other kind that an echo does not refocus. It is an upper limit

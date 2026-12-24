@@ -12,12 +12,20 @@ n_res = |eps|^2 / (pi kappa)^2, unless a detuning is named.
 import numpy as np
 from scipy.optimize import least_squares
 
-from qicklab.analysis.noise_spectrum import calibrated_signal, fit_relaxation, mean_and_error
+from qicklab.analysis.noise_spectrum import (
+    WAIT_NO_VERDICT,
+    calibrated_signal,
+    fit_relaxation,
+    mean_and_error,
+    negative_rate,
+    short_wait,
+)
 
 MIN_FREQS_FOR_KAPPA = 3  # tone frequencies needed to fit kappa and the mode center
 MIN_SNR = 5.0  # of the readout contrast and of the echo without a tone
 SEEN_SIGMA = 3.0
 MISFIT = 2.0  # chi^2 per degree of freedom that gives a warning and wider errors
+KAPPA_OFF = 0.1  # share by which the fitted kappa may differ from the given one without a warning
 
 
 def thermal_dephasing_rate(n_th, chi2_mhz, kappa_mhz):
@@ -124,7 +132,7 @@ def analyze_photon_dephasing(record, center_mhz, kappa_mhz, read_freq_mhz, read_
     """Analyze one record: a dict with tone_freqs (F,), gains (F, G) with gains[:, 0] = 0,
     tau_us (T,), the sequences of a shot, seq_kind ("g", "e", "t1", "echo"), seq_gain (index into
     G), seq_time_us (tau of an echo, 2 tau of a T1 wait), seq_phase_deg between the pi/2 pulses, and
-    shots, complex IQ (F, sequences, shots).
+    shots, complex IQ (F, sequences, shots); relax_delay_us, compared with T1 when it is there.
 
     center_mhz and kappa_mhz (from chi_shift) are start values; both are fitted when the tone was
     played at three or more frequencies, and held when not. Never raises on bad data: `ok` is
@@ -138,7 +146,7 @@ def analyze_photon_dephasing(record, center_mhz, kappa_mhz, read_freq_mhz, read_
     for key in ("t1_us", "t2_echo_us", "residual_per_s"):
         out[key] = out[key + "_err"] = nan
     out.update(n_residual=nan, n_residual_err=nan, n_th_limit=nan, residual_limit_per_s=nan)
-    out.update(redchi2=nan, chi2_resolved=False, residual_seen=False)
+    out.update(redchi2=nan, chi2_resolved=False, residual_seen=False, wait_t1=nan)
     out["kappa_fitted"] = free_kappa = np.unique(freqs).size >= MIN_FREQS_FOR_KAPPA
 
     def failed(reason):
@@ -185,6 +193,23 @@ def analyze_photon_dephasing(record, center_mhz, kappa_mhz, read_freq_mhz, read_
         out.update(residual_per_s=1e6 * g_phi, residual_per_s_err=1e6 * g_phi_err)
         out["residual_seen"] = bool(g_phi > SEEN_SIGMA * g_phi_err)
         out["residual_limit_per_s"] = 1e6 * (max(g_phi, 0) + 1.645 * g_phi_err)
+        if "relax_delay_us" in record:
+            plain = (kind == "echo") & (np.asarray(record["seq_gain"]) == 0)
+
+            def echo(v, err):
+                """Of one program, without a tone: (total time, signal, error)."""
+                c = np.array([np.sum((np.exp(1j * np.radians(phase)) * v)[plain & (which == i)])
+                              for i in range(tau.size)])  # fmt: skip
+                e = [np.sqrt(np.sum(err[plain & (which == i)] ** 2) / 2) for i in range(tau.size)]
+                return 2 * tau, (c * np.exp(-1j * np.angle(np.sum(c)))).real, np.array(e)
+
+            out["wait_t1"], text = short_wait(
+                kind, np.asarray(record["seq_time_us"]), u, s, float(record["relax_delay_us"]), echo
+            )
+            warn += [text] if text else []
+        if out["wait_t1"] < WAIT_NO_VERDICT:
+            out.update(residual_seen=False, residual_limit_per_s=nan)
+        warn += negative_rate(g_phi, g_phi_err)
         if decay["redchi2"] > 3:
             warn.append("the echo without a tone is not a single exponential")
     else:
@@ -223,7 +248,7 @@ def analyze_photon_dephasing(record, center_mhz, kappa_mhz, read_freq_mhz, read_
     out["read_photons"] = float(read_photons(p))
     out["read_photons_err"] = float(np.std(read_photons(draws)))
     out["tone_photons"] = p[3] * gains**2 * photons(freqs, p[0] - p[1] / 2, p[2])[:, None]
-    if np.isfinite(out["residual_per_s"]):
+    if np.isfinite(out["residual_limit_per_s"]):
         z = np.random.default_rng(seed + 1).normal(size=len(draws))
         n = thermal_photons(max(g_phi, 0) + g_phi_err * z, draws[:, 1], draws[:, 2])
         out["n_th_limit"] = float(np.quantile(np.nan_to_num(n), 0.95))
@@ -235,8 +260,14 @@ def analyze_photon_dephasing(record, center_mhz, kappa_mhz, read_freq_mhz, read_
             "a second mode, a gain that is not weak, or a line that changes with frequency; the "
             "errors are widened by its square root"
         )
-    if out["kappa_fitted"] and abs(p[2] - kappa_mhz) > max(3 * p_err[2], 0.3 * kappa_mhz):
-        warn.append(f"the fitted kappa {p[2]:.3g} MHz is far from the given {kappa_mhz:.3g} MHz")
+    if out["kappa_fitted"] and abs(p[2] - kappa_mhz) > max(
+        SEEN_SIGMA * p_err[2], KAPPA_OFF * kappa_mhz
+    ):
+        warn.append(
+            f"the fitted kappa {p[2]:.3g} MHz is not the given {kappa_mhz:.3g} MHz: one of the two "
+            "is wrong, or the line is not equally strong at all tone frequencies, and 2chi is then "
+            "off as well"
+        )
     if 2 * np.pi * p[2] * np.min(tau) < 4:
         warn.append("the shortest time is below 4 photon lifetimes: some are left at the readout")
     out.update(ok=True, warnings="; ".join(warn))

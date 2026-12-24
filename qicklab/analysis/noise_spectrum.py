@@ -28,12 +28,16 @@ DECIDED_AIC = 6.0  # between 1/f and Lorentzian
 MISFIT = 2.0  # chi^2 per degree of freedom above which no spectrum is quoted
 T1_BLOCKS = 10  # consecutive parts of the record in which T1 is fitted on its own
 T1_MOVED = 3.0  # their chi^2 per degree of freedom, by chance 1 in 700
+WAIT_T1 = 5.0  # wait between sequences in T1, below which what the last one left shows
+WAIT_NO_VERDICT = 3.0  # and below which no conclusion is drawn
 AMP_SPREAD = 0.02  # by which the amplitudes of two spin-lock decays may differ
 ECHO_AMP_SPREAD = 0.05  # and that of the echo, which has a pi pulse
-POWERS = (0.5, 0.75, 1.0, 1.5)  # exponents tried for noise that falls without a corner
-PENALTY = np.exp(-1) / len(POWERS)  # weight of each against a fit without, at equal chi^2
-DRAWS = 2000
+FALLING = (0.25, 0.5, 0.75, 1.0, 1.5, 2.0)  # exponents tried for noise that falls without a corner
+MIN_TESTED = 4  # Rabi frequencies from which on the step can be told from other noise
+AS_GOOD = 4.0  # by which chi^2 + 2 per parameter of a fit may exceed the best one's and still count
+DRAWS = 4000
 STEP_LINE_PER_S = 180.0  # photon step that decides between less photons and another coupler
+DECIDED = 0.95  # probability of one side of the line
 
 
 @dataclass
@@ -90,6 +94,45 @@ def fit_relaxation(t, y, err, floor=None):
         **{"ok": ok, "rate": best.x[1] / span, "rate_err": e[1] / span},
         **{"amp": best.x[0], "amp_err": e[0], "chi2": 2 * best.cost, "dof": t.size - 2},
     }
+
+
+def short_wait(kind, time, u, u_err, wait_us, echo):
+    """Compare the wait between sequences with T1: (wait in T1, warning or "").
+
+    A sequence starts with a share s = exp(-wait/T1) of the population the one before it ended with:
+    a pulse train then has its signal times 1 - 2 s, a T1 decay times 1 - s. `u` (programs,
+    sequences) is on the scale of the two levels, in the order played; echo(u, u_err) gives (time,
+    signal, error) of the echo without anything added. The size of the error comes from the same
+    data with s taken out."""
+    first_g, first_e = (int(np.flatnonzero(kind == k)[0]) for k in "ge")
+    decays = (kind == "e") | (kind == "t1")
+
+    def rates(v, err):
+        t1 = fit_relaxation(time[decays], v[decays], err[decays], (v[first_g], err[first_g]))
+        dephasing = fit_relaxation(*echo(v, err))["rate"] - t1["rate"] / 2
+        return np.array([t1["rate"], dephasing, t1["rate_err"]])
+
+    found = []
+    for v, err in zip(u, u_err):
+        raw = now = rates(v, err)
+        for _ in range(8 if 0 < raw[0] * wait_us < 1.2 * WAIT_T1 else 0):
+            kept, p = np.exp(-wait_us * max(now[0], 0)), v
+            for _ in range(20):  # the levels 0 and 1 start with something left, too
+                s = np.minimum(kept * np.roll(p, 1), 0.4)
+                p = s[first_g] + v * (1 - s[first_e] - s[first_g])
+            free = np.where(decays, p / (1 - s), 0.5 + (p - 0.5) / (1 - 2 * s))
+            free[first_g] = 0.0
+            now = rates(free, err)
+        found.append(np.append(raw, now))
+    raw_t1, raw_echo, _, true_t1, true_echo, err = np.mean(found, axis=0)
+    ratio, ratio_err = wait_us * true_t1, wait_us * err / np.sqrt(len(found))
+    if not 0 < ratio < WAIT_T1 - 2 * ratio_err:
+        return ratio, ""
+    return ratio, (
+        f"relax_delay is {ratio:.1f} T1, not {WAIT_T1:.0f}: T1 reads about "
+        f"{100 * (1 - true_t1 / raw_t1):.0f} % low and the echo dephasing about "
+        f"{1e6 * (true_echo - raw_echo):.0f} /s low"
+    )
 
 
 def toggling_function(cycle, spacing, std, length, points=48):
@@ -280,7 +323,8 @@ def _extra_loss(names, rate, cov, kind):
 
 
 def _start(record):
-    """What both analyses begin with: (results so far, populations or None if there is no result).
+    """What both analyses begin with: (results so far, None if there is no result, else populations,
+    their errors, the T1 fit and a list of warnings).
 
     Every shot becomes a population; T1 is fitted from the whole record and from its parts."""
     kind, time = np.asarray(record["kind"]).astype(str), np.asarray(record["time_us"], float)
@@ -289,6 +333,7 @@ def _start(record):
     for key in ("t1_us", "t2_hahn_us"):
         out[key] = out[key + "_err"] = float("nan")
 
+    out["wait_t1"], warn = float("nan"), []
     first_g, first_e = (int(np.flatnonzero(kind == k)[0]) for k in "ge")
     cal = calibrated_signal(shots[first_g], shots[first_e])
     out["contrast_snr"] = cal.snr
@@ -316,7 +361,29 @@ def _start(record):
     out["t1_blocks_us"] = 1 / np.where(rates > 0, rates, np.nan)
     moved = np.sum(((rates - np.average(rates, weights=rate_errs**-2.0)) / rate_errs) ** 2)
     out["t1_scatter"] = float(moved / max(len(rates) - 1, 1))
-    return out, (u, u_err, relax)
+
+    if "relax_delay_us" in record:
+        plus, minus = (np.flatnonzero((kind == "hahn") & (np.asarray(record["sign"]) == s))
+                       for s in (1, -1))  # fmt: skip
+
+        def echo(v, err):
+            return time[plus], v[plus] - v[minus], np.hypot(err[plus], err[minus])
+
+        out["wait_t1"], text = short_wait(
+            kind, time, u[None], u_err[None], float(record["relax_delay_us"]), echo
+        )
+        warn += [text] if text else []
+    if out["t1_scatter"] > T1_MOVED:
+        warn.append("T1 moved during the record: the T1 part taken off is an average")
+    return out, (u, u_err, relax, warn)
+
+
+def negative_rate(rate, err):
+    """A warning, in a list, when a dephasing rate is below zero by more than 3 sigma."""
+    if not np.any(np.asarray(rate) < -SEEN_SIGMA * np.asarray(err)):  # False where a rate is NaN
+        return []
+    return ["a dephasing rate is below zero by more than 3 sigma: T1 reads too short, by a short "
+            "relax_delay or by the readout"]  # fmt: skip
 
 
 def analyze_noise_spectrum(record):
@@ -324,7 +391,8 @@ def analyze_noise_spectrum(record):
 
     kind ("g", "e", "t1", "hahn", "cpmg", "xy4", "xy8"), n_pulses, spacing_us, time_us (waiting or
     total free time, center to center), sign (+1 / -1: first pi/2 pulse at 0 / 180 degrees),
-    and shots (sequences, shots), complex IQ in the order taken; pulse_std_us, pulse_length_us.
+    and shots (sequences, shots), complex IQ in the order taken; pulse_std_us, pulse_length_us;
+    relax_delay_us, which is compared with T1 when it is there.
 
     Never raises on bad data: `ok` is False with a `reason`. Rates in 1/s, S in 1/s, f in MHz."""
     kind = np.asarray(record["kind"]).astype(str)
@@ -338,7 +406,7 @@ def analyze_noise_spectrum(record):
     out["dephasing_limit_per_s"] = nan
     if levels is None:
         return out
-    u, u_err, relax = levels
+    u, u_err, relax, warn = levels
 
     # echo signal of every train: difference of the two first pulses
     plus = np.flatnonzero(np.isin(kind, ("hahn", *CYCLES)) & (sign > 0))
@@ -403,8 +471,16 @@ def analyze_noise_spectrum(record):
         seen = fits["flat"]["q"][0] > SEEN_SIGMA * fits["flat"]["q_err"][0]
         verdict = "flat" if seen else "none"
     fit = fits[chosen]
+    if chosen == "lorentzian" and (
+        fit["corner_at_edge"] or fit["q"][2] < 0.5 / np.max(spacing[plus][kind[plus] != "hahn"])
+    ):
+        # a steeper power law than 1/f gives this as well
+        verdict, fit["corner_at_edge"] = "falling, shape undecided", True
     if fit["chi2"] > MISFIT * fit["dof"] or fit["q"][0] < -SEEN_SIGMA * fit["q_err"][0]:
         verdict = "no model fits"  # nor is a number taken from one
+    if out["wait_t1"] < WAIT_NO_VERDICT:
+        verdict = "relax_delay too short"
+    if verdict in ("no model fits", "relax_delay too short"):
         fit = dict(fit, **{k: np.full_like(fit[k], nan) for k in ("q", "q_err", "p", "p_err")})
     out.update(verdict=verdict, model=chosen, w_fit=np.full(w.size, nan))
     out["w_fit"][keep] = fit["fit_w"]
@@ -442,7 +518,7 @@ def analyze_noise_spectrum(record):
     f, s, s_err = np.array(points).T
     out.update(s_freq_mhz=f, s_per_s=1e6 * s, s_err_per_s=1e6 * s_err)
 
-    warn = []
+    warn += negative_rate(rate, rate_err)
     if np.any(gone):
         lost = ", ".join(f"{k} {s:.2f} us" for (k, s), g in zip(names, gone) if g)
         warn.append(
@@ -453,12 +529,11 @@ def analyze_noise_spectrum(record):
         above = rate - rate[echo] > SEEN_SIGMA * np.sqrt(np.where(np.isfinite(var), var, np.inf))
         if np.any(above):
             lost = ", ".join(f"{k} {s:.2f} us" for (k, s), x in zip(names, above) if x)
-            warn.append(f"dephasing above that of the echo in {lost}: not falling noise, do not use "
-                        "it for the photon step")  # fmt: skip
-    if out["t1_scatter"] > T1_MOVED:
-        warn.append("T1 moved during the record: the T1 part taken off is an average")
+            warn.append(f"dephasing above that of the echo in {lost}: not falling noise, do not "
+                        "use it for the photon step")  # fmt: skip
     if verdict == "no model fits":
-        warn.append("rates and T2 stand, a spectrum does not: calibrate the pulses, repeat")
+        warn.append("rates and T2 stand, a spectrum does not: noise of another shape than 1/f or "
+                    "one corner, or, when XY loses more than CPMG, the pulses")  # fmt: skip
     if np.any(fit["p"] > SEEN_SIGMA * fit["p_err"]):
         warn.append("a loss per pulse is seen: noise that rises with frequency looks the same")
     if bad:
@@ -480,26 +555,51 @@ def _fit_nutation(length, u, err, freq):
     return float(best.x[0]), float(np.sqrt(_covariance(best)[0, 0]))
 
 
-def _fit_step(columns, falling, rates, cov):
-    """Linear fits of the rates (one set per row) with `columns` (sequences, terms) alone and with
-    each column of `falling` (sequences, exponents) added, whose height is not negative.
+def _other_noise(lock, freq, falling_row, tested):
+    """What besides the step and white noise may be in the rates: {name: (share, columns)}.
 
-    Returns (values [fit, row, terms + 1], chi^2 [fit, row]); fit 0 has no falling noise."""
-    root = np.linalg.inv(np.linalg.cholesky(cov))
-    b = root @ np.atleast_2d(rates).T
-    values, chi2 = [], []
-    for extra in (None, *falling.T):
-        x = root @ (columns if extra is None else np.column_stack([columns, extra]))
-        v = np.linalg.pinv(x) @ b
-        miss = np.sum((x @ v - b) ** 2, axis=0)
-        if extra is None:
-            v = np.vstack([v, np.zeros(v.shape[1])])
-        else:
-            negative = v[-1] < 0
-            v, miss = np.where(negative, values[0].T, v), np.where(negative, chi2[0], miss)
-        values.append(v.T)
-        chi2.append(miss)
-    return np.array(values), np.array(chi2)
+    One power law for echo and locks. When the Rabi frequencies test it also a slow fluctuator (the
+    echo loses all it can at the switching rate, the locks see the 1/f^2 tail: two free heights) and
+    a rate that grows with the power of the drive (heating, phase noise of the generator)."""
+    out = {"no other noise": (1.0, np.empty((lock.size, 0)))}
+    for a in FALLING:
+        out[f"1/f^{a:g} noise"] = (1 / len(FALLING), falling_row(a)[:, None])
+    if tested:
+        with np.errstate(divide="ignore"):
+            tail = np.where(lock, (0.1 / freq) ** 2, 0.0)
+        out["a slow fluctuator"] = (1.0, np.column_stack([tail, ~lock]))
+        rise = np.where(lock, freq**2, 0.0)
+        for name, (share, columns) in list(out.items()):
+            name = "" if name == "no other noise" else name + " and "
+            out[name + "a rate growing with the drive"] = (share, np.column_stack([columns, rise]))
+    return out
+
+
+def _fit_step(base, others, y, cov, rng):
+    """Linear fits of the rates y with the columns `base` and those of each of `others`, whose
+    heights are not negative. Every added column has to earn its place (Akaike).
+
+    Returns (names, weights, chi^2 + 2 per column, values of `base` per fit, draws of `base` over all
+    fits, smallest chi^2 and its degrees of freedom)."""
+    root, n = np.linalg.inv(np.linalg.cholesky(cov)), base.shape[1]
+    fits = []
+    for name, (share, extra) in others.items():
+        x = root @ np.column_stack([base, extra])
+        v = np.linalg.pinv(x) @ root @ y
+        if x.shape[1] <= y.size and np.all(v[n:] >= 0):  # else a smaller fit is the better one
+            chi2 = np.sum((x @ v - root @ y) ** 2)
+            fits.append((name, share, chi2, x.shape[1], v, x))
+    names, shares, chi2, size, v, x = zip(*fits)
+    score = np.array(chi2) + 2 * (np.array(size) - n)
+    weight = np.array(shares) * np.exp(-(score - score.min()) / 2)
+    weight /= weight.sum()
+    draws = []
+    for k, count in enumerate(np.round(weight * DRAWS).astype(int)):
+        d = rng.multivariate_normal(v[k], np.linalg.pinv(x[k].T @ x[k]), 8 * count + 1)
+        draws.append(d[np.all(d[:, n:] >= 0, axis=1)][:count, :n])
+    best = int(np.argmin(chi2))
+    values = np.array([w[:n] for w in v])
+    return (names, weight, score, values, np.concatenate(draws), chi2[best], y.size - size[best])
 
 
 def analyze_spin_lock(record, kappa_mhz, chi2_mhz, dispersion_mhz=0.0, seed=0):
@@ -508,24 +608,26 @@ def analyze_spin_lock(record, kappa_mhz, chi2_mhz, dispersion_mhz=0.0, seed=0):
     of each sequence expected from the pi pulse.
 
     The decay under a drive of Rabi frequency f is G1/2 + S(f)/4. S/4 = step / (1 + (f/corner)^2) +
-    white + power law, corner = sqrt(kappa^2 + (2chi)^2), and the echo of the same record is the low
-    end. dispersion_mhz: full width of the charge dispersion; half of it is the largest detuning.
+    white + other noise, corner = sqrt(kappa^2 + (2chi)^2), and the echo of the same record is the
+    low end. All kinds of other noise that fit count in the step, its error and the verdict.
+    dispersion_mhz: full width of the charge dispersion; half of it is the largest detuning.
 
     Never raises on bad data: `ok` is False with a `reason`."""
     kind, time = np.asarray(record["kind"]).astype(str), np.asarray(record["time_us"], float)
     sign, drive = np.asarray(record["sign"]), np.asarray(record["drive_mhz"], float)
     nan = float("nan")
     out, levels = _start(record)
-    for key in ("photon_step_per_s", "n_photon", "white_per_s", "power_per_s", "echo_rate_per_s"):
+    for key in ("photon_step_per_s", "n_photon", "white_per_s", "echo_rate_per_s"):
         out[key] = out[key + "_err"] = nan
     out.update(photon_step_seen=False, photon_step_limit_per_s=nan, step_above_line=nan)
+    out.update(verdict="undecided", verdict_reason="", step_tested=False)
     corner = float(np.hypot(kappa_mhz, chi2_mhz))
     k, x = 2e6 * np.pi * kappa_mhz, 2e6 * np.pi * chi2_mhz
     per_photon = k * x**2 / (k**2 + x**2)  # dephasing per thermal photon, few photons
     out.update(step_corner_mhz=corner, dephasing_per_photon_per_s=per_photon)
     if levels is None:
         return out
-    u, u_err, relax = levels
+    u, u_err, relax, warn = levels
 
     # Rabi frequency against the one expected from the pi pulse, at the strongest and weakest drive
     tested = np.unique(drive[kind == "rabi"])[::-1]
@@ -536,30 +638,43 @@ def analyze_spin_lock(record, kappa_mhz, chi2_mhz, dispersion_mhz=0.0, seed=0):
     )
     out["rabi_scale_mhz"] = tested
 
+    # the partner of a lock is half a Rabi period longer (experiments/noise_spectrum.py)
     plus = np.flatnonzero(np.isin(kind, ("lock", "hahn")) & (sign > 0))
-    minus = [np.flatnonzero((kind == kind[j]) & (drive == drive[j]) & (time == time[j])
-                            & (sign < 0))[0] for j in plus]  # fmt: skip
-    w, w_err = u[plus] - u[minus], np.hypot(u_err[plus], u_err[minus])
-    out.update(lock_kind=kind[plus], lock_drive_mhz=drive[plus], lock_time_us=time[plus])
+    minus = np.array([
+        min(np.flatnonzero((kind == kind[j]) & (drive == drive[j]) & (sign < 0)),
+            key=lambda i: abs(time[i] - time[j]))
+        for j in plus
+    ])  # fmt: skip
+    w, w_err, when = u[plus] - u[minus], np.hypot(u_err[plus], u_err[minus]), time[plus]
+    when = (when + time[minus]) / 2
+    out.update(lock_kind=kind[plus], lock_drive_mhz=drive[plus], lock_time_us=when)
     out.update(lock_w=w, lock_w_err=w_err)
     if not np.max(w / w_err) > MIN_SNR:
         out["reason"] = "no signal after the spin lock: check the pulses, shorten max_time"
         return out
 
-    # A detuned drive tilts the axis: more T1, less noise. Half the largest tilt is taken off, and
-    # three tenths of it are counted as its error.
+    # A detuned drive tilts the axis: more T1, less noise. The square of the detuning is known from
+    # the dispersion (half its largest value, +/- 0.3 of it) and from how much faster than the
+    # strongest the weakest drive turns the state.
     labels = [(kind[j], drive[j]) for j in plus]
     names = list(dict.fromkeys(labels))
     lock = np.array([n[0] == "lock" for n in names])
     freq = np.array([n[1] for n in names]) * scale[0][0]
-    offset = dispersion_mhz / 2
-    tilt = np.where(lock, offset**2 / (offset**2 + freq**2 + 1e-12), 0.0)
+    weakest, offset = freq[lock].min(), dispersion_mhz / 2
+    fast = scale[-1][0] / scale[0][0]
+    fast_err = float(np.hypot(scale[-1][1], scale[0][1]))
+    square = square_err = 0.0
+    if offset:
+        weight = np.array([0.3 * offset**2, 2 * fast * fast_err * weakest**2]) ** -2.0
+        square = weight @ [offset**2 / 2, (fast**2 - 1) * weakest**2] / weight.sum()
+        square, square_err = np.clip(square, 0, offset**2), weight.sum() ** -0.5
+    detuned = fast > np.hypot(1, max(offset / weakest, 0.1)) + SEEN_SIGMA * fast_err
+    tilt = np.where(lock, square / (square + freq**2 + 1e-12), 0.0)
+    tilt_err = np.where(lock, square_err / (square + freq**2 + 1e-12), 0.0)
     spread = np.where(lock, AMP_SPREAD + tilt / 2, ECHO_AMP_SPREAD)
     at = np.array([names.index(x) for x in labels])
-    _, first, rate, cov, total = _fit_rates(
-        tilt[at] / 2, time[plus], labels, w, w_err, relax, spread
-    )
-    cov = cov + np.outer(tilt, tilt) * (0.3 * relax["rate"] / 2) ** 2
+    _, first, rate, cov, total = _fit_rates(tilt[at], when, labels, w, w_err, relax, spread)
+    cov = cov + np.outer(tilt_err, tilt_err) * (relax["rate"] / 2) ** 2
     good = np.isfinite(np.diag(cov)) & (w[first] > SEEN_SIGMA * w_err[first])
     rate_err = np.sqrt(np.where(good, np.diag(cov), np.nan))
     rate = np.where(good, rate, np.nan)
@@ -587,51 +702,61 @@ def analyze_spin_lock(record, kappa_mhz, chi2_mhz, dispersion_mhz=0.0, seed=0):
             else exponent[0] / t[0]
         )
         with np.errstate(divide="ignore"):
-            return np.where(lock, shape(np.hypot(freq, offset)) * (1 - tilt / 2), slope)
+            return np.where(lock, shape(np.sqrt(freq**2 + square)) * (1 - tilt), slope)
 
-    columns = np.column_stack([row(lambda f: 1 / (1 + (f / corner) ** 2)), row(np.ones_like)])[good]
-    falling = np.column_stack([row(lambda f, a=a: (0.1 / f) ** a) for a in POWERS])[good]
+    base = np.column_stack([row(lambda f: 1 / (1 + (f / corner) ** 2)), row(np.ones_like)])[good]
+    out["step_tested"] = bool(good[lock].sum() >= MIN_TESTED)
+    others = _other_noise(lock, freq, lambda a: row(lambda f: (0.1 / f) ** a), out["step_tested"])
+    others = {name: (share, x[good]) for name, (share, x) in others.items()}
     y, c = 1e6 * rate[good], 1e12 * cov[np.ix_(good, good)]
-    values, chi2 = (x[:, 0] for x in _fit_step(columns, falling, y, c))
-    # how much each fit counts: a falling noise has to earn its extra parameter (AIC)
-    weight = np.exp(-(chi2 - chi2.min()) / 2) * np.append(1, np.full(len(POWERS), PENALTY))
-    weight /= weight.sum()
-    best = weight @ values
-    # scatter: new noise on the rates, each time read with one of the fits
     rng = np.random.default_rng(seed)
-    again = _fit_step(columns, falling, rng.multivariate_normal(y, c, DRAWS), c)[0]
-    draws = again[rng.choice(len(weight), DRAWS, p=weight), np.arange(DRAWS)]
-    for key, value, column in zip(("photon_step", "white", "power"), best, draws.T):
-        out[key + "_per_s"] = float(value)
-        out[key + "_per_s_err"] = float(np.diff(np.percentile(column, [16, 84]))[0] / 2)
-    without = _fit_step(columns[:, 1:], falling, y, c)[1].min()
-    seen = best[0] > 0 and without - chi2.min() > SEEN_SIGMA**2
-    out.update(photon_step_seen=bool(seen), step_delta_chi2=float(without - chi2.min()))
-    out["photon_step_limit_per_s"] = float(np.percentile(draws[:, 0], 95) - min(best[0], 0))
-    out["step_above_line"] = float(np.mean(draws[:, 0] > STEP_LINE_PER_S))
-    out.update(falling_weight=float(1 - weight[0]), power_exponent=POWERS[np.argmin(chi2[1:])])
-    out.update(
-        n_photon=best[0] / per_photon, n_photon_err=out["photon_step_per_s_err"] / per_photon
-    )
-    dof = int(good.sum()) - columns.shape[1] - int(np.argmin(chi2) > 0)
-    out.update(step_chi2=float(chi2.min()), step_dof=dof)
+    other, weight, score, values, draws, chi2, dof = _fit_step(base, others, y, c, rng)
+    for key, value, column in zip(("photon_step", "white"), weight @ values, draws.T):
+        out.update({key + "_per_s": float(value), key + "_per_s_err": float(np.std(column))})
+    step, step_err = out["photon_step_per_s"], out["photon_step_per_s_err"]
+    without = _fit_step(base[:, 1:], others, y, c, rng)[5]
+    out.update(photon_step_seen=bool(step > 0 and without - chi2 > SEEN_SIGMA**2))
+    out.update(step_delta_chi2=float(without - chi2), step_chi2=float(chi2), step_dof=dof)
+    out["photon_step_limit_per_s"] = float(np.percentile(draws[:, 0], 95) - min(step, 0))
+    out.update(n_photon=step / per_photon, n_photon_err=step_err / per_photon)
+    out.update(other_noise=np.array(other), other_weight=weight, other_step_per_s=values[:, 0])
 
-    warn = []
-    if out["t1_scatter"] > T1_MOVED:
-        warn.append("T1 moved during the record: the T1 part taken off is an average")
+    # which side of the line, or why none can be named
+    warn += negative_rate(rate, rate_err)
+    above = float(np.mean(draws[:, 0] > STEP_LINE_PER_S))
+    against = (score - score.min() < AS_GOOD) & (
+        (values[:, 0] > STEP_LINE_PER_S) != (step > STEP_LINE_PER_S)
+    )
+    held = ""
+    if out["wait_t1"] < WAIT_NO_VERDICT:
+        held = f"relax_delay is only {out['wait_t1']:.1f} T1"
+    elif detuned:
+        held = (f"the weakest drive is detuned by about {weakest * np.sqrt(fast**2 - 1):.3f} MHz: "
+                "correct f_ge, or give the charge dispersion as dispersion_mhz")  # fmt: skip
+    elif chi2 > 2 * dof + 4:
+        held = (f"no combination of step and other noise fits (chi^2 {chi2:.0f} for {dof} degrees "
+                "of freedom): a narrow feature, or a corner that is not at kappa")  # fmt: skip
+    elif step - out["echo_rate_per_s"] > 2 * np.hypot(step_err, out["echo_rate_per_s_err"]):
+        held = "the step exceeds the echo dephasing, which it is a part of"
+    elif step < -2 * step_err:
+        held = ("the step is below zero by more than 2 sigma: something adds to the decay at "
+                "strong drive")  # fmt: skip
+    if held:
+        out["verdict_reason"] = held
+        warn.append(held)
+    else:
+        out["step_above_line"] = above
+        if np.any(against):
+            k = int(np.argmax(np.where(against, weight, 0)))
+            out["verdict_reason"] = f"with {other[k]} it is {values[k, 0]:.0f} /s"
+        elif min(above, 1 - above) > 1 - DECIDED:
+            out["verdict_reason"] = "the error reaches across the line"
+        else:
+            out["verdict"] = "above" if above > 0.5 else "below"
     if abs(scale[0][0] - 1) > 0.05:
-        warn.append(f"the drive is {scale[0][0]:.2f} times as strong as the pi pulse says: recalibrate "
-                    "it (the frequencies used here are the measured ones)")  # fmt: skip
-    fast = scale[-1][0] / scale[0][0]
-    fast_err = np.hypot(scale[-1][1], scale[0][1])
-    if fast > 1 + SEEN_SIGMA * fast_err:
-        seen = freq[lock].min() * np.sqrt(fast**2 - 1)
-        if seen > max(offset, 0.1 * freq[lock].min()):
-            warn.append(f"the weakest drive is detuned by about {seen:.3f} MHz")
+        warn.append(f"the drive is {scale[0][0]:.2f} times as strong as the pi pulse says: "
+                    "recalibrate it (the frequencies used here are the measured ones)")  # fmt: skip
     if not np.all(good):
         warn.append("no signal left at the shortest time for some Rabi frequencies")
-    if out["step_chi2"] > 2 * out["step_dof"] + 4:
-        warn.append(f"step, white noise and power law miss the data (chi^2 {out['step_chi2']:.0f} for "
-                    f"{out['step_dof']}): a narrow feature, or a corner that is not at kappa")  # fmt: skip
     out.update(ok=True, warnings="; ".join(warn))
     return out

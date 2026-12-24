@@ -257,8 +257,13 @@ def plan_spin_lock(soccfg, cfg):
     out = _levels_and_echo(soccfg, cfg)
     for gain in (gains[0], gains[-1]):
         out += [("rabi", *drive(p * per_mhz / gain), 0, int(gain)) for p in NUTATION_PERIODS]
-    times = [drive(s * float(cfg["max_time"])) for s in cfg["time_shares"]]
-    return out + [("lock", *t, sign, int(g)) for g in gains for t in times for sign in (1, -1)]
+    for g in gains:
+        # Off resonance a part of the state turns about the drive. The second sign lasts half a turn
+        # longer (at a typical detuning), so that this part is alike in both and drops out.
+        half = 0.5 / np.hypot(g / per_mhz, 0.35 * cfg["dispersion_mhz"])
+        out += [("lock", *drive(s * float(cfg["max_time"]) + (sign < 0) * half), sign, int(g))
+                for s in cfg["time_shares"] for sign in (1, -1)]  # fmt: skip
+    return out
 
 
 def plan_sequences(soccfg, cfg):
@@ -336,12 +341,16 @@ class NoiseSpectrum(ExperimentClass):
         self.save_data()  # the shots are on disk before the analysis
         return self.data
 
+    def _record(self, d):
+        shots = d["shots_i"] + 1j * d["shots_q"]
+        return dict(d, shots=shots, relax_delay_us=self.cfg["relax_delay"])
+
     def display(self, data=None, plotDisp=False, figNum=1, **kwargs):
         d = (data or self.data)["data"]
         if self.cfg["rabi_freqs"] is not None:
             self._display_spin_lock(d, plotDisp, figNum)
             return
-        d.update(analyze_noise_spectrum(dict(d, shots=d["shots_i"] + 1j * d["shots_q"])))
+        d.update(analyze_noise_spectrum(self._record(d)))
         self._report(d)
         if not d["ok"]:
             return
@@ -388,24 +397,25 @@ class NoiseSpectrum(ExperimentClass):
             print(f"{_LOG} no result: {d['reason']}")
             return
         print(
-            f"{_LOG} T1 {d['t1_us']:.1f} +/- {d['t1_us_err']:.1f} us, Hahn echo T2 "
-            f"{d['t2_hahn_us']:.1f} +/- {d['t2_hahn_us_err']:.1f} us"
+            f"{_LOG} T1 {_pm(d['t1_us'], d['t1_us_err'], '.1f')} us, Hahn echo T2 "
+            f"{_pm(d['t2_hahn_us'], d['t2_hahn_us_err'], '.1f')} us"
         )
         for k, kind in enumerate(d["rate_kind"]):
             if kind != "hahn":
                 print(
-                    f"  {kind:5s} {d['rate_spacing_us'][k]:6.2f} us: T2 {d['t2_us'][k]:7.1f} +/- "
-                    f"{d['t2_us_err'][k]:.1f} us, dephasing without T1 {d['rate_per_s'][k]:.0f} "
-                    f"+/- {d['rate_err_per_s'][k]:.0f} /s"
+                    f"  {kind:5s} {d['rate_spacing_us'][k]:6.2f} us: T2 "
+                    f"{_pm(d['t2_us'][k], d['t2_us_err'][k], '.1f')} us, dephasing without T1 "
+                    f"{_pm(d['rate_per_s'][k], d['rate_err_per_s'][k])} /s"
                 )
-        loss = ", ".join(f"{k} {1e4 * p:.1f} +/- {1e4 * e:.1f}" for k, p, e in
+        loss = ", ".join(f"{k} {_pm(1e4 * p, 1e4 * e, '.1f')}" for k, p, e in
                          zip(d["pulse_kind"], d["pulse_loss"], d["pulse_loss_err"]))  # fmt: skip
-        extra = ", ".join(f"{k} {1e4 * p:.1f} +/- {1e4 * e:.1f}" for k, p, e in
+        extra = ", ".join(f"{k} {_pm(1e4 * p, 1e4 * e, '.1f')}" for k, p, e in
                           zip(d["xy_kind"], d["xy_extra_loss"], d["xy_extra_loss_err"]))  # fmt: skip
         print(f"  loss per pi pulse (1e-4): {loss}; beyond CPMG: {extra or 'no XY train'}")
         chi2 = ", ".join(f"{s} {d['chi2_' + s.replace('/', '')]:.0f}" for s in SHAPES)
         verdict = {
             "no model fits": "no spectrum: neither shape fits the trains",
+            "relax_delay too short": f"no spectrum: relax_delay is only {d['wait_t1']:.1f} T1",
             "none": f"no dephasing seen: at most {d['dephasing_limit_per_s']:.0f} /s (95 %, flat)",
             "flat": f"flat: S = {d['s_flat_per_s']:.0f} +/- {d['s_flat_per_s_err']:.0f} /s, no "
             "corner within the range",
@@ -420,33 +430,46 @@ class NoiseSpectrum(ExperimentClass):
             print(f"  WARNING: {d['warnings']}")
 
     def _display_spin_lock(self, d, plotDisp, figNum):
-        record = dict(d, shots=d["shots_i"] + 1j * d["shots_q"])
         cfg = self.cfg
-        d.update(
-            analyze_spin_lock(record, cfg["kappa_mhz"], cfg["chi2_mhz"], cfg["dispersion_mhz"])
-        )
+        mode = cfg["kappa_mhz"], cfg["chi2_mhz"]
+        d.update(analyze_spin_lock(self._record(d), *mode, cfg["dispersion_mhz"]))
         if not d["ok"]:
             print(f"{_LOG} no result: {d['reason']}")
             return
         print(
-            f"{_LOG} T1 {d['t1_us']:.1f} +/- {d['t1_us_err']:.1f} us, Hahn echo T2 "
-            f"{d['t2_hahn_us']:.1f} +/- {d['t2_hahn_us_err']:.1f} us; Rabi frequency "
-            f"{d['rabi_scale'][0]:.3f} +/- {d['rabi_scale_err'][0]:.3f} of the expected\n"
-            f"  dephasing without T1: echo {d['echo_rate_per_s']:.0f} +/- "
-            f"{d['echo_rate_per_s_err']:.0f} /s"
+            f"{_LOG} T1 {_pm(d['t1_us'], d['t1_us_err'], '.1f')} us, Hahn echo T2 "
+            f"{_pm(d['t2_hahn_us'], d['t2_hahn_us_err'], '.1f')} us; Rabi frequency "
+            f"{_pm(d['rabi_scale'][0], d['rabi_scale_err'][0], '.3f')} of the expected\n"
+            f"  dephasing without T1: echo {_pm(d['echo_rate_per_s'], d['echo_rate_per_s_err'])} /s"
         )
         for f, rate, err in zip(d["lock_freq_mhz"], d["lock_rate_per_s"], d["lock_rate_err_per_s"]):
-            print(f"  drive {f:6.3f} MHz: {rate:.0f} +/- {err:.0f} /s")
+            print(f"  drive {f:6.3f} MHz: {_pm(rate, err)} /s")
         seen = "" if d["photon_step_seen"] else "not seen, "
+        side = f"{d['verdict']} {STEP_LINE_PER_S:.0f} /s"
+        side += "" if d["step_tested"] else ", NOT TESTED against other noise"
+        if np.isfinite(d["step_above_line"]):
+            side += f", probability above {d['step_above_line']:.2f}"
+        if d["verdict_reason"]:
+            side += f" ({d['verdict_reason']})"
         print(
             f"  photon step ({seen}corner held at {d['step_corner_mhz']:.3f} MHz) "
-            f"{d['photon_step_per_s']:.0f} +/- {d['photon_step_per_s_err']:.0f} /s, below "
-            f"{d['photon_step_limit_per_s']:.0f} (95 %); above {STEP_LINE_PER_S:.0f} /s with "
-            f"probability {d['step_above_line']:.2f}\n"
-            f"  photons {d['n_photon']:.2g} +/- {d['n_photon_err']:.1g}; white "
-            f"{d['white_per_s']:.0f} +/- {d['white_per_s_err']:.0f} /s, falling noise at 0.1 MHz "
-            f"{d['power_per_s']:.0f} +/- {d['power_per_s_err']:.0f} /s"
+            f"{_pm(d['photon_step_per_s'], d['photon_step_per_s_err'])} /s, below "
+            f"{d['photon_step_limit_per_s']:.0f} (95 %): {side}\n"
+            f"  photons {_pm(d['n_photon'], d['n_photon_err'], '.2g')}; white "
+            f"{_pm(d['white_per_s'], d['white_per_s_err'])} /s"
         )
+        if d["step_tested"]:
+            order = np.argsort(-d["other_weight"])[:4]
+            fits = ", ".join(
+                f"{d['other_step_per_s'][k]:.0f} with {d['other_noise'][k]}" for k in order
+            )
+            print(f"  step by what else is in the noise, likeliest first: {fits}")
+        else:
+            print(
+                f"  {d['lock_freq_mhz'].size} Rabi frequencies cannot tell the step from a slow "
+                "fluctuator, a narrow feature or a rate that grows with the drive; the last lowers "
+                'it by its own size. Only rabi_freqs="full" can.'
+            )
         if d["warnings"]:
             print(f"  WARNING: {d['warnings']}")
         while plt.fignum_exists(num=figNum):
@@ -463,16 +486,15 @@ class NoiseSpectrum(ExperimentClass):
         axs[0].set_xlabel("time under drive (us)")
         axs[0].set_ylabel("signal")
         axs[0].legend(fontsize=6, ncol=2)
-        at_echo = 0.7 / d["t2_hahn_us"]
+        at_echo = 0.7 / d["lock_time_us"].max()
         axs[1].errorbar(d["lock_freq_mhz"], d["lock_rate_per_s"], yerr=d["lock_rate_err_per_s"],
                         fmt="ko", ms=4, label="spin lock")  # fmt: skip
         axs[1].errorbar(at_echo, d["echo_rate_per_s"], yerr=d["echo_rate_per_s_err"], fmt="kD",
                         mfc="none", ms=5, label="echo")  # fmt: skip
         x = np.geomspace(at_echo, d["lock_freq_mhz"].max() * 1.3, 200)
-        rest = d["white_per_s"] + d["power_per_s"] * (0.1 / x) ** d["power_exponent"]
         step = d["photon_step_per_s"] / (1 + (x / d["step_corner_mhz"]) ** 2)
-        axs[1].plot(x, rest + step, "r-", lw=1, label="fit")
-        axs[1].plot(x, rest, "r:", lw=1, label="fit without photons")
+        axs[1].plot(x, d["white_per_s"] + step, "r-", lw=1, label="photon step on white noise")
+        axs[1].axhline(d["white_per_s"], color="r", ls=":", lw=1)
         axs[1].set_xscale("log")
         axs[1].set_xlabel("frequency (MHz)")
         axs[1].set_ylabel("dephasing without T1 (1/s)")
@@ -490,6 +512,12 @@ class NoiseSpectrum(ExperimentClass):
         with self.datafile() as f:
             save_with_shots(f, (data or self.data)["data"])
             write_h5_provenance(f, self)
+
+
+def _pm(value, err, form=".0f"):
+    if not np.isfinite(value):
+        return "not measured"
+    return f"{value:{form}} +/- {err:{form}}"
 
 
 def save_with_shots(f, arrays):

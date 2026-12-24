@@ -5,6 +5,7 @@ pulses the board would play: tone, finite Gaussian qubit pulses, T1, white depha
 photons. Nothing of it uses the formulas of the analysis. All numbers are made up.
 """
 
+import re
 from types import SimpleNamespace
 
 import numpy as np
@@ -37,11 +38,13 @@ class DrivenMode:
 
     def __init__(self, chi2=0.1, kappa=0.2, photons_per_gain2=1e-5, n_th=0.0, t1_us=100.0,
                  white_per_us=0.0, p1=0.0, f_g=F_G, f_ge=2651.0, levels=6,
-                 separation=3.0, branches=(0.0,)):  # fmt: skip
+                 separation=3.0, branches=(0.0,), heating=0.0, memory=False):  # fmt: skip
         self.chi2, self.kappa, self.f_g, self.f_ge = chi2, kappa, f_g, f_ge
         self.per_gain2, self.levels = photons_per_gain2, levels
         self.separation, self.p1 = separation, p1
         self.branches, self.detuning = branches, 0.0  # equally likely offsets of the qubit in MHz
+        self.memory, self.t1, self.played = memory, t1_us, []  # played: the population at each read
+        self.line = lambda offset: 1.0  # power of the line at f_g - f, relative
         n = levels
         a = np.kron(np.eye(2), np.diag(np.sqrt(np.arange(1.0, n)), 1))
         lower = np.kron([[0, 1], [0, 0]], np.eye(n))  # basis 0, 1
@@ -52,16 +55,22 @@ class DrivenMode:
                  np.sqrt(g1 * (1 - p1)) * lower, np.sqrt(g1 * p1) * lower.T,
                  np.sqrt(2 * white_per_us) * self.excited]  # fmt: skip
         eye = np.eye(2 * n)
-        self.loss = sum(
-            np.kron(c, c) - 0.5 * (np.kron(c.T @ c, eye) + np.kron(eye, c.T @ c)) for c in jumps
-        )
+
+        def loss(c):
+            return np.kron(c, c) - 0.5 * (np.kron(c.T @ c, eye) + np.kron(eye, c.T @ c))
+
+        self.loss = sum(map(loss, jumps))
+        # white dephasing that grows with the drive: `heating` (1/us) at 1 MHz of Rabi frequency
+        self.heat = loss(np.sqrt(2 * heating) / (2 * np.pi) * self.excited)
         self.quad = a + a.T
         self.x, self.y = lower + lower.T, 1j * (lower - lower.T)  # y = -i|1><0| + i|0><1|, 1 up
         self.eye = eye
         self._cache = {}
         thermal = (n_th / (1 + n_th)) ** np.arange(n)
-        rho = np.kron(np.diag([1 - p1, p1]), np.diag(thermal / thermal.sum()))
-        self.rest = rho.astype(complex).ravel()
+        self.at_0, self.at_1, self.rest = (
+            np.kron(np.diag([1 - p, p]), np.diag(thermal / thermal.sum())).astype(complex).ravel()
+            for p in (0, 1, p1)
+        )
 
     def step(self, tone, qubit, dt):
         """Propagator over dt us; tone = (offset f_g - f_d in MHz, n_res), qubit = (rabi, phase)."""
@@ -73,15 +82,15 @@ class DrivenMode:
             h = h + 2 * np.pi * self.detuning * self.excited
             h = h + rabi / 2 * (np.cos(phase) * self.x + np.sin(phase) * self.y)
             liouville = -1j * (np.kron(h, self.eye) - np.kron(self.eye, h.T)) + self.loss
-            self._cache[key] = expm(liouville * dt)
+            self._cache[key] = expm((liouville + rabi**2 * self.heat) * dt)
         return self._cache[key]
 
     def population(self, rho):
         n = 2 * self.levels
         return float(np.trace(rho.reshape(n, n) @ self.excited).real)
 
-    def sequence(self, tones, pulses, t_end, slices=8):
-        """Populations of 1 at t_end; tones (t0, t1, offset, n_res), pulses (t0, len, env, phase)."""
+    def sequence(self, tones, pulses, t_end, slices=8, start=None):
+        """Population of 1 at t_end; tones (t0, t1, offset, n_res), pulses (t0, len, env, phase)."""
         cuts = {0.0, t_end}
         for t0, t1, *_ in tones:
             cuts |= {t0, t1}
@@ -89,7 +98,7 @@ class DrivenMode:
             cuts |= {t0 + length * k / slices for k in range(slices + 1)}
         cuts = np.array(sorted(c for c in cuts if 0 <= c <= t_end))
         cuts = cuts[np.append(True, np.diff(cuts) > 1e-9)]
-        rho = self.rest
+        rho = self.rest if start is None else start
         offset = tones[0][2] if tones else 0.0
         for t0, t1 in zip(cuts[:-1], cuts[1:]):
             mid = (t0 + t1) / 2
@@ -103,10 +112,11 @@ class DrivenMode:
         return self.population(rho)
 
     def shots(self, block, rng):
-        """Each read projects the qubit; the wait before the next sequence is taken as complete."""
-        out = np.empty((block.n, len(block.readouts)), complex)
-        start = -1.0
-        for k, read in enumerate(block.readouts):
+        """Each read projects the qubit. The wait after it is taken as complete, or, with `memory`,
+        what is left of the 1 it found goes into the next sequence."""
+        starts = (self.at_0, self.at_1) if self.memory else (self.rest,)
+        ends, begin, start = [], [], -1.0  # population for each start; time of the first pulse
+        for read in block.readouts:
             probe = next(p for p in block.pulses if p.gen == 0 and p.t_us <= read.t_us < p.end_us)
             mine = [p for p in block.pulses if start < p.t_us < probe.t_us]
             t0 = min([p.t_us for p in mine], default=probe.t_us)
@@ -114,7 +124,7 @@ class DrivenMode:
             for p in mine:
                 if p.gen == 0:
                     offset = (self.f_g - p.freq_mhz + FS / 2) % FS - FS / 2
-                    n_res = self.per_gain2 * p.gain**2
+                    n_res = self.per_gain2 * p.gain**2 * self.line(offset)
                     tones.append((p.t_us - t0, p.end_us - t0, offset, n_res))
                 else:
                     assert p.is_near(self.f_ge, FS, 0.01)
@@ -122,20 +132,27 @@ class DrivenMode:
                     env = RABI_PER_GAIN * p.gain
                     env = env * (np.full(8, 2.0) if p.envelope is None else p.envelope.real)
                     pulses.append((p.t_us - t0, p.length_us, env, np.radians(p.phase_deg)))
-            p1 = self.p1
-            if mine:
-                each = []
-                for detuning in self.branches:
-                    self.detuning = detuning
-                    each.append(self.sequence(tones, pulses, probe.t_us - t0))
-                p1 = np.mean(each)
-            z = self.separation * (rng.random(block.n) < p1) + rng.normal(size=(2, block.n)).T @ [
-                1,
-                1j,
-            ]
-            out[:, k] = z * np.exp(0.6j)
+            each = [[self.population(s) for s in starts]] if not mine else []
+            for self.detuning in self.branches if mine else ():
+                each.append(
+                    [self.sequence(tones, pulses, probe.t_us - t0, start=s) for s in starts]
+                )
+            ends.append(np.mean(each, axis=0))
+            begin.append(t0)
             start = probe.t_us
-        return out
+        ends, p = np.array(ends), self.p1
+        found = ends[:, 0].copy()
+        if self.memory:
+            wait = np.append(begin[1:], begin[0] + block.period_us) - [
+                r.t_us for r in block.readouts
+            ]
+            for _ in range(5):  # until it repeats from shot to shot
+                for k, (from_0, from_1) in enumerate(ends):
+                    found[k] = from_0 + (from_1 - from_0) * p
+                    p = self.p1 + (found[k] - self.p1) * np.exp(-wait[k] / self.t1)
+        self.played.extend(found)
+        x, y = rng.normal(size=(2, block.n, found.size))
+        return (self.separation * (rng.random(x.shape) < found) + x + 1j * y) * np.exp(0.6j)
 
 
 def ideal_echo(dev, tone_mhz, n_res, tau, ring=12.0, width=0.002):
@@ -302,15 +319,38 @@ def test_no_number_without_a_signal(tmp_path):
     assert np.isfinite(d["residual_per_s"])  # T1 and the echo stand on their own
 
 
+def test_a_short_wait_is_noticed(tmp_path):
+    """Population left by the sequence before shortens T1 and hides dephasing: 0.015 photons came
+    out as less. The warning says by how much, and below 3 T1 there is no limit."""
+    true = 1e6 * thermal_dephasing_rate(0.015, 0.1, 0.2)
+    for relax, held in ((380.0, False), (200.0, True)):
+        dev = DrivenMode(n_th=0.015, memory=True)
+        d, _ = measure(tmp_path, dev, shots=4000, relax_delay=relax)
+        assert d["ok"] and abs(d["chi2_mhz"] - 0.10) < 4 * d["chi2_mhz_err"]
+        assert d["wait_t1"] == pytest.approx(relax / 100, abs=0.15)
+        _, _, t1_low, rate_low = (
+            float(x) for x in re.findall(r"[\d.]+(?= T1| %| /s|:)", d["warnings"].split(";")[0])
+        )
+        t1 = 100 * (1 - d["t1_us"] / 100)
+        assert abs(t1 - t1_low) < 1.5 + 300 * d["t1_us_err"] / 100
+        assert abs(true - d["residual_per_s"] - rate_low) < 3 * d["residual_per_s_err"]
+        assert np.isnan(d["n_th_limit"]) == held and d["residual_seen"] == (not held)
+
+
+def test_an_uneven_line_shows_in_kappa(tmp_path):
+    """The outer tones arrive with 20 % less amplitude: 2chi comes out low, and that is said."""
+    dev = DrivenMode(chi2=0.15, kappa=0.42)
+    dev.line = lambda offset: 0.64 if abs(offset + 0.1) > 0.1 else 1.0
+    d, _ = measure(tmp_path, dev, shots=2000, kappa_mhz=0.42)
+    assert d["ok"] and d["chi2_mhz"] < 0.15 - 3 * d["chi2_mhz_err"]
+    assert "not equally strong" in d["warnings"]
+
+
 def test_pulls_of_the_fit(tmp_path):
     """24 repetitions with new shot noise: the quoted errors are the scatter."""
     dev = DrivenMode(chi2=0.10, n_th=0.005)
-    played = []
-    sequence = dev.sequence
-    dev.sequence = lambda *a: played.append(sequence(*a)) or played[-1]
     d, _ = measure(tmp_path, dev, shots=20)
-    p1 = np.array(played).reshape(3, -1)  # the read without a pulse asks for no sequence
-    p1 = np.insert(p1, 0, 0.0, axis=1)
+    p1 = np.array(dev.played).reshape(3, -1)
     truth = {"chi2_mhz": 0.10, "kappa_mhz": 0.2, "photons_per_gain2": 1e-5,
              "residual_per_s": 1e6 * thermal_dephasing_rate(0.005, 0.1, 0.2)}  # fmt: skip
     rng = np.random.default_rng(7)

@@ -75,7 +75,10 @@ R.noise_spectrum(max_time=200, trains=("cpmg", "xy8")),    # spacings from the p
   range shrinks: sigma 0.6 us leaves nothing above 0.1 MHz, which is below the corner to look for.
 - `max_time`: the longest total time, about 1 to 1.5 times the best T2 expected. With three
   `time_shares` the first one checks the amplitude, the others the decay.
-- `relax_delay`: 5 T1 or more.
+- `relax_delay`: 5 T1 or more. What a sequence leaves behind goes into the next one: T1 then reads
+  low, and the T1 part taken off is too large. The step compares the wait with the T1 of the record.
+  Below 5 T1 it warns and says by how much T1 and the echo dephasing are low (4 T1: 3 % of T1; 3 T1:
+  8 %; 2 T1: 22 to 24 %). Below 3 T1 it gives no verdict.
 - `rabi_freqs`: a list in MHz, `"hourly"` or `"full"`, switches to spin locking; `spacings` and `trains`
   are then not used. None plays the trains.
 - Calibrate the pi and pi/2 gains just before. Two train types cost twice the time of one, but
@@ -93,12 +96,13 @@ table of the sequences (`kind`, `n_pulses`, `spacing_us`, `time_us`, `sign`), an
 |---|---|
 | `t2_us`, `rate_per_s` | per `rate_kind` and `rate_spacing_us`: T2 as measured, and the dephasing rate with the T1 part taken off |
 | `s_freq_mhz`, `s_per_s` | noise density S at 1/(2 s), single-sided, of the angular qubit frequency, in 1/s |
-| `verdict` | `none`, `flat`, `lorentzian`, `1/f`, `falling, shape undecided`, or `no model fits` |
+| `verdict` | `none`, `flat`, `lorentzian`, `1/f`, `falling, shape undecided`, `no model fits`, or `relax_delay too short` |
 | `s_flat_per_s`, `s_step_per_s`, `corner_mhz` | the chosen shape: flat part, height of the falling part (at 0.1 MHz for 1/f), corner |
 | `chi2_flat`, `chi2_1f`, `chi2_lorentzian` | chi^2 of the three shapes |
 | `dephasing_limit_per_s` | verdict `none`: 95 % upper limit on a flat dephasing rate |
 | `pulse_loss`, `xy_extra_loss` | loss of signal per pi pulse; loss of XY beyond CPMG |
 | `t1_blocks_us`, `t1_scatter` | T1 in ten parts of the record, chi^2 per degree of freedom of a constant T1 |
+| `wait_t1` | `relax_delay` in units of T1, with the effect of the wait on T1 taken out |
 
 Errors (`*_err`) are one standard deviation. White noise dephases at the rate S/4. `ok` is False
 with a `reason` when there is no result.
@@ -119,9 +123,12 @@ with a `reason` when there is no result.
 3. Three shapes are fitted: flat; flat plus 1/f; flat plus height / (1 + (f/corner)^2). A falling
    shape is claimed only when it lowers chi^2 by more than 9 (1/f) or 11.8 (Lorentzian), which is 3
    sigma for one and for two more parameters. Between the two the Akaike difference must exceed 6,
-   otherwise the verdict is `falling, shape undecided`. When the best one misses the data (chi^2
-   above twice the degrees of freedom, or a density below zero) the verdict is `no model fits`: T2
-   and the rates stand, no density is quoted.
+   otherwise the verdict is `falling, shape undecided`. It is also undecided when the corner lies
+   below the lowest frequency of the trains, 1/(2 s) at the longest spacing: a power law steeper than
+   1/f looks like that. When the best one misses the data (chi^2 above twice the degrees of freedom,
+   or a density below zero) the verdict is `no model fits`: T2 and the rates stand, no density is
+   quoted. Perfect pulses in noise that falls as f^-0.5 or f^-0.7 end here too, so this verdict alone
+   says nothing about the pulses; `xy_extra_loss` does.
 4. The points S(1/(2 s)) are the rates turned into a density: the chosen shape supplies the share of
    the harmonics and the loss per pulse, the data the value. Their errors include that of p.
 
@@ -173,6 +180,11 @@ Rabi period at the weakest and at the strongest gain.
 
 - The sign is on the first pi/2 pulse, as for the trains. Turning over the last one would remove the
   readout offset equally well, but this way the T1 decay toward 0 during the drive drops out too.
+- The drive lasts half a Rabi period longer for the second sign. When it is off resonance by d, the
+  share d^2 / (d^2 + f^2) of the state lies across the tilted axis and turns about it. Half a turn
+  apart this share is equal in both signs and drops out of the difference. With equal times it moved
+  a step of 90 /s to anywhere between 45 and 170 /s at d = 50 kHz, depending on the last microsecond
+  of the drive.
 - `max_time` and `time_shares` hold for T1, echo and lock alike.
 
 ```python
@@ -194,7 +206,8 @@ because the generator halves the product of envelope and carrier. The driven Rab
 record checks this number: `rabi_scale` is measured over expected, and the analysis uses the measured
 frequency. Its error in the simulation was 0.3 % in 40 min, and it found a pi pulse that was 2.3 % too
 strong. The step hardly depends on it. The drive is off resonance when the weakest gain oscillates
-faster than the strongest one says; the step warns.
+faster than the strongest one says. Beyond what `dispersion_mhz` allows (10 to 20 kHz at 0.1 MHz when
+it is 0) the step then gives no verdict and no probability: correct `f_ge`, or give the dispersion.
 
 **Analysis.**
 
@@ -203,60 +216,112 @@ faster than the strongest one says; the step warns.
    `lock_rate_per_s` is S(f)/4.
 2. The rates and the echo are fitted with
 
-       S/4 = step / (1 + f^2 / (kappa^2 + (2chi)^2)) + white [+ C (0.1 MHz / f)^a],  a = 0.5, 0.75, 1, 1.5
+       S/4 = step / (1 + f^2 / (kappa^2 + (2chi)^2)) + white + other noise
 
    The echo enters with its own filter, as the slope of its exponent with time, and is the
-   low-frequency end. The step is the mean of the fits, weighted by chi^2 with a penalty of one for the
-   term in brackets, so that falling noise without a corner is allowed for but has to earn its place
-   (`falling_weight`, 0.3 when nothing speaks for it).
+   low-frequency end. The other noise is not known, and the step depends on it. So the fit is repeated
+   with every kind that the data can test:
+
+   - none;
+   - a falling power law, (0.1 MHz / f)^a with a = 0.25, 0.5, 0.75, 1, 1.5 or 2;
+   - with four or more Rabi frequencies, a slow fluctuator, whose tail falls as 1/f^2 for the locks
+     and whose effect on the echo is free (the echo loses at most the rate of the jumps);
+   - with four or more, any of these together with a rate that grows as f^2, the power of the drive.
+
+   Each fit counts with the weight exp(-chi^2/2 - number of its terms), the six exponents together
+   as one. The step is the weighted mean. Its error, limit and probability come from the errors and
+   the spread of all fits together, so they contain the choice of the other noise.
 3. n_th = step / (K X^2 / (K^2 + X^2)), K = 2 pi kappa, X = 2 pi 2chi: `dephasing_per_photon_per_s` is
    2.5e5 for a linewidth of 0.2 and 2chi of 0.1 MHz. Against the master equation of qubit and mode this
    and the shape of the step hold to 0.2 % at 0.001 photons and to 2 % at 0.02.
 4. Charge dispersion: drive and qubit differ by up to half its width. The state is then locked along a
    tilted axis, decays faster by T1 and sees less noise. Half of the largest effect is taken off and
-   0.3 of it is added to the error.
+   0.3 of it is added to the error. The measured Rabi frequencies narrow this down.
+
+**The verdict** `above` or `below` 180 /s needs 95 % probability, and no fit on the other side that is
+about as good as the best (chi^2 plus 2 per term within 4). Otherwise it is `undecided`, and
+`verdict_reason` names the other noise that would put the step on the other side. There is no verdict and
+no probability at all when
+
+- the wait is below 3 T1, or the drive is seen to be detuned;
+- no combination fits (a narrow feature in the spectrum, or a corner that is not at kappa);
+- the step exceeds the echo dephasing, of which it is a part, by more than 2 sigma;
+- the step is below zero by more than 2 sigma.
+
+**What only `"full"` can decide.** Two Rabi frequencies and the echo are three numbers for a step, a
+floor and whatever else there is. So `"hourly"` assumes that nothing but a power law is there; it cannot
+test that, and prints so next to the number (`step_tested` False).
+
+- A rate that grows with the drive is taken off the step in full. With 150 /s of it at 1.2 MHz a step of
+  250 /s came out as 43 +/- 40 /s, `below` in 20 of 20 records, without a warning.
+- A slow fluctuator or a narrow feature near the weakest drive adds to the step.
+
+Use `"hourly"` to follow a step that a `"full"` record of the same cooldown and the same wiring has
+established. Do not choose the next mask from it.
 
 | Field | Meaning |
 |---|---|
 | `photon_step_per_s`, `n_photon` | step and photon number from it; may come out negative within the error |
-| `photon_step_seen`, `photon_step_limit_per_s` | chi^2 falls by more than 9 with the step; 95 % upper limit |
-| `step_above_line` | probability that the step is above 180 /s, from the scatter of the fit |
-| `white_per_s`, `power_per_s`, `power_exponent` | rest of the fit; the last two at 0.1 MHz, best exponent |
+| `verdict`, `verdict_reason` | `above`, `below` or `undecided`, against 180 /s; why it is undecided |
+| `step_above_line` | probability that the step is above 180 /s, over all fits; NaN when there is no verdict to give |
+| `step_tested` | True with four or more Rabi frequencies: other noise was tested |
+| `other_noise`, `other_weight`, `other_step_per_s` | every fit: what else was in it, its weight, its step |
+| `photon_step_seen`, `photon_step_limit_per_s` | no fit without a step comes within 9 in chi^2; 95 % upper limit |
+| `white_per_s` | the floor |
 | `lock_freq_mhz`, `lock_rate_per_s`, `echo_rate_per_s` | the points: dephasing without the T1 part |
 | `rabi_scale`, `rabi_scale_mhz` | measured over expected Rabi frequency, at the strongest and the weakest drive |
-| `step_chi2`, `step_dof` | quality of the fit; the step warns when it misses the points |
+| `step_chi2`, `step_dof` | the best fit |
+| `wait_t1` | as above |
 
 The step is what noise with a corner at kappa adds. Other noise that happens to have its corner there
-counts as photons. Heating of the qubit to its second level acts like white noise. The step cannot
-truly exceed the echo dephasing `echo_rate_per_s`; when it does by more than the errors, do not use it.
+counts as photons. Heating of the qubit to its second level acts like white noise.
 
 **Precision (simulated).** Master equation of qubit and mode, populations from the compiled program, T1
 1 ms, kappa 0.2 and 2chi 0.10 MHz, 60 /s of white dephasing, `max_time` 2 ms, wait 5 ms, single-shot
-contrast 3 sigma. 40 records per row and per true step (0, 90 and 370 /s). Judged against the line at
-180 /s:
+contrast 3 sigma. 40 records per time and true step; the records not listed were `undecided`:
 
-| Form | Time per qubit | Error of the step | Limit with no step | 90 /s: seen, mean probability above 180 | 370 /s: mean probability above 180 |
-|---|---|---|---|---|---|
-| `"hourly"` (31 sequences, 179 ms) | 3 min | 55 /s | 85 /s | 0 of 40, 0.05 | 0.99 |
-| | 12 min | 30 to 37 /s | 53 /s | 10 of 40, 0.01 | 1.00 |
-| | 48 min | 16 to 21 /s | 29 /s | 33 of 40, 0.00 | 1.00 |
-| `"full"` (79 sequences, 474 ms) | 10 min | 30 to 37 /s | 57 /s | 16 of 40, 0.01 | 1.00 |
-| | 40 min | 17 to 22 /s | 27 /s | 38 of 40, 0.00 | 1.00 |
-| | 160 min | 9 to 13 /s | 17 /s | 40 of 40, 0.00 | 1.00 |
+| Form | Time per qubit | Error of the step | Limit with no step | 0 /s: `below` | 90 /s: `below` | 250 /s: `above` | 370 /s: `above` |
+|---|---|---|---|---|---|---|---|
+| `"hourly"` (31 sequences, 179 ms) | 3 min | 51 to 62 /s | 85 /s | 40 | 25 | 6 | 37 |
+| | 12 min | 31 to 39 /s | 50 /s | 40 | 40 | 18 | 40 |
+| | 48 min | 16 to 22 /s | 27 /s | 40 | 40 | 40 | 40 |
+| `"full"` (79 sequences, 474 ms) | 10 min | 32 to 40 /s | 58 /s | 38 | 40 | 17 | 36 |
+| | 40 min | 19 to 25 /s | 38 /s | 39 | 40 | 29 | 40 |
+| | 160 min | 12 to 15 /s | 19 /s | 40 | 40 | 35 | 40 |
 
-- The mean over 40 records was within 13 /s of the true step in every row, and the scatter was 0.65 to
-  1.0 times the quoted error, which also allows for unequal amplitudes. A true step of 176 /s got a mean
-  probability of 0.4, as it should.
-- At equal time both forms are about equally precise. Only `"full"` can tell a step from something else:
-  with two Rabi frequencies and the echo less than one degree of freedom is left.
-- At equal time the error goes roughly as 1/sqrt(T1). With T1 of 100 us it was 100 /s in 12 min and
-  50 /s in 48 min (`"hourly"`), and a step of 370 /s came out 34 /s low at the longest time.
-- A wrong corner matters little: kappa wrong by 20 % moved a step of 370 /s by +16 or -24 /s, 2chi wrong
-  by 20 % by 10 /s or less.
+- None of these 960 records had a verdict on the wrong side. The mean was within 11 /s of the true step
+  in every row. The scatter was 0.67 to 0.87 times the quoted error, which also allows for unequal
+  amplitudes and other noise.
+- A step of 90 /s gets `below`, but is rarely "seen" as such in `"full"`: 1 of 40 in 40 min, 25 of 40 in
+  160 min. A slow fluctuator explains the same points.
+
+Other noise next to steps of 0, 90, 250 and 370 /s, `"full"` in 47 min, 20 records each (exact mean
+of a spin next to a classical noise, which agrees with the master equation where both apply):
+
+| Other noise | Shift of the step | Quoted error |
+|---|---|---|
+| rate growing as f^2, 50 to 400 /s at 1.9 MHz | -13 to -5 /s | 22 to 32 /s |
+| fluctuator of 40 kHz, 300 to 4000 jumps per s | +10 to +22 /s | 38 to 69 /s |
+| f^-0.5, f^-1, f^-1.5 with 700 /s in the echo | -31 to +20 /s | 46 to 52 /s |
+| f^-0.3 with 240 / 700 /s in the echo | +25 / +70 /s | 32 / 53 /s |
+| 20 kHz wide feature of 100 /s at 0.1 MHz | -65 to -44 /s | 42 to 57 /s |
+| the same at 0.27 MHz: no fit, no verdict in 56 of 80 | +4 to +13 /s | 16 to 21 /s |
+| the same at 1.9 MHz | +25 to +31 /s | 20 to 26 /s |
+
+- 48 of 1600 such records (320 of them without other noise) were off by more than twice the quoted
+  error, and none had a verdict on the wrong side. Such noise costs decisions, not correctness: a
+  step of 250 /s next to 700 /s of 1/f noise stayed `undecided` in all 20.
+- The same for a heating drive, a detuned one and short waits, played through the compiled program: 100
+  and 200 /s of heating at 1.9 MHz moved the step by -10 /s, a wait of 3.5 T1 by -5 /s. Drives 50 kHz
+  off and waits of 2 T1 got no verdict in any record.
 - Charge dispersion at the allowed limit (branches 33 kHz to either side, weakest drive 0.1 MHz): the
-  step came out 27 /s high, one quoted error. With `dispersion_mhz` left at 0 it was 44 /s, two errors.
-- `max_time` of 1, 2 or 4 T1 gave errors of 24, 22 and 26 /s at equal time.
-- Not simulated: drift of T1 within the record, noise of the drive amplitude, heating by the drive.
+  step came out 6 to 10 /s high.
+- At equal time the error goes roughly as 1/sqrt(T1). With T1 of 100 us it was 100 /s in 12 min and 50
+  to 80 /s in 48 min.
+- A wrong corner matters little: kappa wrong by 20 % moved steps of 250 and 370 /s by up to 25 /s,
+  2chi wrong by 20 % by 6 /s or less.
+- `max_time` of 1, 2 or 4 T1 gave the same error at equal time.
+- Not simulated in this form: drift of T1 within the record, noise of the drive amplitude.
 
 **Heating.** One constant pulse lasts at most 65535 generator cycles, 152 us (107 us on a generator
 clocked at 614.4 MHz). A longer drive is joined from equal pulses without a gap; carrier and phase run
@@ -266,6 +331,11 @@ chip is h f_ge pi^2 f^2 T_line, with T_line the T1 that the drive line alone wou
 f = 1.9 MHz and T_line = 100 ms this is 12 pW, so 1.2 nW in a 20 dB attenuator at the mixing chamber.
 Heating of an attenuator would raise the photon number and all rates of the record, also the echo,
 because the shots are interleaved. Test: `t2_hahn_us` here against [t2_echo](t2_echo.md) alone.
+
+**What grows with the drive** lowers the step, because the strongest drive then reads too high: heating
+that acts only while the drive is on, or phase noise of the generator. Phase noise L (dBc/Hz) at the
+offset f from the carrier adds 2 pi^2 f^2 10^(L/10) to the decay, 100 /s at 1.9 MHz for -118.5 dBc/Hz.
+`"full"` has a term for it. [output_noise](output_noise.md) measures it on the bench.
 
 ## Precision against run time (simulated)
 
@@ -320,3 +390,4 @@ Errors are one standard deviation. The last column is the same qubit without pho
 - That the pulses are as good as assumed: `xy_extra_loss`.
 - Spin locking: that the drive does not heat (above), that a constant pulse is twice as strong as a
   Gaussian of the same gain (`rabi_scale` near 1), and that joined pulses have no gap or phase step.
+- Whether the decay under the drive grows with its power, and how much of that `"hourly"` hides.
