@@ -81,6 +81,7 @@ ADDED_STEPS = {
     "noise_spectrum": ("A", None, None),
     "hidden_share": ("B", None, None),
     "parity_recovery": ("B", None, None),
+    "two_qubit_parity": ("B", None, None),
 }
 CANONICAL |= {step: regime for step, (regime, _, _) in ADDED_STEPS.items()}
 

@@ -95,6 +95,7 @@ consecutive steps differ in regime. Details in
 | readout_optimize | `ReadOpt_wSingleShotFF` | B | Readout gain x frequency map | [readout_optimize.md](readout_optimize.md) |
 | hidden_share | `HiddenShare` | B | Share of the parity switches hidden in a short read, over read length x gain | [hidden_share.md](hidden_share.md) |
 | parity_recovery | `ParityRecovery` | B | Parity switching rate against the delay after a quasiparticle pulse | [parity_recovery.md](parity_recovery.md) |
+| two_qubit_parity | `TwoQubitParity` | B | Parity switches and episodes shared by two qubits, both read in turn on two readout channels | [two_qubit_parity.md](two_qubit_parity.md) |
 | undriven_readout_optimize | `UndrivenReadoutOptimize` | B | Undriven parity-blob separation over readout freq x gain, at the best charge park | [undriven_readout_optimize.md](undriven_readout_optimize.md) |
 | qubit_optimize | `QubitPulseOpt_wSingleShotFF` | B | Qubit gain x frequency map | [qubit_optimize.md](qubit_optimize.md) |
 | auto_coherence | `QubitSpecSliceFF`, `AmplitudeRabiFF`, `SingleShotProgramFFMUX`, `T1FF`, `T2R`, `T2EMUX` | B | Automated calibration, then T1/T2R/T2E | [auto_coherence.md](auto_coherence.md) |

@@ -54,6 +54,7 @@ from qicklab.runs.spectroscopy import (
     run_trans_qubit_spec,
     run_two_tone_spec,
 )
+from qicklab.runs.two_qubit_parity import run_two_qubit_parity
 from qicklab.runs.zero_span import run_zero_span_parity
 
 
@@ -484,6 +485,35 @@ def line_response(
     docs/experiments/line_response.md
     """
     return _step("line_response", locals())
+
+
+_TWO_QUBIT = _Slot(
+    "TQ_params",
+    _keys("partner", "ro_chs", "shots", "duration_s", "relax_delay", "read_length", "plot_disp"),
+)
+
+
+def two_qubit_parity(
+    *,
+    partner=None,
+    ro_chs=(0, 1),
+    shots=1_000_000,
+    duration_s=3600,
+    relax_delay=10.0,
+    read_length=None,
+    plot_disp=True,
+):
+    """Parity switches and episodes that two qubits share, both read in turn (TwoQubitParity), B.
+
+    partner: number of the second qubit, read right after the session's readout qubit; its readout
+    frequency and gain come from the device file. ro_chs: one readout channel for each, fed by a
+    splitter behind the amplifiers. Records of `shots` shots (at least 12 s each) until duration_s
+    [s] is reached; Ctrl-C keeps what is there. relax_delay [us] after the second read; read_length
+    [us] of both (None: the device's). The charge bias stays where it is. On a chip with a pending
+    blind comparison run this only after the comparison is registered or done.
+    docs/experiments/two_qubit_parity.md
+    """
+    return _step("two_qubit_parity", locals())
 
 
 # live_plot rides in the group overrides: a None is dropped there, so with it off the run
@@ -1788,6 +1818,7 @@ _register("noise_spectrum", run_noise_spectrum, "A", _SPECTRUM)
 _register("hidden_share", run_hidden_share, "B", _HIDDEN)
 _register("parity_recovery", run_parity_recovery, "B", _RECOVERY)
 _register("line_response", run_line_response, "A", _LINE)
+_register("two_qubit_parity", run_two_qubit_parity, "B", _TWO_QUBIT)
 _register("transmission_fit", run_transmission_fit, "A", _TRANSMISSION_OVERRIDES)
 _register("transmission_sweep", run_transmission_sweep, "A", _TRANSMISSION_OVERRIDES)
 _register(

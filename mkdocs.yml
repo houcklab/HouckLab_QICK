@@ -211,6 +211,7 @@ nav:
           - Undriven readout optimizer: experiments/undriven_readout_optimize.md
           - Hidden share of parity switches: experiments/hidden_share.md
           - Parity recovery after a pulse: experiments/parity_recovery.md
+          - Parity switches shared by two qubits: experiments/two_qubit_parity.md
           - Zero-span parity: experiments/zero_span_parity.md
   - Reference:
       - Parameters: parameters.md

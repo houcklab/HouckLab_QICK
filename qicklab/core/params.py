@@ -415,6 +415,7 @@ for _group, _rows in _GROUPS.items():
 STEP_FUNCTIONS = {
     "constant_tone": "run_constant_tone",
     "constant_two_tone": "run_constant_two_tone",
+    "two_qubit_parity": "run_two_qubit_parity",
     "line_response": "run_line_response",
     "hidden_share": "run_hidden_share",
     "parity_recovery": "run_parity_recovery",
@@ -796,6 +797,18 @@ _F_VIRT = {"f_virt_mhz": ("MHz", "virtual detuning: phase advance of the second 
 
 _recipe("constant_tone", "hold_s")
 _recipe("constant_two_tone", "hold_s")
+_recipe("two_qubit_parity",
+        "partner ro_chs shots duration_s relax_delay read_length plot_disp", own={
+    "partner":     ("index", "second qubit, by its number in the device file", "runs",
+                    "required; its Readout.freq and Readout.gain are used"),
+    "ro_chs":      ("index", "ADC readouts of the readout qubit and of the partner"),
+    "shots":       ("shots", "shots per record, one read of each qubit in every shot", "runs",
+                    "a record lasts at least 12 s"),
+    "duration_s":  ("s", "length of the run; whole records are taken until it is reached"),
+    "relax_delay": ("us", "wait after the second read before the next shot"),
+    "read_length": ("us", "ADC window of both reads", "runs", "None: the device's"),
+    "plot_disp":   ("flag", "show the result figure (blocks until closed)"),
+})
 _recipe("hidden_share", "read_lengths gains rounds shots relax_delay plot_disp", own={
     "read_lengths": ("us", "ADC windows of the series"),
     "gains":        ("DAC units", "readout gains of the series", "runs",
@@ -1272,6 +1285,12 @@ _ARV, _MRC, _ZSPC = "ActiveResetVerify", "ModifiedRamsey", "ZeroSpanParity"
 _ROPT, _QOPT = "ReadOpt_wSingleShotFF", "QubitPulseOpt_wSingleShotFF"
 
 _CFG = (
+    # two_qubit_parity
+    ("partner", "cfg", "index", "second qubit of the pair", "experiments", "TwoQubitParity", ""),
+    ("partner_freq", "cfg", "MHz", "readout frequency of the partner", "experiments",
+     "TwoQubitParity", "its Readout.freq"),
+    ("partner_gain", "cfg", "DAC units", "readout gain of the partner", "experiments",
+     "TwoQubitParity", "its Readout.gain"),
     ("reference", "cfg", "text", "line_response: h5 file of the run through a short cable",
      "experiments", "LineResponse", ""),
     ("pulse_train", "cfg", "1", "line_response: pulses and ADC windows of one program (PulseTrain)",
@@ -1622,6 +1641,8 @@ for _row in _CFG:
 # run functions carry them on ctx.config). Each cites the qicklab/experiments, qicklab/analysis
 # or qicklab/runs file in which the AST lint finds its literal cfg subscript.
 UNRECORDED_CFG = {
+    **{(k, "cfg"): "two_qubit_parity.py: added after the golden was frozen" for k in (
+        "partner", "partner_freq", "partner_gain")},
     **{(k, "cfg"): "line_response.py: bench loopback, added after the golden was frozen" for k in (
         "reference", "pulse_train")},
     ("inject_freq", "cfg"): "parity_studies.py: run_parity_recovery",
@@ -1773,6 +1794,8 @@ for _key, _units, _meaning, _read_by, _notes in _UNRECORDED:
 # that these and the golden's recorded classes are every ExperimentClass under
 # qicklab/experiments, and that every literal key of the class and its program is listed.
 UNREACHED_CLASSES = {
+    "TwoQubitParity": ("two_qubit_parity.py", "TwoQubitParityProgram",
+                       "added 2026-12-24, after the golden was frozen; tested on the emulator"),
     "LineResponse": ("line_response.py", "LinePulseProgram",
                      "added 2026-12-24, after the golden was frozen; tested on the emulator"),
     "HiddenShare": ("hidden_share.py", "HiddenShareProgram",
@@ -1803,6 +1826,9 @@ UNREACHED_CLASSES = {
                                 "runs undriven_readout_optimize"),
 }
 _UNREACHED_READS = {
+    "TwoQubitParity": (
+        "res_ch ro_chs nqz pulse_freq pulse_gain length readout_length adc_trig_offset "
+        "res_phase reps rounds soft_avgs relax_delay shots duration_s"),
     "LineResponse": (
         "ro_chs reps rounds soft_avgs out_ch out_nqz out_freq out_gain out_gains records "
         "read_blocks gate_time_us"),
