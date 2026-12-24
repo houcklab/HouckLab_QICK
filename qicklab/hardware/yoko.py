@@ -240,8 +240,7 @@ def ramp_current(yoko, target_A, max_rate_A_per_s, dt=STEP_PERIOD_S):
 
     Assumes current-source mode (:SOUR:FUNC CURR), so :SOUR:LEV is in amperes. Raises RuntimeError
     if the read-back level then differs from target_A by more than CURRENT_READBACK_TOL_A (the
-    setpoint was clipped by the active range, or rounded by a coarse one); the level is left where
-    it landed."""
+    active range rounded the setpoint, or clipped it); the level is left where it landed."""
     start_I = float(yoko.query(":SOUR:LEV?"))
     delta_I = target_A - start_I
 
@@ -280,7 +279,7 @@ def ramp_current(yoko, target_A, max_rate_A_per_s, dt=STEP_PERIOD_S):
     if abs(final_I - target_A) > CURRENT_READBACK_TOL_A:
         raise RuntimeError(
             f"TWPA bias reads {final_I * 1e6:+.3f} uA after ramping to {target_A * 1e6:+.3f} uA "
-            "(setpoint clipped by the active range, or rounded by a coarse one: the 100 mA range "
-            "resolves only 1 uA)"
+            "(rounded by a coarse range: the 100 mA range resolves only 1 uA; or clipped by the "
+            "range). Ramp to 0 and run the script again: from 0 it selects the range it needs"
         )
     print(f"[twpa_set_bias] Done. Final I={final_I * 1e6:+.3f} uA.")

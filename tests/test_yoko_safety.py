@@ -114,6 +114,13 @@ def test_ramp_current_raises_when_the_level_does_not_land(monkeypatch):
         Y.ramp_current(dev, 18e-6, 1.0, dt=0.05)
     assert dev.level == 10e-6  # left where it landed
     assert Y.last_levels()["twpa_bias"]["readback"] == 10e-6
+    # a source left on the 100 mA range (1 uA steps) at a nonzero level keeps that range
+    dev = ScriptedYoko(output=True, func="CURR", rang=100e-3, level=0.0)
+    dev.query = lambda cmd, _q=dev.query: (
+        f"{round(dev.level / 1e-6) * 1e-6:E}" if cmd == ":SOUR:LEV?" else _q(cmd)
+    )
+    with pytest.raises(RuntimeError, match="Ramp to 0 and run the script again"):
+        Y.ramp_current(dev, 7.4e-6, 1.0, dt=0.05)
     # rounding by the 1 mA (10 nA) and 10 mA (100 nA) ranges passes
     dev = ScriptedYoko(output=True, func="CURR", rang=10e-3, level=0.0)
     dev.query = lambda cmd, _q=dev.query: (
