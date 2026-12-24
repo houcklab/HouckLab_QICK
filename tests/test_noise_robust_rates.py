@@ -327,6 +327,18 @@ def test_undriven_hmm_withholds_rate_and_error_on_uncorrelated_shots():
     assert any(w.startswith("HMM rate withheld") for w in ts["warnings"])
 
 
+def test_a_slow_shot_period_is_not_called_a_thermal_e_cloud():
+    """200 Hz parity read every 3 ms: the shortest lag is 6 ms, where the telegraph has lost 90 % of
+    its correlation by itself, so the record cannot tell |e> from parity this way."""
+    rng, n, dt_us = np.random.default_rng(0), 30_000, 3000.0
+    flip = rng.random(n) < 0.5 * (1 - np.exp(-2 * 200.0 * dt_us * 1e-6))
+    pair = 3.0 * (np.cumsum(flip) % 2) + rng.normal(size=n)
+    cloud = analyze_undriven_cloud(pair, rng.normal(size=n))
+    assert cloud["n_blobs"] == 2
+    ts = analyze_undriven_timeseries(cloud, dt_us, hmm_max_samples=20_000)
+    assert not any("thermal |e> cloud" in w for w in ts["warnings"])
+
+
 def test_a_thermal_e_cloud_is_not_presented_as_parity_switching():
     """5 % thermal |e> (T1 180 us) 5 sigma from a 2.5 sigma parity pair: the two-blob fit separates |e>
     from the pair, so the rates are the qubit's. The record must say so; a parity pair alone does not."""

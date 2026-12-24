@@ -432,8 +432,10 @@ def analyze_undriven_timeseries(
                     "if the sweep never flattens, the record has no resolvable "
                     "telegraph"
                 )
+    # slow_fraction compares at two shots or more: with long shot periods that is far beyond the lag,
+    # where a parity telegraph has lost its correlation too (and |e> is gone after one shot)
     slow = slow_fraction(states, np.ones(n, dtype=bool), dt_us)
-    if slow < PARITY_LIKE_MIN:
+    if 2 * dt_us <= PARITY_LAG_US and slow < PARITY_LIKE_MIN:
         warnings.append(
             f"only {max(slow, 0.0):.0%} of the correlation between assigned states survives "
             f"{PARITY_LAG_US:.0f} us: the second blob is a thermal |e> cloud (T1), or the switching "
