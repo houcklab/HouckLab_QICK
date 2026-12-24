@@ -57,10 +57,31 @@ def emulate(prog, soccfg, **kwargs):
     return Emulator(soccfg, binprog, envelopes=envelopes, ro_length=lengths, **kwargs).run()
 
 
+class PulseLoopProgram(AveragerProgram):
+    """Two loops of pulses inside each shot, one with more turns than there are shots."""
+
+    def initialize(self):
+        ch = self.cfg["qubit_ch"]
+        self.declare_gen(ch=ch, nqz=1)
+        self.set_pulse_registers(ch=ch, style="const", freq=self.freq2reg(1000, gen_ch=ch), phase=0,
+                                 gain=1000, length=20)  # fmt: skip
+        self.sync_all(200)
+
+    def body(self):
+        for turns in (30, 3):
+            self.regwi(0, 5, turns - 1)
+            self.label(f"turns_{turns}")
+            self.pulse(ch=self.cfg["qubit_ch"])
+            self.sync_all(20)
+            self.loopnz(0, 5, f"turns_{turns}")
+        self.sync_all(2000)
+
+
 PROGRAMS = {
     "single_shot": (SingleShotProgram, {}),
     "t1": (T1Program, dict(start=0, step=5.0, expts=7)),
     "t2e": (T2EProgram, dict(start=0, step=0.4, expts=5, num_pi_pulses=3)),
+    "pulse_loops": (PulseLoopProgram, {}),
     "undriven": (UndrivenSingleShotProgram, {}),
     "pi_reference": (UndrivenSingleShotPiRefProgram, {}),
     "event": (

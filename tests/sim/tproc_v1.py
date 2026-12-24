@@ -358,8 +358,14 @@ class Emulator:
 
         True when the registers that differ from the last visit are read only by their own
         increment, by the shot-counter memwi and by the loopnz itself, and the body has no
-        conditional jump and no read: then every further iteration is the one just seen.
+        conditional jump and no read: then every further iteration is the one just seen. Only a loop
+        over shots counts (its body writes the shot counter). Loops inside the shot are fine when
+        their counter is set anew in every shot.
         """
+        body = self.prog[start:end]
+        if not any(name == "memwi" and a[2] == self.counter_addr for name, a in body):
+            return False
+        fresh = {a[:2] for name, a in body if name == "regwi"}
         now = [list(p) for p in self.reg]
         before = self.loop_snapshot.get(end)
         self.loop_snapshot[end] = now
@@ -367,7 +373,9 @@ class Emulator:
             return False
         moving = {(p, r) for p in range(8) for r in range(32) if now[p][r] != before[p][r]}
         moving.add((page, reg))
-        for name, a in self.prog[start:end]:
+        for name, a in body:
+            if name == "loopnz" and a[:2] in fresh:
+                continue
             if name in ("condj", "read", "loopnz", "memri", "memr", "memw", "pushi", "popi"):
                 return False
             if name == "mathi" and (a[0], a[1]) in moving and a[1] == a[2]:
