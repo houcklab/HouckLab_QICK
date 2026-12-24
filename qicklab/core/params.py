@@ -415,6 +415,7 @@ for _group, _rows in _GROUPS.items():
 STEP_FUNCTIONS = {
     "constant_tone": "run_constant_tone",
     "constant_two_tone": "run_constant_two_tone",
+    "line_response": "run_line_response",
     "hidden_share": "run_hidden_share",
     "parity_recovery": "run_parity_recovery",
     "photon_dephasing": "run_photon_dephasing",
@@ -910,6 +911,23 @@ _recipe("output_drift",
             "interval_s": ("s", "time between two points"),
             "duration_s": ("s", "length of the run"),
         })
+_recipe("line_response",
+        "out_ch out_nqz ro_chs out_freq out_gain out_gains records read_blocks gate_time_us "
+        "reference", own=_BENCH | {
+            "ro_chs":       ("index", "ADC readout at the end of the loop", "runs",
+                             "None: the board's ro_chs; exactly one"),
+            "out_freq":     ("MHz", "carrier of the pulses"),
+            "out_gain":     ("DAC units", "gain of the long pulse, 0..32767", "runs",
+                             "half the amplitude of a constant tone of this gain"),
+            "out_gains":    ("DAC units", "gains of the gate pulse, four or more"),
+            "records":      ("1", "runs of the long pulse, 7 pulses each", "runs",
+                             "rounded up to a multiple of 4"),
+            "read_blocks":  ("1", "blocks of 16000 accumulated reads, four or more"),
+            "gate_time_us": ("us", "length of the gate pulse", "runs",
+                             "rounded to whole tProc cycles; the error is quoted for it"),
+            "reference":    ("text", "h5 file of the run through a short cable", "analysis",
+                             "None: the loop is judged alone"),
+        })
 _LIVE_PLOT = {"live_plot": ("flag", "live transmission window: each point drawn as it is "
                                     "measured, beside the earlier sweeps (waterfall, dip drift)",
                             "runs", "None: off; the measurement and its cfg are unchanged "
@@ -1254,6 +1272,10 @@ _ARV, _MRC, _ZSPC = "ActiveResetVerify", "ModifiedRamsey", "ZeroSpanParity"
 _ROPT, _QOPT = "ReadOpt_wSingleShotFF", "QubitPulseOpt_wSingleShotFF"
 
 _CFG = (
+    ("reference", "cfg", "text", "line_response: h5 file of the run through a short cable",
+     "experiments", "LineResponse", ""),
+    ("pulse_train", "cfg", "1", "line_response: pulses and ADC windows of one program (PulseTrain)",
+     "experiments", "LineResponse", "program cfg only, not saved"),
     # parity_recovery
     ("inject_freq", "cfg", "MHz", "frequency of the quasiparticle pulse", "experiments",
      "ParityRecovery", ""),
@@ -1323,7 +1345,7 @@ _CFG = (
     ("out_freqs", "cfg", "MHz", "output frequencies, one after the other", "experiments",
      "OutputDrift OutputNoise", ""),
     ("out_freq", "cfg", "MHz", "output frequency of one bench program", "experiments",
-     "OutputDrift OutputNoise", "program cfg only, not saved"),
+     "LineResponse OutputDrift OutputNoise", "LineResponse: saved; else program cfg only"),
     ("out_gain", "cfg", "DAC units", "gain of the constant tone", "experiments",
      "OutputDrift OutputNoise", ""),
     ("out_gains", "cfg", "DAC units", "extra gains for the noise density against gain",
@@ -1600,6 +1622,8 @@ for _row in _CFG:
 # run functions carry them on ctx.config). Each cites the qicklab/experiments, qicklab/analysis
 # or qicklab/runs file in which the AST lint finds its literal cfg subscript.
 UNRECORDED_CFG = {
+    **{(k, "cfg"): "line_response.py: bench loopback, added after the golden was frozen" for k in (
+        "reference", "pulse_train")},
     ("inject_freq", "cfg"): "parity_studies.py: run_parity_recovery",
     ("inject_far_freq", "cfg"): "parity_studies.py: run_parity_recovery",
     **{(k, "cfg"): "parity_recovery.py: added after the golden was frozen" for k in (
@@ -1749,6 +1773,8 @@ for _key, _units, _meaning, _read_by, _notes in _UNRECORDED:
 # that these and the golden's recorded classes are every ExperimentClass under
 # qicklab/experiments, and that every literal key of the class and its program is listed.
 UNREACHED_CLASSES = {
+    "LineResponse": ("line_response.py", "LinePulseProgram",
+                     "added 2026-12-24, after the golden was frozen; tested on the emulator"),
     "HiddenShare": ("hidden_share.py", "HiddenShareProgram",
                     "added 2026-12-24, after the golden was frozen; tested on the emulator; its "
                     "program is undriven_single_shot.UndrivenSingleShotProgram"),
@@ -1777,6 +1803,9 @@ UNREACHED_CLASSES = {
                                 "runs undriven_readout_optimize"),
 }
 _UNREACHED_READS = {
+    "LineResponse": (
+        "ro_chs reps rounds soft_avgs out_ch out_nqz out_freq out_gain out_gains records "
+        "read_blocks gate_time_us"),
     # their programs set reps from shots
     "HiddenShare": (
         "res_ch ro_chs nqz pulse_freq pulse_gain length readout_length adc_trig_offset "

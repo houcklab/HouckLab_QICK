@@ -45,8 +45,8 @@ def test_yoko_fixed_without_a_source(monkeypatch, tmp_path):
 def test_every_bench_step_dry_runs(tmp_path):
     session = bench.bench_session(tmp_path / "data")
     short = R.output_drift(out_ch=bench.OUT_CH, ref_chs=bench.REF_CHS, interval_s=1, duration_s=15)
-    report = run(session, [bench.STEP["noise"], short], dry_run=True)
-    assert [e["status"] for e in report] == ["ok", "ok"] and all(e["programs"] for e in report)
+    report = run(session, [bench.STEP["line"], bench.STEP["noise"], short], dry_run=True)
+    assert [e["status"] for e in report] == ["ok"] * 3 and all(e["programs"] for e in report)
     assert not (tmp_path / "data").exists()
 
 
@@ -54,3 +54,12 @@ def test_the_command_line_needs_a_data_folder(capsys):
     with pytest.raises(SystemExit):
         bench.main(["--dry-run"])
     assert "--data" in capsys.readouterr().err
+
+
+def test_the_reference_file_reaches_the_line_step_only(monkeypatch, capsys):
+    monkeypatch.setattr(bench, "run", lambda session, plan, dry_run: plan)
+    (step,) = bench.main(["--data", "D:/bench", "--step", "line", "--reference", "cable.h5"])
+    assert (step.name, step.arguments({})[0]["reference"]) == ("line_response", "cable.h5")
+    with pytest.raises(SystemExit):
+        bench.main(["--data", "D:/bench", "--step", "noise", "--reference", "cable.h5"])
+    assert "--step line" in capsys.readouterr().err

@@ -2,6 +2,7 @@
 
     python -m runners.bench --data D:/bench --dry-run      fake board, plays nothing
     python -m runners.bench --data D:/bench                the RFSoC, PLAN below
+    python -m runners.bench --data D:/bench --step line --reference <h5 of the short cable>
 
 Run sheet with the wiring of each step: docs/dev/READINESS.md. Without --dry-run this connects to
 the board and plays tones on the outputs named in STEP: check first that they go into the loop
@@ -22,6 +23,8 @@ CABLE_DELAY_US = 0.0035  # analog delay of the loop, about 0.005 per meter of ca
 
 # 2. The steps
 STEP = {
+    # a short cable first; then with the drive chain in place and --reference; seconds each
+    "line": R.line_response(out_ch=OUT_CH),
     # two readouts behind a splitter; a few minutes
     "noise": R.output_noise(out_ch=OUT_CH, cable_delay_us=CABLE_DELAY_US),
     # the same with 100 m of cable (about 0.5 us): lower offsets
@@ -50,9 +53,14 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--data", required=True, help="folder for the data")
     parser.add_argument("--step", choices=STEP, help="this step instead of PLAN")
+    parser.add_argument("--reference", help="--step line: h5 file of the run with the short cable")
     parser.add_argument("--dry-run", action="store_true", help="fake board, nothing is kept")
     args = parser.parse_args(argv)
     plan = [STEP[args.step]] if args.step else PLAN
+    if args.reference:
+        if args.step != "line":
+            parser.error("--reference goes with --step line")
+        plan = [R.line_response(out_ch=OUT_CH, reference=args.reference)]
     return run(bench_session(args.data), plan, dry_run=args.dry_run)
 
 

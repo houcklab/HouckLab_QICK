@@ -30,6 +30,7 @@ from qicklab.runs.clifford_rb import run_clifford_rb
 from qicklab.runs.coherence import run_t1, run_t1_t2e, run_t1_t2r_t2e, run_t2, run_t2e
 from qicklab.runs.dephasing import run_noise_spectrum, run_photon_dephasing
 from qicklab.runs.interleave import run_interleaved_coherence
+from qicklab.runs.line_response import run_line_response
 from qicklab.runs.modified_ramsey import run_modified_ramsey, run_modified_ramsey_control
 from qicklab.runs.parity_studies import run_hidden_share, run_parity_recovery
 from qicklab.runs.rabi import run_amplitude_rabi
@@ -444,6 +445,45 @@ def parity_recovery(
     comparison is registered or done. docs/experiments/parity_recovery.md
     """
     return _step("parity_recovery", locals())
+
+
+_LINE = _Slot(
+    "line_params",
+    _keys(
+        "out_ch",
+        "out_nqz",
+        "ro_chs",
+        "out_freq",
+        "out_gain",
+        "out_gains",
+        "records",
+        "read_blocks",
+        "gate_time_us",
+        "reference",
+    ),
+)
+
+
+def line_response(
+    *,
+    out_ch=None,
+    out_nqz=None,
+    ro_chs=(0,),
+    out_freq=2000,
+    out_gain=30000,
+    out_gains=(4000, 8000, 12000, 16000, 20000, 24000, 28000, 32000),
+    records=256,
+    read_blocks=10,
+    gate_time_us=0.02,
+    reference=None,
+):
+    """Bench loopback (LineResponse): tails, echoes, compression and phase shift of the drive chain.
+
+    out_ch / out_nqz None: the qubit generator's. reference: h5 file of a first run through a short
+    cable; the run with the chain in place gets it. Without it the whole loop is judged alone.
+    docs/experiments/line_response.md
+    """
+    return _step("line_response", locals())
 
 
 # live_plot rides in the group overrides: a None is dropped there, so with it off the run
@@ -1747,6 +1787,7 @@ _register("photon_dephasing", run_photon_dephasing, "A", _PHOTON)
 _register("noise_spectrum", run_noise_spectrum, "A", _SPECTRUM)
 _register("hidden_share", run_hidden_share, "B", _HIDDEN)
 _register("parity_recovery", run_parity_recovery, "B", _RECOVERY)
+_register("line_response", run_line_response, "A", _LINE)
 _register("transmission_fit", run_transmission_fit, "A", _TRANSMISSION_OVERRIDES)
 _register("transmission_sweep", run_transmission_sweep, "A", _TRANSMISSION_OVERRIDES)
 _register(

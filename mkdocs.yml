@@ -172,6 +172,7 @@ nav:
       - Bench (no refrigerator):
           - Output noise: experiments/output_noise.md
           - Output drift: experiments/output_drift.md
+          - Line response: experiments/line_response.md
       - Find the resonator:
           - Transmission fit: experiments/transmission_fit.md
           - Transmission sweep: experiments/transmission_sweep.md

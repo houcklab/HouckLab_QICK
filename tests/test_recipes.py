@@ -75,6 +75,7 @@ CANONICAL = {  # design.md "Device / session layer": step -> regime
 ADDED_STEPS = {
     "output_noise": ("A", "noise_params", "OutputNoise"),
     "output_drift": ("A", "drift_params", "OutputDrift"),
+    "line_response": ("A", "line_params", "LineResponse"),
     "clifford_rb": ("B", None, None),
     "photon_dephasing": ("A", None, None),
     "noise_spectrum": ("A", None, None),
