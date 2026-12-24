@@ -26,6 +26,14 @@ LEAK_NS = np.arange(-40.0, -2.9, 1.5)  # copies that arrive before the pulse
 CIRCLE95 = 2.45  # 95 % of a complex error lie within this many standard errors per quadrature
 Z95 = 1.645
 SAME_LEVEL_DB = 3.0  # two files closer than this in ADC level cannot tell output from ADC
+LATEST_ECHO_NS = ECHO_NS[-1]
+MUST_MATCH = {  # a reference run has to agree in these, and why
+    "out_mhz": "the chain and the filters are not the same at another carrier",
+    "gate_ns": "the pulses have to be the same",
+    "dt_us": "the samples have to be the same",
+    "out_gain": "another compression of the long pulse looks like tails and echoes of the chain",
+    "out_nqz": "another Nyquist zone has another carrier and another shape of the pulse",
+}
 
 # Error per pi/2 pulse / |eps|^2 in random Cliffords after amplitude, phase and virtual Z are tuned:
 # (time constant or delay) / gate time, eps in phase, eps in quadrature. THEORY, copied from
@@ -504,12 +512,13 @@ def level_series(d, flipped):
     }
 
 
-def analyze_level(series):
+def analyze_level(series, play_gain=None):
     """Compression and phase shift of the output at the peak of the pulse against gain.
 
     Envelope w at the output: w (1 + k1 |w|^2 + k2 |w|^4), at the ADC another cubic term in its own
     input. The mean response of a pulse shows these through its moments. One series gives output and
-    ADC together. Two series with different attenuation in front of the ADC tell them apart.
+    ADC together. Two series with different attenuation in front of the ADC tell them apart. play_*:
+    the same at play_gain (the highest one if None), and which pulses of LEVEL_LIMITS it suits.
     """
     top = [np.max(s["adc"] * np.max(s["gain"]) / s["gain"]) for s in series]
     separated = len(series) == 2 and abs(float(amp_db(top[0] / top[1]))) > SAME_LEVEL_DB
@@ -538,14 +547,28 @@ def analyze_level(series):
     k, cov_k = c[n : n + 2], cov[n : n + 2, n : n + 2]
 
     gain = series[0]["gain"]
-    v = np.stack([(gain / 32767) ** 2, (gain / 32767) ** 4], -1)
+    play = np.max(gain) if play_gain is None else float(play_gain)
+    g = np.append(gain, play) / 32767
+    v = np.stack([g**2, g**4], -1)
     out, err = 1 + v @ k, np.sqrt(np.einsum("ij,jk,ik->i", v, cov_k, v))
     res = {
-        "gain": gain,
         "compression_db": -amp_db(out),
         "compression_err": 8.686 * err,
         "phase_deg": np.rad2deg(np.angle(out)),
         "phase_err": np.rad2deg(err),
+    }
+    suits = {
+        name: (np.abs(res["compression_db"]) + Z95 * res["compression_err"] <= most_db)
+        & (np.abs(res["phase_deg"]) + Z95 * res["phase_err"] <= most_deg)
+        for name, (most_db, most_deg) in LEVEL_LIMITS.items()
+    }
+    res = {key: value[:-1] for key, value in res.items()} | {
+        f"play_{key}": float(value[-1]) for key, value in res.items()
+    }
+    res |= {
+        "gain": gain,
+        "play_gain": play,
+        "play_suits": np.array([ok[-1] for ok in suits.values()]),
         "adc_dbfs": amp_db(series[0]["adc"]),
         "separated": separated,
         "chi2": chi2,
@@ -556,16 +579,62 @@ def analyze_level(series):
         peak = max(np.max(s["adc"]) for s in series) ** 2
         res["adc_compression_db"] = float(-8.686 * c[-1].real * peak)
         res["adc_compression_err"] = float(8.686 * np.sqrt(cov[-1, -1]) * peak)
-    res["usable_gain"] = {}
-    for name, (most_db, most_deg) in LEVEL_LIMITS.items():
-        bad = np.abs(res["compression_db"]) + Z95 * res["compression_err"] > most_db
-        bad |= np.abs(res["phase_deg"]) + Z95 * res["phase_err"] > most_deg
-        below = gain[gain < np.min(gain[bad], initial=np.inf)]
-        res["usable_gain"][name] = float(np.max(below, initial=0.0))
+    res["usable_gain"] = {
+        name: float(np.max(gain[gain < np.min(gain[~ok[:-1]], initial=np.inf)], initial=0.0))
+        for name, ok in suits.items()
+    }
     return res
 
 
+def verdict(r_most, level):
+    """(good, sentence): tails and echoes (95 % limit of their error) and the level at play_gain.
+
+    good: 2 as it is, 1 with a condition, 0 not, None if the level part cannot tell.
+    """
+    if r_most >= 1e-5:
+        return 0, "NOT GOOD ENOUGH: predistort, or remove the cause of the tail or echo"
+    at = (
+        f"{level['play_compression_db']:+.2f} dB and {level['play_phase_deg']:+.2f} deg at gain "
+        f"{level['play_gain']:.0f}"
+    )
+    if not level["play_suits"].any():
+        if not level["separated"]:
+            return None, f"NO VERDICT: {at}, output or ADC: take a reference with 6 dB less or more"
+        top = max(level["usable_gain"].values())
+        return 0, f"NOT GOOD ENOUGH: {at}; " + (
+            f"play below gain {top:.0f}" if top else "no gain is good enough"
+        )
+    good, words = 2, "GOOD ENOUGH as it is"
+    if r_most >= 1e-6:
+        good, words = 1, "good enough for 1e-5 per gate, not for 1e-6"
+    if not level["play_suits"].all():
+        name = list(LEVEL_LIMITS)[int(np.argmax(level["play_suits"]))]
+        good, words = 1, f"{words}, but with a {name} only ({at})"
+    return good, words
+
+
 # a whole run ----------------------------------------------------------------------------------------
+
+
+def check_reference(d, ref):
+    """Raise if the reference run cannot be compared with d; returns remarks on the rest."""
+    remarks = []
+    for key, why in MUST_MATCH.items():
+        if key not in d or key not in ref:
+            which = "the reference file" if key not in ref else "this file"
+            remarks.append(f"{which} does not say its {key}, check it by hand: {why}")
+        elif not np.isclose(ref[key], d[key], rtol=1e-6):
+            raise ValueError(
+                f"the reference file was taken with another {key} ({float(ref[key]):g}, here "
+                f"{float(d[key]):g}): {why}"
+            )
+    channels = [f"{int(x['out_ch'])}" if "out_ch" in x else "?" for x in (ref, d)]
+    if channels[0] != channels[1] or "?" in channels:
+        remarks.append(
+            f"reference from output {channels[0]}, this run from output {channels[1]}: what "
+            "differs between two outputs and their baluns counts as chain"
+        )
+    return remarks
 
 
 def analyze(d, ref=None):
@@ -574,23 +643,21 @@ def analyze(d, ref=None):
     loop: everything between generator and readout filter, converters and baluns included.
     chain: what d has and the reference has not (None without a reference).
     """
+    remarks = [] if ref is None else check_reference(d, ref)
     gate_ns = float(d["gate_ns"])
     trace = merge(d)
     out = {"trace": trace, "gate_ns": gate_ns, "ok": trace["ok"], "loop": None, "chain": None}
-    out |= {"level": None, "reference": None}
+    out |= {"level": None, "reference": None, "remarks": remarks}
     if not trace["ok"]:
         return out
     out["loop"] = find_parts(trace, None, gate_ns)
     series = [level_series(d, trace["flipped"])]
     if ref is not None:
-        for key in ("out_mhz", "gate_ns", "dt_us"):
-            if not np.isclose(ref[key], d[key], rtol=1e-6):
-                raise ValueError(f"the reference file was taken with another {key}")
         other = merge(ref)
         if not other["ok"]:
             raise ValueError("the reference file has no usable pulse")
         out["chain"] = find_parts(trace, other, gate_ns)
         out["reference"] = find_parts(other, None, gate_ns)
         series.append(level_series(ref, other["flipped"]))
-    out["level"] = analyze_level(series)
+    out["level"] = analyze_level(series, d.get("out_gain"))
     return out

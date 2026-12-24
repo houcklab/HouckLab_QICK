@@ -20,7 +20,7 @@ from qicklab.core.context import Context
 from qicklab.experiments.line_response import LineResponse
 from qicklab.runs.line_response import run_line_response
 from tests.sim.device import SimSoc
-from tests.test_output_noise import FIR_HALF, FS_ADC
+from tests.test_output_noise import FIR_HALF, FS_ADC, FULL_SCALE
 
 FS = 34406.4  # MHz, the grid common to DAC (5 steps), ADC (14), readout output (112), tProc (80)
 DAC, ADC, OUT, CYCLE = 5, 14, 112, 80
@@ -34,8 +34,9 @@ class LineBench:
 
     tail (ns, size), echo (ns, size), leak (ns before the pulse, size): complex, of the chain alone.
     own_tail: the same tail in output, balun or ADC, there with any chain. out_cubic: relative change
-    (complex) at the peak of a pulse of gain 32767. adc_cubic: at a peak of ADC full scale. adc: noise density per Hz of a full-scale tone. mirrored: the readout shows the complex
-    conjugate.
+    (complex) at the peak of a pulse of gain 32767. adc_cubic: at a peak of ADC full scale. adc:
+    noise density per Hz of a full-scale tone. mirrored: the readout adds its frequency (tProc v1)
+    and shows the complex conjugate.
     """
 
     tail: tuple = ()
@@ -48,7 +49,7 @@ class LineBench:
     latency_us: float = 0.347
     adc: float = 10**-14.9
     clock_tone: float = 0.0  # line at the carrier that does not follow the drive, of full scale
-    mirrored: bool = False
+    mirrored: bool = True
 
     def __post_init__(self):
         self.run = None
@@ -87,7 +88,7 @@ class LineBench:
 
     @staticmethod
     def _filter(x):
-        return np.lib.stride_tricks.sliding_window_view(x, 120)[::8] @ TAPS * 32767
+        return np.lib.stride_tricks.sliding_window_view(x, 120)[::8] @ TAPS * FULL_SCALE
 
     def _trace(self, block, pulse, readout, n):
         cycles = [round(t * 430.08) * CYCLE for t in (pulse.t_us, readout.t_us)]
@@ -106,17 +107,18 @@ class LineBench:
     def decimated(self, block, readout, n, dt_us, rng):
         z = self._trace(block, self._near(block, readout), readout, n)
         m = 8 * (n - 1) + 120
-        s = 32767 * np.sqrt(self.adc * FS_ADC * 1e6 / 2)
-        z = z + self._filter(s * (rng.normal(size=m) + 1j * rng.normal(size=m))) / 32767
-        z = z + 32767 * self.clock_tone
+        s = np.sqrt(self.adc * FS_ADC * 1e6 / 2)
+        z = z + self._filter(s * (rng.normal(size=m) + 1j * rng.normal(size=m)))
+        z = z + FULL_SCALE * self.clock_tone
+        z = np.round(z.real) + 1j * np.round(z.imag)
         return z.conj() if self.mirrored else z
 
     def shots(self, block, rng):
         window = block.readouts[0].length_us
         n = round(window * 307.2)
         mean = [self._trace(block, self._near(block, r), r, n).mean() for r in block.readouts]
-        z = np.array(mean) + 32767 * self.clock_tone
-        s = 32767 * np.sqrt(self.adc / (window * 1e-6) / 2)
+        z = np.array(mean) + FULL_SCALE * self.clock_tone
+        s = FULL_SCALE * np.sqrt(self.adc / (window * 1e-6) / 2)
         shape = (block.n, len(mean))
         z = z + s * (rng.normal(size=shape) + 1j * rng.normal(size=shape))
         return z.conj() if self.mirrored else z
@@ -264,7 +266,7 @@ def test_leak_past_the_chain_costs_no_gate_error(soccfg, tmp_path, files):
     assert p["kind"] == "leak" and near(p["lag_ns"], -12, p["lag_err"]) and p["r"] == 0
 
 
-@pytest.mark.parametrize("change", [{"mirrored": True}, {"clock_tone": 0.003}])
+@pytest.mark.parametrize("change", [{"mirrored": False}, {"clock_tone": 0.003}])
 def test_conjugate_readout_and_fixed_lines_do_not_matter(soccfg, tmp_path, files, change):
     _, d, _ = measure(tmp_path, soccfg, LineBench(**CHAIN, **change), seed=9)
     check_chain(lr.analyze(d, files[0][1])["chain"]["parts"])
@@ -309,6 +311,65 @@ def test_adc_compression_is_not_blamed_on_the_output(soccfg, tmp_path):
     assert abs(v["compression_db"][-1]) < 4 * v["compression_err"][-1] + 1e-3
     assert abs(v["phase_deg"][-1]) < 4 * v["phase_err"][-1] + 1e-2
     assert v["adc_compression_db"] == pytest.approx(0.35 / 4, rel=0.15)  # 6 dB below full scale
+
+
+def test_verdict_counts_size_and_phase_at_the_gain_played(soccfg, tmp_path, capsys):
+    """An output that compresses by 0.9 dB and turns by 5 degrees: no tail, but no gate either."""
+    cubic = -0.105 + 0.09j
+    first = LineBench(out_cubic=cubic, loss=1.0)
+    ref = measure(tmp_path / "a", soccfg, first, seed=30, save=True)[0].fname
+    bench = LineBench(out_cubic=cubic, loss=0.25)
+    exp, d, _ = measure(tmp_path / "b", soccfg, bench, seed=31, reference=ref)
+    exp.display(exp.data)
+    r, out = exp.results, capsys.readouterr().out
+    assert r["loop"]["r_most"] < 1e-6 and r["level"]["play_gain"] == 30000
+    db, deg = true_level(cubic * (30000 / 32767) ** 2)
+    assert near(r["level"]["play_compression_db"], db, r["level"]["play_compression_err"])
+    assert near(r["level"]["play_phase_deg"], deg, r["level"]["play_phase_err"])
+    loop = out.split("  whole loop: ")[1].split("\n")[0]
+    assert loop.startswith("NOT GOOD ENOUGH: +0.") and "play below gain" in loop
+    assert d["loop_good"] == 0 and "covers tails and echoes up to 150 ns" in out
+
+    alone, d, _ = measure(tmp_path / "c", soccfg, bench, seed=32)  # output or ADC: not known
+    alone.display(alone.data)
+    assert "whole loop: NO VERDICT" in capsys.readouterr().out and np.isnan(d["loop_good"])
+
+
+def test_verdict_sentences():
+    level = {"play_compression_db": 0.01, "play_phase_deg": 0.0, "play_gain": 3e4}
+    level |= {"separated": True, "usable_gain": {"a": 0.0, "b": 8000.0}}
+    both, cosines, none = ({"play_suits": np.array(s)} for s in ((1, 1), (0, 1), (0, 0)))
+    good = [lr.verdict(r, level | s)[0] for s in (both, cosines, none) for r in (1e-7, 3e-6, 1e-4)]
+    assert good == [2, 1, 0, 1, 1, 0, 0, 0, 0]
+    assert "two-cosine pulse, 14 ns only" in lr.verdict(1e-7, level | cosines)[1]
+
+
+def test_reference_has_to_match(soccfg, tmp_path, capsys):
+    exp, ref, _ = measure(tmp_path, soccfg, LineBench(), seed=33, save=True, out_gain=8000)
+    assert (ref["out_gain"], ref["out_ch"], ref["out_nqz"]) == (8000, 1, 1)
+    bench = LineBench(loss=0.25)
+    with pytest.raises(
+        ValueError, match="another out_gain .8000, here 30000.: another compression"
+    ):
+        measure(tmp_path, soccfg, bench, reference=exp.fname)
+    assert bench.run is None  # refused before anything was played
+    with pytest.raises(ValueError, match="another out_nqz"):
+        measure(tmp_path, soccfg, bench, reference=exp.fname, out_gain=8000, out_nqz=2)
+
+    chain, d, _ = measure(tmp_path, soccfg, bench, reference=exp.fname, out_gain=8000, out_ch=2)
+    chain.display(chain.data)
+    assert "NOTE: reference from output 1, this run from output 2" in capsys.readouterr().out
+    old = {k: v for k, v in ref.items() if k not in ("out_gain", "out_ch", "out_nqz")}
+    remarks = lr.check_reference(d, old)
+    assert len(remarks) == 3 and "the reference file does not say its out_gain" in remarks[0]
+
+
+def test_level_and_scale_of_the_adc(files, soccfg, tmp_path, capsys):
+    measure(tmp_path, soccfg, LineBench(loss=1.0), seed=34)
+    out = capsys.readouterr().out
+    assert "ADC level -6.8 dBFS" in out and "WARNING" not in out
+    noise = float(out.split("\nnoise ")[1].split(" dBFS/Hz")[0])
+    assert noise == pytest.approx(-149, abs=1.5)
 
 
 def test_errors_per_gate_match_the_study():

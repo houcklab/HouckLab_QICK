@@ -17,7 +17,7 @@ Recipe: `R.line_response(...)` (`qicklab.runs.recipes`, `help(R.line_response)`)
 | `records` | `256` | 1 | runs of the long pulse, 7 pulses each | rounded up to a multiple of 4 |
 | `read_blocks` | `10` | 1 | blocks of 16000 accumulated reads, four or more |  |
 | `gate_time_us` | `0.02` | us | length of the gate pulse | rounded to whole tProc cycles; the error is quoted for it |
-| `reference` | `None` | text | h5 file of the run through a short cable | None: the loop is judged alone |
+| `reference` | `None` | text | h5 file of the run through a short cable | None: the loop is judged alone; same out_freq, out_gain, out_nqz and gate_time_us |
 
 <!-- params:end -->
 
@@ -61,7 +61,9 @@ level   out_ch  ___/\____________________   raised cosine of the gate length, al
 - **Phases.** Each pulse is played in four quarter turns. What does not follow the drive (offset of the readout,
   clock lines) averages out, and the size of eps gets the right sign and phase against the generator's envelope
   I + iQ.
-- The first capture (3.3 us) finds the arrival of the pulse and prints the ADC level.
+- The first capture (3.3 us) finds the arrival of the pulse and prints the ADC level. Its silent end gives the
+  noise density, which checks the scale of that level: published are about -150 dBFS/Hz. The program warns
+  when it is more than 6 dB off ([output_noise](output_noise.md#adc-noise-and-how-many-records)).
 - A shaped pulse of a given gain has half the amplitude of a constant tone of that gain. Gain 32767 is 6 dB below the
   full scale of the converter. The gain series of [output_noise](output_noise.md) uses a constant tone, gives the
   amplitude only and includes the ADC. This step gives the pulse, its phase, and separates the ADC.
@@ -83,7 +85,12 @@ PLAN = [R.line_response(out_ch=1, reference="<folder>/LineResponse_..._data.h5")
    the ADC so that the two ADC levels **differ by 6 to 10 dB**. Only then can the level part tell the output from the
    ADC. If the chain itself loses that much, leave the ADC attenuator as it is.
 4. Read the verdict at the end of the printout. It is given for the chain (against the reference) and for the whole
-   loop (this file alone).
+   loop (this file alone). It counts tails and echoes, and size and phase at `out_gain`, and says what it does
+   not cover. If compression or phase shift at that gain are outside the limits it says NOT GOOD ENOUGH with the gain
+   that would do, or NO VERDICT as long as output and ADC are not told apart.
+5. The reference must be taken with the same carrier, gate length, `out_gain` and Nyquist zone: the program refuses
+   the file otherwise, before it plays anything. Another output channel gives a note. Files from before these settings
+   were stored (`out_gain`, `out_nqz`, `out_ch`) are compared with a note that says what to check by hand.
 
 Each file is also analyzed by itself, and both files can be analyzed again without the board:
 
@@ -135,6 +142,9 @@ Raw data: `records` (block of phases, run, pulse, sample; complex64) with `phase
 | `level_out_*` | compression (dB), phase (degrees) and errors against gain, at the peak of the pulse |
 | `level_out_separated` | 1: output alone. 0: output and ADC together, an upper limit unless the two cancel |
 | `level_usable_gain` | highest gain within the limits, for the three-parameter pulse and the two-cosine pulse; 0: none |
+| `level_out_play_*` | the same at `out_gain`; `_suits`: within the limits of the two pulses (1 or 0) |
+| `chain_good`, `loop_good` | verdict: 2 as it is, 1 with a condition (1e-5 only, or two-cosine pulse only), 0 not, NaN none |
+| `out_gain`, `out_ch`, `out_nqz`, `out_mhz`, `gate_ns` | settings a later run compares with this one |
 
 The printout gives the correction in the form of `find_tail` in the one-qubit study: a list of (T in ns, complex area)
 for envelope -> envelope + (area/T) exp(-s/T) convolved with it. **Two things to know when it is used:**
@@ -181,7 +191,7 @@ for envelope -> envelope + (area/T) exp(-s/T) convolved with it. **Two things to
 | Averaging noise of the ADC | -149 dBFS/Hz (DS926) is about -65 dBFS per sample; -68 to -77 dB after 256 records (table below) | not the limit |
 | Ringing of the decimation filter | -27 dB at 5 ns, -43 dB at 20 ns after an edge (public coefficients), zero after 24 ns | divides out, or symmetric |
 | Nonlinearity of the ADC | third harmonic -68 to -69 dBc (DS926), a compression of about 0.01 dB at full scale | the plateau and the edges see different compression: below -80 dB in the simulation |
-| Compression of the output, if the reference has less | 0.2 dB at the peak leaves -65 dB | take both files at the same `out_gain` |
+| Compression of the output, if the reference has less | 0.2 dB at the peak leaves -65 dB | both files at the same `out_gain`, else refused |
 | Reflections of the reference | -40 dB for two 20 dB connectors | attenuators at both ends of a short cable. **This is the real limit** |
 | Clock lines, offset of the readout | not known here | quarter turns of the phase, offset subtracted |
 | Crosstalk DAC to ADC on the board | -70 dBc between channels (DS926, converter alone), more with a lossy chain | fitted as a leak. With 20 dB of loss it is -50 dB of the signal |
@@ -245,7 +255,8 @@ records, both parts came back every time. The deviations divided by the quoted e
 
 - Tails and echoes below 3 ns merge with the smooth slope of the band. Their error per gate after tuning is negligible.
   Tails of 3 and 5 ns come back as such in the simulation (256 records).
-- The verdict on the gate counts tails and echoes. Slope, curvature and level are printed next to it, not added.
+- The verdict on the gate counts tails, echoes, and size and phase at `out_gain`. Slope and curvature are printed next
+  to it, not added.
 - A clean result is a statement about pulses of low duty cycle: 130 ns every 0.6 us and 20 ns every 0.4 us. Slow
   heating of an amplifier or attenuator is not in it.
 - The limits on compression are for gates of 14 ns. At 20 ns the three-parameter pulse tolerates more.

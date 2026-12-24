@@ -10,6 +10,7 @@ import numpy as np
 from qick import AveragerProgram
 
 from qicklab.analysis import line_response as lr
+from qicklab.analysis import phase_noise as pn
 from qicklab.core.config import check_gain
 from qicklab.core.experiment import ExperimentClass
 from qicklab.core.limits import check_program
@@ -21,6 +22,7 @@ BEFORE_US = 0.045  # ADC on before the pulse: the decimation filter rings for 24
 AFTER_US = 0.06  # ADC on after a gate pulse
 REST_US = 0.23  # between two gate pulses, so that tails of the last one are gone
 LEAD_PERIODS = 16  # sample periods common to tProc and readout before each repetition (0.26 us)
+QUIET_US = 0.5  # after the arrival of the long pulse: it and its tail are over
 MIN_CONTRAST = 8.0  # peak over median magnitude of the first capture that counts as a pulse
 
 
@@ -99,6 +101,14 @@ class LineResponse(ExperimentClass):
         ref = None if cfg["reference"] is None else _read_file(cfg["reference"])
 
         gen, ro = self.soccfg["gens"][cfg["out_ch"]], self.soccfg["readouts"][cfg["ro_chs"][0]]
+        gate_cycles = max(3, round(cfg["gate_time_us"] * gen["f_fabric"]))
+        gate_us = gate_cycles / gen["f_fabric"]
+        realized = {"gen_ch": cfg["out_ch"], "ro_ch": cfg["ro_chs"][0]}
+        same = {k: cfg[k] for k in ("out_ch", "out_nqz", "out_gain")}
+        same |= {"dt_us": 1 / ro["f_output"], "gate_ns": 1e3 * gate_us}
+        same["out_mhz"] = self.soccfg.adcfreq(cfg["out_freq"], **realized)
+        if ref is not None:
+            lr.check_reference(same, ref)  # before anything is measured
         f_time = self.soccfg["tprocs"][0]["f_time"]
         ratio = Fraction(f_time / ro["f_output"]).limit_denominator(64)
         self.period = ratio.numerator  # also the number of delays that interleave the samples
@@ -108,7 +118,7 @@ class LineResponse(ExperimentClass):
         long_pulse = lr.flat_top(EDGE_CYCLES * per_cycle, FLAT_CYCLES * per_cycle)
         first = self._train(long_pulse, [(0, 0.0, cfg["out_gain"])], RECORD_SAMPLES, 0, 0.0)
         z, _ = self._decimated(first, 1)
-        latency = self._find(np.abs(z[0, 0]), ro) - 0.5 * EDGE_CYCLES / gen["f_fabric"]
+        latency = self._find(z[0, 0], ro) - 0.5 * EDGE_CYCLES / gen["f_fabric"]
 
         n = -(-int(cfg["records"]) // 4)
         records, phases = [], []
@@ -117,30 +127,25 @@ class LineResponse(ExperimentClass):
                 (k, 90.0 * ((k + block) % 4), int(cfg["out_gain"])) for k in range(self.period)
             ]
             train = self._train(long_pulse, shots, RECORD_SAMPLES // self.period, 0.1, latency)
-            z, prog = self._decimated(train, n)
+            z, _ = self._decimated(train, n)
             records.append(z)
             phases.append([s[1] for s in shots])
         seconds = time.monotonic() - t0
 
-        gate_cycles = max(3, round(cfg["gate_time_us"] * gen["f_fabric"]))
         gate_pulse = lr.raised_cosine(gate_cycles * per_cycle)
-        gate_us = gate_cycles / gen["f_fabric"]
         samples = int(np.ceil((BEFORE_US + gate_us + AFTER_US) * ro["f_output"]))
         shots = [(0, phase, g) for g in gains for phase in (0.0, 180.0)]
         level = self._train(gate_pulse, shots, samples, REST_US, latency)
         reads = self._accumulated(level, int(cfg["read_blocks"]))
 
-        data = {
+        data = same | {
             "records": np.array(records, dtype=np.complex64),
             "phase_deg": np.array(phases),
-            "dt_us": 1 / ro["f_output"],
             "tproc_cycle_us": 1 / f_time,
-            "out_mhz": prog.freq_mhz,
             "latency_us": latency,
             "long_envelope": long_pulse,
             "gate_envelope": gate_pulse,
             "envelope_dt_us": 1 / gen["fs"],
-            "gate_ns": 1e3 * gate_us,
             "level_reads": reads,
             "level_gain": np.array(gains),
             "level_window_us": samples / ro["f_output"],
@@ -200,8 +205,9 @@ class LineResponse(ExperimentClass):
         return np.array(out)
 
     @staticmethod
-    def _find(size, ro):
-        """Arrival of the middle of the rising edge after the trigger, us."""
+    def _find(z, ro):
+        """Arrival of the middle of the rising edge after the trigger, us; checks the level."""
+        size = np.abs(z)
         peak = np.max(size)
         level = float(lr.amp_db(peak / lr.ADC_FULL_SCALE))
         if peak < MIN_CONTRAST * np.median(size):
@@ -213,15 +219,24 @@ class LineResponse(ExperimentClass):
             print("  WARNING: above -3 dBFS the ADC may clip: add attenuation and start again")
         elif level < -25:
             print("  WARNING: weak signal: remove attenuation")
+        quiet = z[int((at + QUIET_US) * ro["f_output"]) :]  # the output is silent here
+        if len(quiet) >= 256:
+            noise = pn.noise_dbfs(quiet, 1 / ro["f_output"])
+            print(f"noise {noise:.1f} dBFS/Hz (published: about {pn.ADC_NOISE_DBFS:.0f})")
+            if text := pn.scale_warning(noise):
+                print("  " + text)
         return at
 
     def display(self, data=None, plotDisp=False, figNum=1, **kwargs):
         d = (self.data if data is None else data)["data"]
         r = self.results = lr.analyze(d, self.reference)
+        for text in r["remarks"]:
+            print(f"NOTE: {text}")
         fig, axes = plt.subplots(1, 3, figsize=(15, 4.5), num=figNum, clear=True)
         if r["ok"]:
             self._show_tail(d, r, axes[0])
             self._show_level(d, r, axes[1:])
+            _print_verdict(r)
         else:
             print("no usable pulse: check the wiring, the output channel and the attenuation.")
             print("No result.")
@@ -262,12 +277,14 @@ class LineResponse(ExperimentClass):
             for part_key in ("kind", "lag_ns", "limit"):
                 values = [p[part_key] for p in res["places"]]
                 d[f"{key}_limit_{part_key}"] = np.array(values)
+            if key != "reference":
+                good, _ = lr.verdict(res["r_most"], r["level"])
+                d[f"{key}_good"] = np.nan if good is None else good
         ax.axhline(-55, color="gray", ls="--")
         ax.axvspan(*lr.SETTLED, color="0.93", zorder=0)
         ax.set(xlim=(-10, 200), ylim=(-110, 5))
         ax.set(xlabel="Time after the falling edge (ns)", ylabel="Response (dB of the pulse)")
         ax.legend(fontsize=7)
-        _print_verdict(r)
 
     def save_data(self, data=None):
         """The raw records once, as complex64; everything else as usual."""
@@ -352,18 +369,19 @@ def _print_verdict(r):
         f"{lag} ns {kind} {lr.allowed_db(kind, lag, gate, 1e-6):.0f} dB"
         for kind, lag in (("tail", 10), ("echo", 20))
     )
-    print(f"--- {gate:.1f} ns gate, tails and echoes (1e-6 allows: {limits}) ---")
+    level = r["level"]
+    print(f"--- {gate:.1f} ns gate at gain {level['play_gain']:.0f} (1e-6 allows: {limits}) ---")
     for key, name in (("chain", "chain"), ("loop", "whole loop")):
         if r[key] is None:
             continue
         most = r[key]["r_most"]
-        if most < 1e-6:
-            text = "GOOD ENOUGH as it is"
-        elif most < 1e-5:
-            text = "good enough for 1e-5 per gate, not for 1e-6"
-        else:
-            text = "NOT GOOD ENOUGH: predistort, or remove the cause"
-        print(f"  {name}: {text} (below {most:.1g} per pulse)")
+        print(
+            f"  {name}: {lr.verdict(most, level)[1]} (tails and echoes below {most:.1g} per pulse)"
+        )
+    print(
+        f"  covers tails and echoes up to {lr.LATEST_ECHO_NS:.0f} ns, size and phase at this gain; "
+        "not later echoes, heating in long sequences, or the line inside the refrigerator"
+    )
     source = r["chain"] or r["loop"]
     tails, echoes = lr.predistortion(source["parts"])
     if tails:
