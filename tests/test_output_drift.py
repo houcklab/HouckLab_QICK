@@ -229,7 +229,7 @@ def test_no_drift_gives_a_limit(tmp_path, monkeypatch, capsys):
     assert fit["ok"] and not fit["walk_seen"]
     assert drift.largest_change(fit, DAY) < 1e-4  # 0.01 % over the day is excluded
     out = capsys.readouterr().out
-    assert out.count("stays below: 0.01 %, 0.02 %, 0.03 %, 0.1 %") == 2  # 1 h and 24 h
+    assert out.count("stays below: 0.01 %, 0.02 %, 0.04 %, 0.1 %") == 2  # 1 h and 24 h
     assert "one-qubit pulse" in out and "WARNING" not in out
     r = exp.results[0]
     assert r["fit"]["white"] == pytest.approx(r["shot"], rel=0.25)  # ADC drift does not leak in
@@ -238,7 +238,7 @@ def test_no_drift_gives_a_limit(tmp_path, monkeypatch, capsys):
 
 @pytest.mark.parametrize("change", [{"swing": {2: 3.5e-4}}, {"jumps": {2: 3e-4}}])
 def test_a_change_the_model_does_not_know_fails(tmp_path, monkeypatch, capsys, change):
-    """A daily swing of +-0.035 % and new values of 0.03 % rms: both beyond 0.03 %."""
+    """A daily swing of +-0.035 % and new values of 0.03 % rms: both beyond 0.04 %."""
     exp, _ = run(tmp_path, monkeypatch, change, interval_s=60.0, out_freqs=[50.0])
     exp.display(exp.data)
     out = capsys.readouterr().out
@@ -246,7 +246,7 @@ def test_a_change_the_model_does_not_know_fails(tmp_path, monkeypatch, capsys, c
     day = r["changes"][1]
     assert day["model"] < 3e-4 < 6.5e-4 < day["seen"] == day["most"]  # slope and walk alone pass it
     verdict = out.split("within 24 h")[1].split("stays below: ")[1].split("\n")[0]
-    assert "0.03 %" not in verdict.replace("none of 0.01, 0.02, 0.03, 0.1 %", "none")
+    assert "0.04 %" not in verdict.replace("none of 0.01, 0.02, 0.04, 0.1 %", "none")
     assert "symmetric coupler" in out and "50.000 MHz" in out
 
 

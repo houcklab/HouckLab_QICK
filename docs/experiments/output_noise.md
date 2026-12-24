@@ -52,6 +52,8 @@ multiplied by 4 sin^2(pi f tau), with tau the analog delay between the two conve
 - A short loop settles offsets from about 1/(6 tau) (48 MHz for 3.5 ns) to 5/(6 tau) (240 MHz):
   there shared noise appears at full strength or more. This is the range that drives leakage.
 - A loop delay between 2 and 3.9 ns has no null from 90 to 210 MHz. 5 ns has one at 200 MHz.
+- `far_detuning=-150` reaches 260 MHz, where the study also asks for discrete tones (multiples of the
+  245.76 MHz reference). The loop must then have no null there: less than 3.8 ns.
 - A 10 m cable brings 3 to 17 MHz within reach, a 100 m cable 0.3 to 1.7 MHz. 100 m of good
   low-loss cable costs about 20 dB at 2 GHz (catalog value for LMR-400), which the ADC noise then
   shows in full.

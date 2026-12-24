@@ -16,10 +16,10 @@ LEAD_US = 0.5  # tone on before and after the ADC window
 GAP_US = 1.0  # between two outputs: the next one starts on a silent line
 MAX_FAILED = 5  # points lost in a row before the run stops
 ROW_KEYS = ("t_s", "z", "rel_err")  # appended to the file point by point
-NEEDS = (1e-4, 2e-4, 3e-4, 1e-3)  # amplitude drifts of interest: 0.01, 0.02, 0.03 and 0.1 %
+NEEDS = (1e-4, 2e-4, 4e-4, 1e-3)  # amplitude drifts of interest: 0.01, 0.02, 0.04 and 0.1 %
 QUESTIONS = {  # baseband output?
     True: "is a flux pulse steady enough for the symmetric coupler (gates-2q: 0.02 % costs 1e-5, "
-    "above 0.03 % the coupler loses its lead)?",
+    "above 0.04 % another coupler is better)?",
     False: "how long is the amplitude of a one-qubit pulse good (gates-1q: 0.1 % costs 1e-6)?",
 }
 
@@ -256,7 +256,7 @@ class OutputDrift(ExperimentClass):
                 print(f"    not judged: at {r['level_dbfs']:.1f} dBFS the ADC hides drift")
             elif amp:
                 below = [f"{100 * x:g} %" for x in NEEDS if most < 100 * x]
-                print(f"    stays below: {', '.join(below) or 'none of 0.01, 0.02, 0.03, 0.1 %'}")
+                print(f"    stays below: {', '.join(below) or 'none of 0.01, 0.02, 0.04, 0.1 %'}")
 
     def save_data(self, data=None):
         """Write the results next to the points, which are in the file since they were taken."""

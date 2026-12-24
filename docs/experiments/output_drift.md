@@ -30,8 +30,8 @@ qubit. The log of a voltmeter or power meter can be compared afterwards.
 (gates-2q, provisional) gives two numbers for a baseband pulse through one symmetric coupler:
 
 - 0.02 % is the height error that costs 1e-5 per gate (section 4.8, table of tolerances).
-- 0.03 % is the drift at which that coupler loses its lead over the alternatives (crossing in
-  sections 2 and 4.6, repeated in section 7 item 2).
+- 0.04 to 0.05 % is the drift at which that coupler loses its lead over the alternatives (sections 2 and
+  7 item 2 at commit 840d0ab; it was 0.03 % in an earlier version).
 
 The measurement has to resolve 0.01 %, below both. The one-qubit study (gates-1q, sections 5 and 9)
 asks for the amplitude drift over a day: 0.1 % costs 1e-6 per gate, 0.3 % costs 1e-5.
@@ -164,7 +164,7 @@ The PNG shows ratio and phase against time and their Allan deviation.
    swing, a step or a new value at every point count in full. The range that shot noise alone
    gives on average is taken out in quadrature, what remains of the scatter counts as change.
    **Model**: sqrt((slope T)^2 + walk^2 T) with both at their 95 % limits, for a drift too slow to be seen
-   yet. The larger one is compared with 0.01, 0.02, 0.03 and 0.1 %. It describes this run: another day
+   yet. The larger one is compared with 0.01, 0.02, 0.04 and 0.1 %. It describes this run: another day
    can be worse.
 5. Allan deviation of averages over tau, 68 % interval from the chi-square distribution with the
    smaller of the two published degrees of freedom (NIST SP 1065). White noise falls as
@@ -190,7 +190,7 @@ Simulated series with no drift, one point per minute, shot noise 0.00012 % (medi
 | | 24 h | 0.0003 % per day | 0.0005 % | 0.007 % | 0.007 % | below 0.01 % |
 | 0.003 % | 1 h | 0.09 % per day | 0.007 % | 0.013 % | 0.013 % | below 0.02 % |
 | | 4 h | 0.011 % per day | 0.003 % | 0.017 % | 0.017 % | below 0.02 % |
-| | 24 h | 0.0008 % per day | 0.0012 % | 0.020 % | 0.020 % | below 0.03 % |
+| | 24 h | 0.0008 % per day | 0.0012 % | 0.020 % | 0.020 % | below 0.04 % |
 
 The first block is the ADC limit, the others are examples of bench scatter. On a real bench,
 expect passive parts to set the floor: **to show 0.01 % over a day the scatter of a point has to stay
@@ -201,7 +201,7 @@ Tested on the emulator (`tests/test_output_drift.py`): a slope of 0.05 % per day
 per root day on the output, with the ADC gain moving by more than 0.4 %. Over 20 runs the slope pulls
 have mean -0.1 and standard deviation 0.9, and the walk comes back within 6 %. With no drift the output
 passes 0.01 % for one hour and one day. A daily swing of +-0.035 % and a new value of 0.03 % rms at every
-point, both of which slope and walk alone would pass, fail at 0.03 %. Over 300 synthetic series the limit
+point, both of which slope and walk alone would pass, fail at 0.04 %. Over 300 synthetic series the limit
 on the walk holds in 92 % of cases instead of the nominal 95 %.
 
 ## Firmware limits
