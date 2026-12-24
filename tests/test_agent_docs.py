@@ -11,6 +11,8 @@ quick-start snippet is executed as a dry run.
 """
 
 import ast
+import dataclasses
+import importlib
 import re
 from pathlib import Path
 
@@ -161,6 +163,11 @@ def test_readme_quick_start_dry_run(monkeypatch, tmp_path):
     monkeypatch.setattr(context_module, "makeProxy", refuse)
     monkeypatch.setattr(pyvisa, "ResourceManager", refuse)
     monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
+    # the snippet imports a live session, whose data_root is on the lab share: a folder here instead
+    (name,) = {n.module for n in tree.body if getattr(n, "module", "").startswith("runners.")}
+    runner = importlib.import_module(name)
+    device = dataclasses.replace(runner.SESSION.device, data_root=(tmp_path / "data").as_posix())
+    monkeypatch.setattr(runner, "SESSION", dataclasses.replace(runner.SESSION, device=device))
     scope = {}
     exec(compile(tree, "README.md", "exec"), scope)
     report = scope["report"]
