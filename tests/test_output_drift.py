@@ -9,6 +9,7 @@ from qicklab.core import fakes
 from qicklab.experiments import output_drift
 from qicklab.experiments.output_drift import OutputDrift
 from tests.sim.device import SimSoc
+from tests.test_output_noise import FULL_SCALE
 
 DAY = 86400.0
 
@@ -30,12 +31,19 @@ class Clock:
 
 
 class DriftingOutputs:
-    """Outputs with a relative slope (1/s) and random walk (1/sqrt s) each, ADCs with a common one."""
+    """Outputs with a relative slope (1/s) and random walk (1/sqrt s) each, ADCs with a common one.
 
-    def __init__(self, clock, slope=None, walk=None, adc_noise=10**-14.9, seed=0):
+    swing: amplitude of a daily oscillation; jumps: rms of a new value at every point; both by
+    generator. The readout adds its frequency (tProc v1) and shows the complex conjugate.
+    """
+
+    def __init__(self, clock, slope=None, walk=None, swing=None, jumps=None, loss=0.5,
+                 adc_noise=10**-14.9, seed=0):  # fmt: skip
         self.clock, self.slope, self.walk = clock, slope or {}, walk or {}
+        self.swing, self.jumps, self.loss = swing or {}, jumps or {}, loss
         self.adc_noise, self.rng = adc_noise, np.random.default_rng(seed)
         self.t0, self.last, self.walked, self.adc_gain = clock.now, clock.now, {}, 0.0
+        self.jumped = {}
 
     def _advance(self):
         dt = self.clock.now - self.last
@@ -43,6 +51,7 @@ class DriftingOutputs:
             self.last = self.clock.now
             for g, w in self.walk.items():
                 self.walked[g] = self.walked.get(g, 0.0) + w * np.sqrt(dt) * self.rng.normal()
+            self.jumped = {g: j * self.rng.normal() for g, j in self.jumps.items()}
             self.adc_gain += 1e-4 * np.sqrt(dt / 60) * self.rng.normal()
 
     def shots(self, block, rng):
@@ -55,11 +64,13 @@ class DriftingOutputs:
             assert len(on) == 1, "one tone has to cover the window and no other one"
             assert not [p for p in block.pulses if p is not on[0] and _overlap(p, r)]
             g = on[0].gen
-            amp = 1 + self.slope.get(g, 0.0) * t + self.walked.get(g, 0.0)
-            noise = np.sqrt(self.adc_noise * 32767**2 / (r.length_us * 1e-6) / 2)
-            z[:, i] = 0.5 * on[0].gain * amp * (1 + slow) * np.exp(1j * (0.3 * g + 0.1 * r.ro))
+            amp = 1 + self.slope.get(g, 0.0) * t + self.walked.get(g, 0.0) + self.jumped.get(g, 0.0)
+            amp += self.swing.get(g, 0.0) * np.sin(2 * np.pi * t / DAY + 0.7)
+            noise = np.sqrt(self.adc_noise * FULL_SCALE**2 / (r.length_us * 1e-6) / 2)
+            size = self.loss * on[0].gain / 32767 * FULL_SCALE * amp * (1 + slow)
+            z[:, i] = size * np.exp(1j * (0.3 * g + 0.1 * r.ro))
             z[:, i] += noise * (rng.normal(size=block.n) + 1j * rng.normal(size=block.n))
-        return z
+        return z.conj()
 
 
 def _overlap(p, r):
@@ -168,6 +179,24 @@ def test_window_rms_removes_the_white_floor():
     assert drift.window_rms(t, y, 5000.0, white=3e-4) == pytest.approx(2e-4, rel=0.1)
 
 
+def test_seen_change_needs_no_model():
+    rng = np.random.default_rng(6)
+    t, shot = np.arange(1441) * 60.0, 1e-5
+    noise = shot * rng.normal(size=len(t))
+    shapes = {
+        "swing": (3e-4 * np.sin(2 * np.pi * t / DAY + 1), 6e-4),
+        "step": (np.where(t > 0.97 * DAY, 4e-4, 0.0), 4e-4),
+        "nothing": (0 * t, 0.0),
+    }
+    for y, truth in shapes.values():
+        seen = drift.seen_change(t, y + noise, DAY, shot)
+        assert truth - shot < seen < truth + 7 * shot  # errs to the high side
+    swing = shapes["swing"][0] + noise  # within an hour only the steepest part of it
+    assert drift.seen_change(t, swing, 3600.0, shot) == pytest.approx(1.2e-4, abs=4 * shot)
+    jumps = 3e-4 * rng.normal(size=len(t))  # scatter that the shot noise does not explain
+    assert drift.seen_change(t, jumps + noise, DAY, shot) > 5 * 3e-4
+
+
 # compiled program --------------------------------------------------------------------------------------
 
 
@@ -181,7 +210,8 @@ def test_known_slope_and_walk_come_back(tmp_path, monkeypatch):
         r = amplitude(exp)
         pulls.append((r["fit"]["slope"] - slope) / r["fit"]["slope_err"])
         walks.append(r["fit"]["walk"])
-        assert np.ptp(np.abs(exp.data["data"]["z"][:, 0, 1, 0])) > 0.004 * 15000
+        size = np.abs(exp.data["data"]["z"][:, 0, 1, 0])
+        assert np.ptp(size) > 0.004 * np.mean(size)
     print(
         f"slope pull mean {np.mean(pulls):.2f} std {np.std(pulls):.2f}; walk {np.mean(walks):.2e}"
     )
@@ -199,9 +229,35 @@ def test_no_drift_gives_a_limit(tmp_path, monkeypatch, capsys):
     assert fit["ok"] and not fit["walk_seen"]
     assert drift.largest_change(fit, DAY) < 1e-4  # 0.01 % over the day is excluded
     out = capsys.readouterr().out
-    assert "stays below: 0.01 %, 0.02 %, 0.03 %" in out
+    assert out.count("stays below: 0.01 %, 0.02 %, 0.03 %, 0.1 %") == 2  # 1 h and 24 h
+    assert "one-qubit pulse" in out and "WARNING" not in out
     r = exp.results[0]
     assert r["fit"]["white"] == pytest.approx(r["shot"], rel=0.25)  # ADC drift does not leak in
+    assert exp.data["data"]["change_most"][0, 1] < 1e-5
+
+
+@pytest.mark.parametrize("change", [{"swing": {2: 3.5e-4}}, {"jumps": {2: 3e-4}}])
+def test_a_change_the_model_does_not_know_fails(tmp_path, monkeypatch, capsys, change):
+    """A daily swing of +-0.035 % and new values of 0.03 % rms: both beyond 0.03 %."""
+    exp, _ = run(tmp_path, monkeypatch, change, interval_s=60.0, out_freqs=[50.0])
+    exp.display(exp.data)
+    out = capsys.readouterr().out
+    r = exp.results[0]
+    day = r["changes"][1]
+    assert day["model"] < 3e-4 < 6.5e-4 < day["seen"] == day["most"]  # slope and walk alone pass it
+    verdict = out.split("within 24 h")[1].split("stays below: ")[1].split("\n")[0]
+    assert "0.03 %" not in verdict.replace("none of 0.01, 0.02, 0.03, 0.1 %", "none")
+    assert "symmetric coupler" in out and "50.000 MHz" in out
+
+
+def test_levels_use_the_adc_scale(tmp_path, monkeypatch, capsys):
+    """A tone near full scale is not judged: a compressing ADC hides drift."""
+    exp, _ = run(tmp_path, monkeypatch, {"loss": 0.8}, duration_s=3600.0, interval_s=60.0)
+    exp.display(exp.data)
+    out = capsys.readouterr().out
+    assert "output 2: ADC level -2.7, -2.7 dBFS" in out and "above -3 dBFS" in out
+    assert "not judged: at -2.7 dBFS" in out and "stays below" not in out
+    assert "noise of a read -149" in out
 
 
 def test_a_reference_that_drifts_shows_in_the_control(tmp_path, monkeypatch):

@@ -33,9 +33,11 @@ qubit. The log of a voltmeter or power meter can be compared afterwards.
 - 0.03 % is the drift at which that coupler loses its lead over the alternatives (crossing in
   sections 2 and 4.6, repeated in section 7 item 2).
 
-The measurement has to resolve 0.01 %, below both. The one-qubit study (gates-1q, section 9)
-asks for the amplitude drift over a day. There a relative error e costs (e pi/2)^2/6 on one pi/2 pulse
-taken alone: 0.16 % for 1e-6.
+The measurement has to resolve 0.01 %, below both. The one-qubit study (gates-1q, sections 5 and 9)
+asks for the amplitude drift over a day: 0.1 % costs 1e-6 per gate, 0.3 % costs 1e-5.
+
+These are two questions, for two outputs: the drive output at the qubit frequency, and a flux output
+with a tone of 30 to 100 MHz. The printout names the frequency and the question it answers.
 
 **What the ratio cannot see.** The step measures output / reference within a fraction of a
 millisecond. A drift of the ADC, of the splitter or of anything else both signals share cancels. So does a
@@ -69,11 +71,16 @@ PLAN = [R.output_drift(out_ch=2, ref_chs=(5, 6), duration_s=3600, interval_s=10)
 ```
 
 1. Connect all outputs to one combiner, put the attenuation **after** the combiner, then the
-   ADC. Start with 20 dB and take it out until each output reads -10 to -6 dBFS.
+   ADC. Start with 20 dB and take it out until each output reads -10 to -6 dBFS. Above -3 dBFS the
+   ADC compresses and hides drift: the program warns and gives no verdict. The scale of the level comes
+   from the public HDL. The program checks it with the scatter of the shots, which has to be near the ADC
+   noise of -150 dBFS/Hz. The tone's own noise is in that number, so the cleaner check is the
+   silent capture of [output_noise](output_noise.md#adc-noise-and-how-many-records): run that step first.
 2. Use two references. The program then also prints their ratio (`control`): what the method shows for
    two outputs nobody suspects. A drift of the output counts only if it is larger.
 3. Run for an hour first, then for a day. Ctrl-C ends the run and analyzes what is there.
-4. Use the bench session, `python -m runners.bench --data <folder> --step drift_hour`
+4. Use the bench session, `python -m runners.bench --data <folder> --step drift_hour`, then `drift_day`,
+   and `drift_hour_baseband`, `drift_day_baseband` for a flux output
    ([output_noise](output_noise.md#how-to-run)).
 5. Swap the cables of output and reference at the combiner and repeat. A drift that stays with
    the cable is not a drift of the output.
@@ -135,12 +142,16 @@ keeps everything up to the last point. The config is written before the first on
 | `fit_pair` | which quantity and pair each `fit_*` entry belongs to |
 | `fit_ok`, `fit_slope`, `fit_slope_err`, `fit_slope_upper` | 1/s for amplitude, rad/s for phase |
 | `fit_white`, `fit_walk`, `fit_walk_upper` | scatter of a point; random walk after one second |
+| `change_most` | **largest change of the output within 1 h and 24 h (columns) that this run allows**, the larger one of the next two |
+| `change_seen`, `change_model` | largest change between two points, no model; 95 % limit of slope and walk |
+| `change_rms`, `change_fitted` | rms within such a time, shot noise removed; slope and walk as fitted |
 
 The PNG shows ratio and phase against time and their Allan deviation.
 
 ## Analysis
 
-1. y(t) = ln|z_out / z_ref|, averaged over the readouts (1e-4 is 0.01 %), and the phase difference.
+1. y(t) = ln|z_out / z_ref|, averaged over the readouts (1e-4 is 0.01 %), and the phase difference (with the
+   sign of the readout: tProc v1 shows the negative one).
 2. Model: y = offset + slope t + k temperature + random walk + white noise. The fit works on
    the differences of neighboring points, whose covariance is known for both noises, and
    maximizes the restricted likelihood. The error of the slope thus contains the random walk: a
@@ -148,48 +159,59 @@ The PNG shows ratio and phase against time and their Allan deviation.
    points do no harm.
 3. A slope counts above 2 standard errors and a walk above the 95 % likelihood threshold. Otherwise the
    printed number is the 95 % limit.
-4. "Change after T": sqrt((slope T)^2 + walk^2 T), once with what was seen and once with both at their
-   limits. The second is compared with 0.01, 0.02 and 0.03 %. It is printed only for times the run
-   covers.
+4. The change within a time T (1 h and 24 h, if the run covers them) is the larger one of two numbers.
+   **Seen**: the largest difference between two points at most T apart. It needs no model, so a daily
+   swing, a step or a new value at every point count in full. The range that shot noise alone
+   gives on average is taken out in quadrature, what remains of the scatter counts as change.
+   **Model**: sqrt((slope T)^2 + walk^2 T) with both at their 95 % limits, for a drift too slow to be seen
+   yet. The larger one is compared with 0.01, 0.02, 0.03 and 0.1 %. It describes this run: another day
+   can be worse.
 5. Allan deviation of averages over tau, 68 % interval from the chi-square distribution with the
    smaller of the two published degrees of freedom (NIST SP 1065). White noise falls as
    tau^-1/2, a random walk rises as tau^1/2. `window_rms` gives the rms inside windows of a given
-   length, white noise removed.
+   length, shot noise removed.
 6. The scatter of a point is compared with the part expected from shot noise. If it is much larger, connectors,
-   vibration or interference set the limit, not the ADC.
+   vibration or interference set the limit, not the ADC. The verdict counts that scatter against the
+   output, because the run cannot tell them apart. The `control` pair shows how much of it is the bench.
 
 ## Precision against run time
 
 The ADC is not the limit. At -6 dBFS and -149 dBFS/Hz one 10 us read has 1.6e-5 of noise, and
 200 reads of two outputs leave 1.6e-6 per point on one readout, 1.1e-6 on two (0.0001 %).
 
-Simulated series with no drift, one point per minute, 95 % limits (median of 40):
+Simulated series with no drift, one point per minute, shot noise 0.00012 % (median of 40):
 
-| Scatter of a point | Run | Limit on the slope | Limit on the change over the run |
-|---|---|---|---|
-| 0.00012 % | 1 h | 0.004 % per day | 0.0003 % |
-| | 24 h | below 0.0001 % per day | 0.0001 % |
-| 0.001 % | 1 h | 0.03 % per day | 0.002 % |
-| | 4 h | 0.004 % per day | 0.001 % |
-| | 24 h | 0.0003 % per day | 0.0005 % |
-| 0.003 % | 1 h | 0.09 % per day | 0.006 % |
-| | 4 h | 0.012 % per day | 0.004 % |
-| | 24 h | 0.0008 % per day | 0.0014 % |
+| Scatter of a point | Run | Limit on the slope | Model limit on the change | Seen | **At most** | Verdict |
+|---|---|---|---|---|---|---|
+| 0.00012 % | 1 h | 0.004 % per day | 0.0003 % | 0.0002 % | 0.0003 % | below 0.01 % |
+| | 24 h | below 0.0001 % per day | 0.0001 % | 0 | 0.0001 % | below 0.01 % |
+| 0.001 % | 1 h | 0.03 % per day | 0.002 % | 0.004 % | 0.005 % | below 0.01 % |
+| | 4 h | 0.004 % per day | 0.001 % | 0.006 % | 0.006 % | below 0.01 % |
+| | 24 h | 0.0003 % per day | 0.0005 % | 0.007 % | 0.007 % | below 0.01 % |
+| 0.003 % | 1 h | 0.09 % per day | 0.007 % | 0.013 % | 0.013 % | below 0.02 % |
+| | 4 h | 0.011 % per day | 0.003 % | 0.017 % | 0.017 % | below 0.02 % |
+| | 24 h | 0.0008 % per day | 0.0012 % | 0.020 % | 0.020 % | below 0.03 % |
 
 The first block is the ADC limit, the others are examples of bench scatter. On a real bench,
-expect passive parts to set the floor. The `control` pair shows it.
+expect passive parts to set the floor: **to show 0.01 % over a day the scatter of a point has to stay
+below 0.0015 %**. The largest of many differences grows slowly with the length of the run, so a longer
+run does not get below the scatter.
 
 Tested on the emulator (`tests/test_output_drift.py`): a slope of 0.05 % per day plus a walk of 0.03 %
 per root day on the output, with the ADC gain moving by more than 0.4 %. Over 20 runs the slope pulls
-have mean -0.1 and standard deviation 0.9, and the walk comes back within 6 %. With no drift the limit for
-one day is below 0.01 %. Over 300 synthetic series the limit on the walk holds in 92 % of cases
-instead of the nominal 95 %.
+have mean -0.1 and standard deviation 0.9, and the walk comes back within 6 %. With no drift the output
+passes 0.01 % for one hour and one day. A daily swing of +-0.035 % and a new value of 0.03 % rms at every
+point, both of which slope and walk alone would pass, fail at 0.03 %. Over 300 synthetic series the limit
+on the walk holds in 92 % of cases instead of the nominal 95 %.
 
 ## Firmware limits
 
 - One readout frequency per program, so outputs at different frequencies cannot be compared
   within a shot.
 - A tone is at most 65535 generator cycles (152 us): `window_us` up to 151.
+- A change with a period of exactly `interval_s`, or a fraction of it, always meets the points in the same
+  phase and stays hidden. Air conditioning often cycles in 5 to 20 minutes: keep `interval_s` at 60 or below
+  and compare with `drift_hour` (20 s).
 
 ## What only hardware can confirm
 

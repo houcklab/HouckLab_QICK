@@ -7,6 +7,7 @@ import numpy as np
 from qick import AveragerProgram
 
 from qicklab.analysis import drift
+from qicklab.analysis import phase_noise as pn
 from qicklab.core.config import check_gain
 from qicklab.core.experiment import ExperimentClass
 from qicklab.core.limits import check_program
@@ -15,7 +16,12 @@ LEAD_US = 0.5  # tone on before and after the ADC window
 GAP_US = 1.0  # between two outputs: the next one starts on a silent line
 MAX_FAILED = 5  # points lost in a row before the run stops
 ROW_KEYS = ("t_s", "z", "rel_err")  # appended to the file point by point
-NEEDS = (1e-4, 2e-4, 3e-4)  # amplitude drifts of interest: 0.01, 0.02 and 0.03 %
+NEEDS = (1e-4, 2e-4, 3e-4, 1e-3)  # amplitude drifts of interest: 0.01, 0.02, 0.03 and 0.1 %
+QUESTIONS = {  # baseband output?
+    True: "is a flux pulse steady enough for the symmetric coupler (gates-2q: 0.02 % costs 1e-5, "
+    "above 0.03 % the coupler loses its lead)?",
+    False: "how long is the amplitude of a one-qubit pulse good (gates-1q: 0.1 % costs 1e-6)?",
+}
 
 
 class InterleavedOutputsProgram(AveragerProgram):
@@ -103,7 +109,7 @@ class OutputDrift(ExperimentClass):
                 for k in ROW_KEYS:
                     rows[k].append(point[k])
                 if i == 0:
-                    self._report_level(gens, point["z"][0])
+                    self._report_level(gens, point["z"][0], point["rel_err"][0])
         except KeyboardInterrupt:
             print(f"stopped by hand after {len(rows['t_s'])} points")
         finally:
@@ -144,12 +150,17 @@ class OutputDrift(ExperimentClass):
                     f[k].resize(len(f[k]) + 1, axis=0)
                     f[k][-1] = v
 
-    @staticmethod
-    def _report_level(gens, z):
+    def _report_level(self, gens, z, rel_err):
+        # scatter of the shots along the tone: half of the ADC noise in the bandwidth of the window
+        shot = np.median((np.abs(z) * rel_err) ** 2) * self.cfg["reps"]
+        noise = pn.db(2 * shot * self.cfg["window_us"] * 1e-6 / pn.ADC_FULL_SCALE**2)
+        print(f"noise of a read {noise:.1f} dBFS/Hz (published: about {pn.ADC_NOISE_DBFS:.0f})")
+        if text := pn.scale_warning(noise):
+            print("  " + text)
         for g, row in zip(gens, z, strict=True):
-            level = 20 * np.log10(np.abs(row) / 32767)
+            level = 2 * pn.db(np.abs(row) / pn.ADC_FULL_SCALE)
             print(f"output {g}: ADC level " + ", ".join(f"{x:.1f}" for x in level) + " dBFS")
-            if np.max(level) > -3:
+            if np.max(level) > drift.CLIPS_DBFS:
                 print(
                     "  WARNING: above -3 dBFS the ADC compresses and hides drift: add attenuation"
                 )
@@ -174,6 +185,10 @@ class OutputDrift(ExperimentClass):
             self._print(r)
             for key in ("ok", "slope", "slope_err", "slope_upper", "white", "walk", "walk_upper"):
                 d.setdefault(f"fit_{key}", np.full(len(self.results), np.nan))[j] = r["fit"][key]
+            blank = np.full((len(self.results), len(drift.WINDOWS_S)), np.nan)
+            for k, change in enumerate(r["changes"]):
+                for key in ("fitted", "model", "seen", "rms", "most"):
+                    d.setdefault(f"change_{key}", blank.copy())[j, k] = change[key]
         d["fit_pair"] = np.array(
             [
                 f"{r['quantity']} {r['gen']}/{r['ref']} at {r['freq_mhz']:.3f} MHz"
@@ -199,6 +214,8 @@ class OutputDrift(ExperimentClass):
     def _print(r):
         fit, amp = r["fit"], r["quantity"] == "amplitude"
         scale, unit = (100, "%") if amp else (1000, "mrad")
+        if amp and not r["control"]:
+            print(f"question: {QUESTIONS[r['freq_mhz'] < pn.BASEBAND_MHZ]}")
         kind = "control, reference" if r["control"] else "output"
         print(
             f"--- {r['quantity']} of {kind} {r['gen']} against {r['ref']}, {r['freq_mhz']:.3f} MHz ---"
@@ -224,20 +241,22 @@ class OutputDrift(ExperimentClass):
             f"  scatter of a point {fit['white'] * scale:.2g} {unit}, "
             f"{r['shot'] * scale:.2g} {unit} of it from the shot noise"
         )
-        span = r["t_s"][-1] - r["t_s"][0]
-        for after in (3600.0, 86400.0):
-            if after > 1.1 * span:
-                break
-            change = drift.expected_change(fit, after) * scale
-            limit = drift.largest_change(fit, after) * scale
-            rms = drift.window_rms(r["t_s"], r["y"], after, fit["white"]) * scale
-            text = (
-                f"  after {after / 3600:.0f} h: change {change:.2g} {unit} (at most {limit:.2g}), "
+        if fit["white"] > 2 * r["shot"]:
+            print("    the rest comes from the output, the reference or the bench between them")
+        for c in r["changes"]:
+            fitted, model, seen, rms, most = (
+                scale * c[k] for k in ("fitted", "model", "seen", "rms", "most")
             )
-            print(text + f"rms within such a window {rms:.2g} {unit}")
-            if amp:
-                below = [f"{100 * x:g} %" for x in NEEDS if limit < 100 * x]
-                print(f"    stays below: {', '.join(below) or 'none of 0.01, 0.02, 0.03 %'}")
+            print(
+                f"  within {c['after_s'] / 3600:.0f} h: AT MOST {most:.2g} {unit}: largest change "
+                f"seen {seen:.2g} (rms {rms:.2g}), slope and random walk {fitted:.2g}, their 95 % "
+                f"limit {model:.2g}"
+            )
+            if amp and r["level_dbfs"] > drift.CLIPS_DBFS:
+                print(f"    not judged: at {r['level_dbfs']:.1f} dBFS the ADC hides drift")
+            elif amp:
+                below = [f"{100 * x:g} %" for x in NEEDS if most < 100 * x]
+                print(f"    stays below: {', '.join(below) or 'none of 0.01, 0.02, 0.03, 0.1 %'}")
 
     def save_data(self, data=None):
         """Write the results next to the points, which are in the file since they were taken."""

@@ -9,11 +9,16 @@ import datetime
 
 import numpy as np
 from scipy.fft import dst
+from scipy.ndimage import maximum_filter1d, minimum_filter1d
 from scipy.optimize import minimize_scalar
-from scipy.stats import chi2
+from scipy.stats import chi2, norm
+
+from qicklab.analysis.phase_noise import ADC_FULL_SCALE, db
 
 MAX_SHOT = 0.05  # relative shot error of a point above which there is no signal to follow
 Z95 = 1.645  # one-sided 95 %
+WINDOWS_S = (3600.0, 86400.0)  # the change of the output is quoted within these times
+CLIPS_DBFS = -3.0  # ADC level above which a drift may be hidden
 
 
 # model fit --------------------------------------------------------------------------------------
@@ -106,6 +111,24 @@ def largest_change(fit, after_s):
 # model-free ---------------------------------------------------------------------------------------
 
 
+def seen_change(t_s, y, within_s, shot=0.0):
+    """Largest difference between two points at most within_s apart, shot noise removed.
+
+    No model: a daily swing, a step or a new value at every point all count in full. The range that
+    shot noise alone gives on average over that many points is taken out in quadrature: scatter
+    above the shot noise stays in, and the result errs high by a few shot errors at most.
+    """
+    t_s, y = np.asarray(t_s, dtype=float), np.asarray(y, dtype=float)
+    good = np.isfinite(t_s) & np.isfinite(y)
+    t_s, y = t_s[good], y[good]
+    if len(y) < 2:
+        return np.nan
+    n = min(len(y), int(round(within_s / np.median(np.diff(t_s)))) + 1)
+    range_n = np.ptp(y) if n == len(y) else np.max(maximum_filter1d(y, n) - minimum_filter1d(y, n))
+    alone = 2 * norm.ppf((n - 0.375) / (n + 0.25)) * shot
+    return float(np.sqrt(max(range_n**2 - alone**2, 0.0)))
+
+
 def allan(y, dt_s):
     """Overlapping Allan deviation of averages of y: (tau_s, dev, low, high), 68 % interval.
 
@@ -133,7 +156,7 @@ def allan(y, dt_s):
 
 
 def window_rms(t_s, y, window_s, white=0.0):
-    """Mean rms of y about its mean within windows of window_s, white noise of a point removed."""
+    """Mean rms of y about its mean within windows of window_s, noise `white` of a point removed."""
     t_s, y = np.asarray(t_s, dtype=float), np.asarray(y, dtype=float)
     index = np.floor((t_s - t_s[0]) / window_s).astype(int)
     var = [np.var(y[index == i], ddof=1) for i in np.unique(index) if np.sum(index == i) >= 5]
@@ -244,5 +267,25 @@ def analyze(d, log=None):
                 row |= {"control": a > 0, "fit": fit, "t_s": t, "y": y}
                 row["shot"] = float(np.sqrt(np.nanmean(shot**2)))
                 row["allan"] = allan(y, float(np.median(np.diff(t))) if len(t) > 1 else 1.0)
+                size = np.abs(np.asarray(d["z"])[:, i, [a, b]])
+                row["level_dbfs"] = float(np.max(2 * db(np.median(size, axis=0) / ADC_FULL_SCALE)))
+                row["changes"] = [
+                    _change(fit, t, y, after, row["shot"])
+                    for after in WINDOWS_S
+                    if fit["ok"] and after < 1.1 * (t[-1] - t[0])
+                ]
                 results.append(row)
     return results
+
+
+def _change(fit, t, y, after, shot):
+    """The change within a time `after`: fitted, seen without a model, and the limit from both."""
+    model, seen = largest_change(fit, after), seen_change(t, y, after, shot)
+    return {
+        "after_s": after,
+        "fitted": expected_change(fit, after),
+        "model": model,
+        "seen": seen,
+        "rms": window_rms(t, y, after, shot),
+        "most": max(model, seen),
+    }
