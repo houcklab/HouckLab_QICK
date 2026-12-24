@@ -78,6 +78,8 @@ ADDED_STEPS = {
     "clifford_rb": ("B", None, None),
     "photon_dephasing": ("A", None, None),
     "noise_spectrum": ("A", None, None),
+    "hidden_share": ("B", None, None),
+    "parity_recovery": ("B", None, None),
 }
 CANONICAL |= {step: regime for step, (regime, _, _) in ADDED_STEPS.items()}
 

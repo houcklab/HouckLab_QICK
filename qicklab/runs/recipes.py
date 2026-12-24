@@ -31,6 +31,7 @@ from qicklab.runs.coherence import run_t1, run_t1_t2e, run_t1_t2r_t2e, run_t2, r
 from qicklab.runs.dephasing import run_noise_spectrum, run_photon_dephasing
 from qicklab.runs.interleave import run_interleaved_coherence
 from qicklab.runs.modified_ramsey import run_modified_ramsey, run_modified_ramsey_control
+from qicklab.runs.parity_studies import run_hidden_share, run_parity_recovery
 from qicklab.runs.rabi import run_amplitude_rabi
 from qicklab.runs.resonator import (
     run_chi_shift,
@@ -373,6 +374,76 @@ def noise_spectrum(
     docs/experiments/noise_spectrum.md
     """
     return _step("noise_spectrum", locals())
+
+
+_HIDDEN = _Slot(
+    "HS_params", _keys("read_lengths", "gains", "rounds", "shots", "relax_delay", "plot_disp")
+)
+_RECOVERY = _Slot(
+    "PR_params",
+    _keys(
+        "shots",
+        "relax_delay",
+        "read_length",
+        "read_period",
+        "n_reads",
+        "n_pre_reads",
+        "inject_freq",
+        "inject_gain",
+        "inject_length",
+        "inject_delay",
+        "far_detuning",
+        "inject_pin",
+        "plot_disp",
+    ),
+)
+
+
+def hidden_share(
+    *,
+    read_lengths=(5.0, 10.0, 15.0, 25.0),
+    gains=None,
+    rounds=10,
+    shots=50_000,
+    relax_delay=50.0,
+    plot_disp=True,
+):
+    """Share of parity switches hidden in an undriven read, over read length x gain (HiddenShare), B.
+
+    read_lengths [us]; gains: readout gains [DAC units] (None: the device's). Each round takes one
+    block of `shots` reads at every setting, in random order; `rounds` rounds. relax_delay [us]
+    between reads. The charge bias stays where it is. On a chip with a pending blind comparison run
+    this only after the comparison is registered or done. docs/experiments/hidden_share.md
+    """
+    return _step("hidden_share", locals())
+
+
+def parity_recovery(
+    *,
+    shots=5000,
+    relax_delay=4000.0,
+    read_length=None,
+    read_period=None,
+    n_reads=100,
+    n_pre_reads=3,
+    inject_freq=None,
+    inject_gain=30_000,
+    inject_length=20.0,
+    inject_delay=0.5,
+    far_detuning=-60.0,
+    inject_pin=1,
+    plot_disp=True,
+):
+    """Parity switching rate against the delay after a quasiparticle pulse (ParityRecovery), B.
+
+    A shot is three arms (pulse, far-detuned pulse, amplitude zero), each n_pre_reads reads, the
+    pulse, n_reads reads every read_period [us], and relax_delay [us]. The pulse goes to the
+    resonator line at inject_freq [MHz] (None: the readout frequency), inject_gain [DAC units],
+    inject_length [us]; the first read starts inject_delay [us] after it. inject_pin goes up at the
+    start of every pulse. On a chip with a pending blind comparison run this only after the
+    comparison is registered or done. docs/experiments/parity_recovery.md
+    """
+    return _step("parity_recovery", locals())
 
 
 # live_plot rides in the group overrides: a None is dropped there, so with it off the run
@@ -1674,6 +1745,8 @@ _register("output_drift", run_output_drift, "A", _DRIFT)
 _register("clifford_rb", run_clifford_rb, "B", _RB)
 _register("photon_dephasing", run_photon_dephasing, "A", _PHOTON)
 _register("noise_spectrum", run_noise_spectrum, "A", _SPECTRUM)
+_register("hidden_share", run_hidden_share, "B", _HIDDEN)
+_register("parity_recovery", run_parity_recovery, "B", _RECOVERY)
 _register("transmission_fit", run_transmission_fit, "A", _TRANSMISSION_OVERRIDES)
 _register("transmission_sweep", run_transmission_sweep, "A", _TRANSMISSION_OVERRIDES)
 _register(

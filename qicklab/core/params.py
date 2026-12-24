@@ -415,6 +415,8 @@ for _group, _rows in _GROUPS.items():
 STEP_FUNCTIONS = {
     "constant_tone": "run_constant_tone",
     "constant_two_tone": "run_constant_two_tone",
+    "hidden_share": "run_hidden_share",
+    "parity_recovery": "run_parity_recovery",
     "photon_dephasing": "run_photon_dephasing",
     "noise_spectrum": "run_noise_spectrum",
     "clifford_rb": "run_clifford_rb",
@@ -793,6 +795,34 @@ _F_VIRT = {"f_virt_mhz": ("MHz", "virtual detuning: phase advance of the second 
 
 _recipe("constant_tone", "hold_s")
 _recipe("constant_two_tone", "hold_s")
+_recipe("hidden_share", "read_lengths gains rounds shots relax_delay plot_disp", own={
+    "read_lengths": ("us", "ADC windows of the series"),
+    "gains":        ("DAC units", "readout gains of the series", "runs",
+                     "None: the readout qubit's Readout.gain"),
+    "rounds":       ("1", "rounds; each takes one block of every setting in a new random order"),
+    "shots":        ("shots", "undriven reads per block (at least 2000)"),
+    "relax_delay":  ("us", "wait after each read before the next"),
+    "plot_disp":    ("flag", "show the result figure (blocks until closed)"),
+})
+_recipe("parity_recovery",
+        "shots relax_delay read_length read_period n_reads n_pre_reads inject_freq inject_gain "
+        "inject_length inject_delay far_detuning inject_pin plot_disp", own={
+    "shots":         ("shots", "shots; each holds the three arms"),
+    "relax_delay":   ("us", "wait at the end of each arm, many recovery times"),
+    "read_length":   ("us", "ADC window of the reads", "runs", "None: the device's"),
+    "read_period":   ("us", "start of one read to the start of the next: the time resolution",
+                      "runs", "None: the read plus 0.5 us"),
+    "n_reads":       ("points", "reads after the pulse, per arm"),
+    "n_pre_reads":   ("points", "reads before the pulse, per arm"),
+    "inject_freq":   ("MHz", "frequency of the pulse on the resonator line", "runs",
+                      "None: the readout frequency; same Nyquist zone as the readout"),
+    "inject_gain":   ("DAC units", "amplitude of the pulse"),
+    "inject_length": ("us", "length of the pulse, at most 65535 generator cycles"),
+    "inject_delay":  ("us", "end of the pulse to the start of the first read tone"),
+    "far_detuning":  ("MHz", "far-detuned control pulse: its frequency minus inject_freq"),
+    "inject_pin":    ("1", "tProc marker pin that goes up at the start of every pulse"),
+    "plot_disp":     ("flag", "show the result figure (blocks until closed)"),
+})
 _recipe("photon_dephasing",
         "kappa_mhz tone_center tone_freqs tone_gains times shots relax_delay plot_disp", own={
     "kappa_mhz":   ("MHz", "full linewidth of the readout mode, from R.chi_shift", "runs",
@@ -1224,6 +1254,25 @@ _ARV, _MRC, _ZSPC = "ActiveResetVerify", "ModifiedRamsey", "ZeroSpanParity"
 _ROPT, _QOPT = "ReadOpt_wSingleShotFF", "QubitPulseOpt_wSingleShotFF"
 
 _CFG = (
+    # parity_recovery
+    ("inject_freq", "cfg", "MHz", "frequency of the quasiparticle pulse", "experiments",
+     "ParityRecovery", ""),
+    ("inject_far_freq", "cfg", "MHz", "frequency of the far-detuned control pulse", "experiments",
+     "ParityRecovery", "inject_freq + the recipe's far_detuning"),
+    ("inject_gain", "cfg", "DAC units", "amplitude of the quasiparticle pulse", "experiments",
+     "ParityRecovery", ""),
+    ("inject_length", "cfg", "us", "length of the quasiparticle pulse", "experiments",
+     "ParityRecovery", ""),
+    ("inject_delay", "cfg", "us", "end of the pulse to the first read tone", "experiments",
+     "ParityRecovery", ""),
+    ("inject_pin", "cfg", "1", "tProc marker pin at the start of every pulse", "experiments",
+     "ParityRecovery", ""),
+    ("read_period", "cfg", "us", "start of one read to the start of the next", "experiments",
+     "ParityRecovery", ""),
+    ("n_reads", "cfg", "points", "reads after the pulse, per arm", "experiments",
+     "ParityRecovery", ""),
+    ("n_pre_reads", "cfg", "points", "reads before the pulse, per arm", "experiments",
+     "ParityRecovery", ""),
     # echo with a tone on the readout mode (photon_dephasing), pulse trains (noise_spectrum)
     ("kappa_mhz", "cfg", "MHz", "full linewidth of the readout mode", "experiments",
      "NoiseSpectrum PhotonDephasing", ""),
@@ -1551,6 +1600,11 @@ for _row in _CFG:
 # run functions carry them on ctx.config). Each cites the qicklab/experiments, qicklab/analysis
 # or qicklab/runs file in which the AST lint finds its literal cfg subscript.
 UNRECORDED_CFG = {
+    ("inject_freq", "cfg"): "parity_studies.py: run_parity_recovery",
+    ("inject_far_freq", "cfg"): "parity_studies.py: run_parity_recovery",
+    **{(k, "cfg"): "parity_recovery.py: added after the golden was frozen" for k in (
+        "inject_gain", "inject_length", "inject_delay", "inject_pin", "read_period", "n_reads",
+        "n_pre_reads")},
     **{(k, "cfg"): "photon_dephasing.py: added after the golden was frozen" for k in (
         "kappa_mhz", "tone_center", "tone_freqs", "tone_freq", "tone_gains", "times",
         "fill_time")},
@@ -1695,6 +1749,11 @@ for _key, _units, _meaning, _read_by, _notes in _UNRECORDED:
 # that these and the golden's recorded classes are every ExperimentClass under
 # qicklab/experiments, and that every literal key of the class and its program is listed.
 UNREACHED_CLASSES = {
+    "HiddenShare": ("hidden_share.py", "HiddenShareProgram",
+                    "added 2026-12-24, after the golden was frozen; tested on the emulator; its "
+                    "program is undriven_single_shot.UndrivenSingleShotProgram"),
+    "ParityRecovery": ("parity_recovery.py", "ParityRecoveryProgram",
+                       "added 2026-12-24, after the golden was frozen; tested on the emulator"),
     "PhotonDephasing": ("photon_dephasing.py", "ToneEchoProgram",
                         "added 2026-12-24, after the golden was frozen; tested on the emulator; "
                         "its program extends noise_spectrum.PulseTrainProgram"),
@@ -1718,6 +1777,13 @@ UNREACHED_CLASSES = {
                                 "runs undriven_readout_optimize"),
 }
 _UNREACHED_READS = {
+    # their programs set reps from shots
+    "HiddenShare": (
+        "res_ch ro_chs nqz pulse_freq pulse_gain length readout_length adc_trig_offset "
+        "res_phase reps rounds soft_avgs relax_delay shots"),
+    "ParityRecovery": (
+        "res_ch ro_chs nqz pulse_freq pulse_gain length readout_length adc_trig_offset "
+        "res_phase reps rounds soft_avgs relax_delay shots"),
     # both programs are noise_spectrum.PulseTrainProgram's
     **{cls: (
         "res_ch qubit_ch ro_chs nqz qubit_nqz pulse_freq pulse_gain length readout_length "

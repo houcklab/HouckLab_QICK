@@ -208,6 +208,8 @@ nav:
           - Modified Ramsey control: experiments/modified_ramsey_control.md
           - Undriven single shot: experiments/undriven_single_shot.md
           - Undriven readout optimizer: experiments/undriven_readout_optimize.md
+          - Hidden share of parity switches: experiments/hidden_share.md
+          - Parity recovery after a pulse: experiments/parity_recovery.md
           - Zero-span parity: experiments/zero_span_parity.md
   - Reference:
       - Parameters: parameters.md
