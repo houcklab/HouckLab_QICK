@@ -169,6 +169,9 @@ nav:
       - experiments/README.md
       - Amplifier:
           - TWPA bias and pump: experiments/twpa.md
+      - Bench (no refrigerator):
+          - Output noise: experiments/output_noise.md
+          - Output drift: experiments/output_drift.md
       - Find the resonator:
           - Transmission fit: experiments/transmission_fit.md
           - Transmission sweep: experiments/transmission_sweep.md

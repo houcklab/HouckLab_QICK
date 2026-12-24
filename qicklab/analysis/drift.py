@@ -1,0 +1,248 @@
+"""Slow drift of an output against a reference: slope, random walk, white floor, Allan deviation.
+
+Works on a relative quantity y(t): the logarithm of an amplitude ratio (0.01 % is 1e-4) or a
+phase in rad. Model of the points: y = offset + slope t + k temperature + random walk + white
+noise, points equally spaced. docs/experiments/output_drift.md#analysis.
+"""
+
+import datetime
+
+import numpy as np
+from scipy.fft import dst
+from scipy.optimize import minimize_scalar
+from scipy.stats import chi2
+
+MAX_SHOT = 0.05  # relative shot error of a point above which there is no signal to follow
+Z95 = 1.645  # one-sided 95 %
+
+
+# model fit --------------------------------------------------------------------------------------
+
+
+def fit_drift(t_s, y, temperature=None):
+    """Maximum-likelihood slope, temperature coefficient, white noise and random walk of y(t).
+
+    Uses the first differences of y: their covariance (white noise: tridiagonal, random walk:
+    diagonal) is diagonal in the sine transform. Returns a dict: ok, error, slope and slope_err
+    per second, slope_seen (above 2 standard errors), slope_upper (95 % limit on |slope|),
+    temp_coef / temp_coef_err per unit of temperature, white (standard deviation of a point),
+    walk (standard deviation of the walk after one second), walk_seen, walk_upper.
+    """
+    t_s, y = np.asarray(t_s, dtype=float), np.asarray(y, dtype=float)
+    good = np.isfinite(t_s) & np.isfinite(y)
+    columns = [t_s]
+    if temperature is not None:
+        columns.append(np.asarray(temperature, dtype=float))
+        good &= np.isfinite(columns[1])
+    names = ("slope", "slope_err", "slope_upper", "temp_coef", "temp_coef_err", "white", "walk")
+    out = dict.fromkeys((*names, "walk_upper"), np.nan)
+    out |= {"ok": False, "slope_seen": False, "walk_seen": False, "error": ""}
+    if good.sum() < 10:
+        return out | {"error": f"{good.sum()} usable points, at least 10 needed"}
+    if temperature is not None and np.ptp(columns[1][good]) == 0:
+        return out | {"error": "the temperature does not change"}
+    d = np.diff(y[good])
+    x = np.stack([np.diff(c[good]) for c in columns], 1)
+    n, dt = len(d), float(np.median(x[:, 0]))
+    if not np.any(d):
+        return out | {"error": "the values do not change"}
+    k = np.arange(1, n + 1)
+    lam = 2 - 2 * np.cos(np.pi * k / (n + 1))
+    d, x = dst(d, type=1, norm="ortho"), dst(x, type=1, norm="ortho", axis=0)
+    dof = n - x.shape[1]
+
+    def solve(mix):
+        """mix = share of the walk in the variance of a difference, 0 (white) to 1 (walk)."""
+        var = (1 - mix) * lam + mix
+        cov = np.linalg.inv((x / var[:, None]).T @ x)
+        beta = cov @ ((x / var[:, None]).T @ d)
+        s2 = np.sum((d - x @ beta) ** 2 / var) / dof
+        # restricted likelihood: the regressors do not eat the noise estimate
+        nll = 0.5 * (dof * np.log(s2) + np.log(var).sum() - np.linalg.slogdet(cov)[1])
+        return nll, beta, cov * s2, s2
+
+    grid = np.concatenate([[0.0], np.logspace(-9, -0.5, 171), 1 - np.logspace(-0.2, -4, 39), [1.0]])
+    scan = [solve(m) for m in grid]
+    nll = np.array([r[0] for r in scan])
+    i = int(np.argmin(nll))
+    lo, hi = np.log(max(grid[max(i - 1, 0)], 1e-10)), np.log(grid[min(i + 1, len(grid) - 1)])
+    fine = minimize_scalar(lambda u: solve(np.exp(u))[0], bounds=(lo, hi), method="bounded")
+    best = float(np.exp(fine.x)) if fine.fun < nll[i] else float(grid[i])
+    least, beta, cov, s2 = solve(best)
+    # largest walk within the 95 % likelihood contour, over the mix and the overall variance
+    room = 0.5 * Z95**2 - (np.append(nll, least) - least)
+    var_walk = np.append(grid, best) * np.append([r[3] for r in scan], s2)
+    top = np.max((var_walk * np.exp(2 * np.sqrt(np.maximum(room, 0) / dof)))[room >= 0])
+    walk = np.sqrt(best * s2 / dt)
+    err = np.sqrt(np.diag(cov))
+    out |= {
+        "ok": True,
+        "slope": beta[0],
+        "slope_err": err[0],
+        "slope_seen": bool(abs(beta[0]) > 2 * err[0]),
+        "slope_upper": abs(beta[0]) + Z95 * err[0],
+        "white": np.sqrt((1 - best) * s2),
+        "walk": walk,
+        "walk_seen": bool(nll[0] - least > 0.5 * Z95**2),
+        "walk_upper": np.sqrt(top / dt),
+    }
+    if temperature is not None:
+        out |= {"temp_coef": beta[1], "temp_coef_err": err[1]}
+    return out
+
+
+def expected_change(fit, after_s):
+    """Rms change of the output `after_s` seconds after a calibration, from the fitted model."""
+    slope = fit["slope"] if fit["slope_seen"] else 0.0
+    walk = fit["walk"] if fit["walk_seen"] else 0.0
+    return np.sqrt((slope * after_s) ** 2 + walk**2 * after_s)
+
+
+def largest_change(fit, after_s):
+    """95 % limit on the same change: slope and walk both at their limits."""
+    return np.sqrt((fit["slope_upper"] * after_s) ** 2 + fit["walk_upper"] ** 2 * after_s)
+
+
+# model-free ---------------------------------------------------------------------------------------
+
+
+def allan(y, dt_s):
+    """Overlapping Allan deviation of averages of y: (tau_s, dev, low, high), 68 % interval.
+
+    Half the mean square change between neighbouring averages of length tau. Degrees of freedom
+    from NIST SP 1065 (white and random-walk forms); the smaller one is used, so the interval is
+    not too narrow for either.
+    """
+    y = np.asarray(y, dtype=float)
+    y = y[np.isfinite(y)]
+    n = len(y)
+    total = np.concatenate([[0.0], np.cumsum(y - y.mean())])
+    big = n + 1
+    rows = []
+    m = 1
+    while 3 * m <= n:
+        mean = (total[m:] - total[:-m]) / m
+        var = 0.5 * np.mean((mean[m:] - mean[:-m]) ** 2)
+        white = (3 * (big - 1) / (2 * m) - 2 * (big - 2) / big) * 4 * m**2 / (4 * m**2 + 5)
+        walk = (big - 2) / m * ((big - 1) ** 2 - 3 * m * (big - 1) + 4 * m**2) / (big - 3) ** 2
+        edf = max(1.0, min(white, walk))
+        low, high = (np.sqrt(var * edf / chi2.ppf(p, edf)) for p in (0.84, 0.16))
+        rows.append((m * dt_s, np.sqrt(var), low, high))
+        m *= 2
+    return tuple(np.array(rows).T) if rows else (np.array([]),) * 4
+
+
+def window_rms(t_s, y, window_s, white=0.0):
+    """Mean rms of y about its mean within windows of window_s, white noise of a point removed."""
+    t_s, y = np.asarray(t_s, dtype=float), np.asarray(y, dtype=float)
+    index = np.floor((t_s - t_s[0]) / window_s).astype(int)
+    var = [np.var(y[index == i], ddof=1) for i in np.unique(index) if np.sum(index == i) >= 5]
+    return float(np.sqrt(max(np.mean(var) - white**2, 0.0))) if var else np.nan
+
+
+# external log ----------------------------------------------------------------------------------------
+
+_TO_LOG_AMPLITUDE = {
+    "V": np.log,  # voltage or any amplitude
+    "W": lambda p: 0.5 * np.log(p),  # power, linear
+    "dBm": lambda p: p * np.log(10) / 20,
+    "none": lambda v: v,
+}
+
+
+def _seconds(text):
+    try:
+        return float(text)
+    except ValueError:
+        return datetime.datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp()
+
+
+def read_log(path, unit="V"):
+    """Log of a voltmeter or power meter: CSV of time, value and optionally temperature.
+
+    Time is Unix seconds or ISO 8601 (local time unless it has an offset); lines that do not
+    parse are skipped as headers. unit: "V", "W", "dBm" turn the value into the logarithm of the
+    amplitude, "none" keeps it. Returns (t_s, y, temperature or None).
+    """
+    rows = []
+    with open(path, encoding="utf-8-sig", errors="replace") as fid:
+        for line in fid:
+            cells = [c.strip().strip('"') for c in line.replace(";", ",").split(",")]
+            try:
+                row = [_seconds(cells[0]), float(cells[1])]
+            except (ValueError, IndexError):
+                continue
+            try:
+                row.append(float(cells[2]))
+            except (ValueError, IndexError):
+                row.append(np.nan)
+            rows.append(row)
+    if len(rows) < 2:
+        raise ValueError(f"{path}: fewer than two lines 'time, value'")
+    t, v, temp = np.array(sorted(rows)).T
+    if unit in ("V", "W") and np.any(v <= 0):
+        raise ValueError(f"{path}: a value <= 0 cannot be a {unit} amplitude; check unit")
+    return t, _TO_LOG_AMPLITUDE[unit](v), temp if np.isfinite(temp).any() else None
+
+
+def compare_log(t_s, y, t_log, y_log):
+    """Loop ratio y against an absolute log of the same output, over the time both cover.
+
+    Returns fits of the log, of the ratio, and of log - ratio: a drift of the difference is one
+    the loop cannot see, common to output and reference (or the drift of the meter itself).
+    """
+    t_s, y = np.asarray(t_s, dtype=float), np.asarray(y, dtype=float)
+    both = (t_s >= t_log[0]) & (t_s <= t_log[-1])
+    if both.sum() < 10:
+        raise ValueError(f"the log covers {both.sum()} points of the run, at least 10 needed")
+    log = np.interp(t_s[both], t_log, y_log)
+    return {
+        "log": fit_drift(t_s[both], log),
+        "ratio": fit_drift(t_s[both], y[both]),
+        "common": fit_drift(t_s[both], log - y[both]),
+    }
+
+
+# a whole run --------------------------------------------------------------------------------------------
+
+
+def ratios(d, i_freq, i_out, i_ref):
+    """(t, amplitude ln ratio, phase rad, shot error of a point) of two outputs at one frequency.
+
+    d["z"] has the axes (points, frequencies, outputs, readouts); the readouts are averaged.
+    """
+    z = np.asarray(d["z"])[:, i_freq]
+    err = np.asarray(d["rel_err"])[:, i_freq]
+    with np.errstate(divide="ignore", invalid="ignore"):
+        q = np.log(np.abs(z[:, i_out] / z[:, i_ref])).mean(-1)
+    turns = np.unwrap(np.angle(z[:, i_out] / z[:, i_ref]), axis=0).mean(-1)
+    shot = np.sqrt((err[:, i_out] ** 2 + err[:, i_ref] ** 2).sum(-1)) / err.shape[-1]
+    return np.asarray(d["t_s"])[:, i_freq], q, turns, shot
+
+
+def analyze(d, log=None):
+    """Drift of the output under test against each reference, and of the references themselves.
+
+    Outputs are ordered [out_ch, *ref_chs]. log: optional (t_s, value, temperature) of read_log;
+    only its temperature is used here (compare_log uses the value). Returns a list of dicts.
+    """
+    results = []
+    names = [int(g) for g in d["gens"]]
+    pairs = [(0, k) for k in range(1, len(names))]
+    pairs += [(k, 1) for k in range(2, len(names))]  # references against each other: control
+    for i, f in enumerate(np.atleast_1d(d["freq_mhz"])):
+        for a, b in pairs:
+            t, amp, phase, shot = ratios(d, i, a, b)
+            temp = None
+            if log is not None and log[2] is not None:
+                temp = np.interp(t, log[0], log[2], left=np.nan, right=np.nan)
+            for name, y in (("amplitude", amp), ("phase", phase)):
+                fit = fit_drift(t, y, temp)
+                if not np.nanmean(shot) < MAX_SHOT:
+                    fit |= {"ok": False, "error": "no usable signal on one of the two outputs"}
+                row = {"freq_mhz": float(f), "gen": names[a], "ref": names[b], "quantity": name}
+                row |= {"control": a > 0, "fit": fit, "t_s": t, "y": y}
+                row["shot"] = float(np.sqrt(np.nanmean(shot**2)))
+                row["allan"] = allan(y, float(np.median(np.diff(t))) if len(t) > 1 else 1.0)
+                results.append(row)
+    return results

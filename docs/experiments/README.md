@@ -63,6 +63,8 @@ consecutive steps differ in regime. Details in
 |---|---|---|---|---|
 | constant_two_tone | `ConstantTwoTone` | A | Resonator + qubit tones on continuously, no readout | [cw_tones.md](cw_tones.md) |
 | constant_tone | `SingleTone` | A | Resonator tone only, no readout | [cw_tones.md](cw_tones.md) |
+| output_noise | `OutputNoise` | A | Bench loop: noise of an output against offset, limits, gate error | [output_noise.md](output_noise.md) |
+| output_drift | `OutputDrift` | A | Bench loop: slow drift of an output against references | [output_drift.md](output_drift.md) |
 | transmission_fit | `CavitySpecFF` | A | Resonator sweep + hanger fit; carries the fit minimum to later steps | [transmission_fit.md](transmission_fit.md) |
 | transmission_sweep | `CavitySpecFF` | A | Resonator sweep; carries dip (or peak) to later steps | [transmission_sweep.md](transmission_sweep.md) |
 | two_tone_spec | `QubitSpecSliceFF` | A | Qubit spectroscopy, up to two peaks + Lorentzian fits | [two_tone_spec.md](two_tone_spec.md) |

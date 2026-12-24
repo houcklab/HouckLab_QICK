@@ -1,0 +1,293 @@
+"""output_drift: compiled program on the emulated tProc -> drifting outputs and ADC -> fitted drift."""
+
+import h5py
+import numpy as np
+import pytest
+
+from qicklab.analysis import drift
+from qicklab.core import fakes
+from qicklab.experiments import output_drift
+from qicklab.experiments.output_drift import OutputDrift
+from tests.sim.device import SimSoc
+
+DAY = 86400.0
+
+
+class Clock:
+    """Stands in for the time module: sleeping only moves the hand."""
+
+    def __init__(self, stop_after=None):
+        self.now, self.sleeps, self.stop_after = 1.8e9, 0, stop_after
+
+    def time(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+        self.sleeps += 1
+        if self.stop_after is not None and self.sleeps > self.stop_after:
+            raise KeyboardInterrupt
+
+
+class DriftingOutputs:
+    """Outputs with a relative slope (1/s) and random walk (1/sqrt s) each, ADCs with a common one."""
+
+    def __init__(self, clock, slope=None, walk=None, adc_noise=10**-14.9, seed=0):
+        self.clock, self.slope, self.walk = clock, slope or {}, walk or {}
+        self.adc_noise, self.rng = adc_noise, np.random.default_rng(seed)
+        self.t0, self.last, self.walked, self.adc_gain = clock.now, clock.now, {}, 0.0
+
+    def _advance(self):
+        dt = self.clock.now - self.last
+        if dt > 0:
+            self.last = self.clock.now
+            for g, w in self.walk.items():
+                self.walked[g] = self.walked.get(g, 0.0) + w * np.sqrt(dt) * self.rng.normal()
+            self.adc_gain += 1e-4 * np.sqrt(dt / 60) * self.rng.normal()
+
+    def shots(self, block, rng):
+        self._advance()
+        t = self.clock.now - self.t0
+        slow = 3e-3 * np.sin(2 * np.pi * t / DAY) + self.adc_gain  # 0.3 % over the day
+        z = np.empty((block.n, len(block.readouts)), dtype=complex)
+        for i, r in enumerate(block.readouts):
+            on = [p for p in block.pulses if p.t_us <= r.t_us and p.end_us >= r.t_us + r.length_us]
+            assert len(on) == 1, "one tone has to cover the window and no other one"
+            assert not [p for p in block.pulses if p is not on[0] and _overlap(p, r)]
+            g = on[0].gen
+            amp = 1 + self.slope.get(g, 0.0) * t + self.walked.get(g, 0.0)
+            noise = np.sqrt(self.adc_noise * 32767**2 / (r.length_us * 1e-6) / 2)
+            z[:, i] = 0.5 * on[0].gain * amp * (1 + slow) * np.exp(1j * (0.3 * g + 0.1 * r.ro))
+            z[:, i] += noise * (rng.normal(size=block.n) + 1j * rng.normal(size=block.n))
+        return z
+
+
+def _overlap(p, r):
+    return p.t_us < r.t_us + r.length_us and p.end_us > r.t_us
+
+
+CFG = {
+    "out_ch": 2,
+    "ref_chs": [5],
+    "out_nqz": 1,
+    "ro_chs": [0, 1],
+    "out_freqs": [2000.0],
+    "out_gain": 30000,
+    "window_us": 10.0,
+    "reps": 20,
+    "interval_s": 300.0,
+    "duration_s": DAY,
+}
+
+
+def run(tmp_path, monkeypatch, device_args=None, seed=0, stop_after=None, **changes):
+    clock = Clock(stop_after)
+    monkeypatch.setattr(output_drift, "time", clock)
+    device = DriftingOutputs(clock, seed=1000 + seed, **(device_args or {}))
+    soccfg = fakes.FakeSocCfg()
+    soc = SimSoc(device, soccfg=soccfg, seed=seed)
+    exp = OutputDrift(
+        path="OutputDrift",
+        outerFolder=str(tmp_path) + "/",
+        cfg=CFG | changes,
+        soc=soc,
+        soccfg=soccfg,
+    )
+    exp.acquire()
+    return exp, soc
+
+
+def amplitude(exp):
+    return drift.analyze(exp.data["data"])[0]
+
+
+# statistics ----------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("walk", [0.0, 2e-6, 2e-5])
+def test_fit_pulls_and_limits(walk):
+    """300 synthetic series: slope unbiased, its error right, walk found or bounded."""
+    rng = np.random.default_rng(5)
+    t = np.arange(289) * 300.0
+    slope, white = 2e-4 / DAY, 3e-5
+    pulls, covered, found, sigma = [], 0, 0, []
+    for _ in range(300):
+        y = slope * t + white * rng.normal(size=len(t))
+        y += np.cumsum(walk * np.sqrt(300.0) * rng.normal(size=len(t)))
+        fit = drift.fit_drift(t, y)
+        pulls.append((fit["slope"] - slope) / fit["slope_err"])
+        covered += fit["walk_upper"] >= walk
+        found += fit["walk_seen"]
+        sigma.append(fit["white"])
+    print(
+        f"walk {walk:g}: slope pull mean {np.mean(pulls):.2f} std {np.std(pulls):.2f}, "
+        f"walk seen {found / 3:.0f} %, limit above truth {covered / 3:.0f} %"
+    )
+    assert abs(np.mean(pulls)) < 0.2 and 0.75 < np.std(pulls) < 1.25
+    assert covered >= 0.9 * 300
+    assert np.median(sigma) == pytest.approx(white, rel=0.1) or walk > 1e-5
+    if walk == 0:
+        assert found <= 0.1 * 300
+    if walk == 2e-5:
+        assert found == 300
+
+
+def test_temperature_coefficient():
+    rng = np.random.default_rng(2)
+    t = np.arange(289) * 300.0
+    temp = 23 + 0.8 * np.sin(2 * np.pi * t / DAY + 1)
+    pulls = []
+    for _ in range(100):
+        y = 1.5e-4 * temp + 2e-5 * rng.normal(size=len(t))
+        fit = drift.fit_drift(t, y, temp)
+        pulls.append((fit["temp_coef"] - 1.5e-4) / fit["temp_coef_err"])
+    assert abs(np.mean(pulls)) < 0.4 and 0.75 < np.std(pulls) < 1.3
+    assert not drift.fit_drift(t, y, np.full(len(t), 23.0))["ok"]
+
+
+def test_allan_deviation_of_known_noise():
+    rng = np.random.default_rng(3)
+    inside, ratio = [], []
+    for _ in range(40):
+        tau, dev, low, high = drift.allan(1e-4 * rng.normal(size=2000), 10.0)
+        truth = 1e-4 * np.sqrt(10.0 / tau)
+        inside.append((low < truth) & (truth < high))
+        ratio.append((dev / truth) ** 2)
+    assert np.allclose(np.mean(ratio, 0)[:6], 1, atol=0.08)
+    print(f"68 % interval holds the truth in {100 * np.mean(inside):.0f} %")
+    assert 0.6 < np.mean(inside) < 0.9
+    steps = np.cumsum(rng.normal(size=20000)) * 1e-5
+    tau, dev, _, _ = drift.allan(steps, 1.0)
+    assert dev[6] / dev[4] == pytest.approx(2.0, rel=0.15)  # random walk: grows as sqrt(tau)
+
+
+def test_window_rms_removes_the_white_floor():
+    rng = np.random.default_rng(4)
+    t = np.arange(5000) * 10.0
+    y = 3e-4 * rng.normal(size=5000) + 2e-4 * np.sqrt(2) * np.sin(2 * np.pi * t / 1000.0)
+    assert drift.window_rms(t, y, 5000.0, white=3e-4) == pytest.approx(2e-4, rel=0.1)
+
+
+# compiled program --------------------------------------------------------------------------------------
+
+
+def test_known_slope_and_walk_come_back(tmp_path, monkeypatch):
+    """0.05 % per day plus a walk on the output, a common ADC drift ten times larger: 20 runs."""
+    slope, walk = 5e-4 / DAY, 3e-4 / np.sqrt(DAY)
+    pulls, walks = [], []
+    for seed in range(20):
+        args = {"slope": {2: slope}, "walk": {2: walk}}
+        exp, soc = run(tmp_path, monkeypatch, args, seed, interval_s=900.0)
+        r = amplitude(exp)
+        pulls.append((r["fit"]["slope"] - slope) / r["fit"]["slope_err"])
+        walks.append(r["fit"]["walk"])
+        assert np.ptp(np.abs(exp.data["data"]["z"][:, 0, 1, 0])) > 0.004 * 15000
+    print(
+        f"slope pull mean {np.mean(pulls):.2f} std {np.std(pulls):.2f}; walk {np.mean(walks):.2e}"
+    )
+    assert abs(np.mean(pulls)) < 0.7 and 0.6 < np.std(pulls) < 1.5
+    assert np.mean(walks) == pytest.approx(walk, rel=0.15)
+    assert soc.timelines[-1].max_late_cycles == 0
+    block = soc.timelines[-1].blocks[-1]
+    assert [p.gen for p in block.pulses] == [2, 5] and block.period_us < 1000
+
+
+def test_no_drift_gives_a_limit(tmp_path, monkeypatch, capsys):
+    exp, _ = run(tmp_path, monkeypatch)
+    exp.display(exp.data)
+    fit = exp.results[0]["fit"]
+    assert fit["ok"] and not fit["walk_seen"]
+    assert drift.largest_change(fit, DAY) < 1e-4  # 0.01 % over the day is excluded
+    out = capsys.readouterr().out
+    assert "stays below: 0.01 %, 0.02 %, 0.03 %" in out
+    r = exp.results[0]
+    assert r["fit"]["white"] == pytest.approx(r["shot"], rel=0.25)  # ADC drift does not leak in
+
+
+def test_a_reference_that_drifts_shows_in_the_control(tmp_path, monkeypatch):
+    args = {"slope": {5: 1e-3 / DAY}}
+    exp, _ = run(tmp_path, monkeypatch, args, ref_chs=[5, 6])
+    rows = [r for r in drift.analyze(exp.data["data"]) if r["quantity"] == "amplitude"]
+    seen = {(r["gen"], r["ref"]): r["fit"]["slope_seen"] for r in rows}
+    assert seen == {(2, 5): True, (2, 6): False, (6, 5): True}
+    assert [r["control"] for r in rows] == [False, False, True]
+
+
+def test_stopped_run_keeps_every_point(tmp_path, monkeypatch):
+    exp, _ = run(tmp_path, monkeypatch, stop_after=25)
+    with h5py.File(exp.fname) as f:  # before display or save_data
+        assert f["z"].shape == (25, 1, 2, 2) and f["t_s"].shape == (25, 1)
+        assert "config" in f.attrs and list(f["gens"]) == [2, 5]
+        np.testing.assert_allclose(f["z"][()], exp.data["data"]["z"])
+    exp.display(exp.data)
+    exp.save_data(exp.data)
+    exp.save_config()
+    with h5py.File(exp.fname) as f:
+        assert f["z"].shape == (25, 1, 2, 2) and "fit_slope" in f
+        again = drift.analyze({k: f[k][()] for k in f})
+    assert again[0]["fit"]["slope"] == pytest.approx(exp.results[0]["fit"]["slope"])
+
+
+def test_lost_points_do_not_end_the_run(tmp_path, monkeypatch):
+    real, calls = OutputDrift._point, []
+
+    def flaky(self, progs):
+        calls.append(1)
+        if len(calls) in (4, 5):
+            raise ConnectionError("board away")
+        return real(self, progs)
+
+    monkeypatch.setattr(OutputDrift, "_point", flaky)
+    exp, _ = run(tmp_path, monkeypatch, duration_s=6000.0)
+    assert len(exp.data["data"]["t_s"]) == 19 and amplitude(exp)["fit"]["ok"]
+
+
+def test_open_loop_gives_no_result(tmp_path, monkeypatch, capsys):
+    exp, _ = run(tmp_path, monkeypatch, {"adc_noise": 1.0}, duration_s=6000.0)
+    exp.display(exp.data)
+    assert "no usable signal" in capsys.readouterr().out
+    assert not np.any(exp.data["data"]["fit_ok"])
+
+
+def test_bad_requests_are_refused(tmp_path, monkeypatch):
+    for change, text in (
+        ({"ref_chs": []}, "ref_chs"),
+        ({"ref_chs": [2]}, "ref_chs"),
+        ({"out_gain": 40000}, "out_gain"),
+        ({"duration_s": 600.0}, "at least 10"),
+        ({"window_us": 200.0}, "65535"),
+    ):
+        with pytest.raises(ValueError, match=text):
+            run(tmp_path, monkeypatch, **change)
+
+
+# external log --------------------------------------------------------------------------------------------
+
+
+def test_external_log_separates_the_common_drift(tmp_path):
+    """Output and reference share a drift: the ratio is flat, the meter sees it."""
+    rng = np.random.default_rng(8)
+    t = 1.8e9 + np.arange(289) * 300.0
+    common = 4e-4 * (t - t[0]) / DAY
+    ratio = 1e-5 * rng.normal(size=len(t))
+    path = tmp_path / "meter.csv"
+    t_log = 1.8e9 + np.arange(1500) * 60.0
+    volts = 0.35 * (1 + 4e-4 * (t_log - t[0]) / DAY + 1e-5 * rng.normal(size=1500))
+    lines = [f"{a:.1f},{v:.9f},{23 + 0.1 * np.sin(a / 9000):.3f}" for a, v in zip(t_log, volts)]
+    path.write_text("Time,Voltage (V),Temp (C)\n" + "\n".join(lines))
+    t_read, y_read, temp = drift.read_log(path, unit="V")
+    assert len(t_read) == 1500 and temp is not None
+    res = drift.compare_log(t, ratio, t_read, y_read)
+    assert not res["ratio"]["slope_seen"]
+    assert res["common"]["slope"] * DAY == pytest.approx(4e-4, rel=0.05)
+    assert res["log"]["slope"] == pytest.approx(np.polyfit(t - t[0], common, 1)[0], rel=0.05)
+
+
+def test_log_formats(tmp_path):
+    path = tmp_path / "power.csv"
+    path.write_text("date;dBm\n2026-12-24T10:00:00;-10.00\n2026-12-24T10:01:00;-10.10\n")
+    t, y, temp = drift.read_log(path, unit="dBm")
+    assert t[1] - t[0] == 60 and temp is None
+    assert y[1] - y[0] == pytest.approx(np.log(10 ** (-0.1 / 20)))
+    with pytest.raises(ValueError, match="cannot be a V"):
+        drift.read_log(path, unit="V")

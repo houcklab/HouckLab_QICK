@@ -11,7 +11,7 @@ from qicklab.core import io
 from qicklab.core.config import check_gain
 from qicklab.hardware.board import BaseConfig, FF_Qubits
 from qicklab.hardware.rfsoc import DEFAULT_TIMEOUT_S, makeProxy
-from qicklab.hardware.yoko import HeldYoko, open_charge_yoko, ramp_to
+from qicklab.hardware.yoko import HeldYoko, NoYoko, open_charge_yoko, ramp_to
 
 
 @dataclass
@@ -106,6 +106,9 @@ def build_context(
             f"Set it from the runner (ADC_Offset)."
         )
 
+    if yoko_addr is None and start_voltage != 0:
+        raise ValueError(f"bias {start_voltage} V asked for in a session without a charge source")
+
     soc, soccfg = makeProxy(
         host=rfsoc_host, port=rfsoc_port, name=rfsoc_name, timeout=rfsoc_timeout_s
     )
@@ -126,14 +129,18 @@ def build_context(
         yoko_fixed=yoko_fixed,
     )
 
-    rm = pyvisa.ResourceManager()
-    yoko = open_charge_yoko(rm, yoko_addr, start_voltage)
-    try:
-        ramp_to(yoko, start_voltage)
-    except BaseException:  # nobody else holds the handle yet
-        yoko.close()
-        raise
-    if yoko_fixed:
+    if yoko_addr is None:
+        yoko = NoYoko()
+        print("[charge yoko] none in this session: no charge source is opened")
+    else:
+        rm = pyvisa.ResourceManager()
+        yoko = open_charge_yoko(rm, yoko_addr, start_voltage)
+        try:
+            ramp_to(yoko, start_voltage)
+        except BaseException:  # nobody else holds the handle yet
+            yoko.close()
+            raise
+    if yoko_fixed and yoko_addr is not None:
         yoko = HeldYoko(yoko, start_voltage)
         print(f"[charge yoko] yoko_fixed: held at {start_voltage} V, no step moves it")
 

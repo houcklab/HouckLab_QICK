@@ -146,7 +146,7 @@ class Setup:
     rfsoc_host: str = "192.168.0.103"
     rfsoc_port: int = 8888
     rfsoc_name: str = "myqick"
-    yoko_addr: str = "GPIB1::9::INSTR"  # charge-line yoko, voltage mode
+    yoko_addr: str | None = "GPIB1::9::INSTR"  # charge-line yoko, voltage mode; None: no source
     board_overrides: dict = field(default_factory=dict, hash=False)
     ff_qubits: dict | None = field(default=None, hash=False)  # None = hardware.board.FF_QUBITS
     twpa: TwpaSetup | None = None

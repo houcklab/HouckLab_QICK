@@ -98,7 +98,8 @@ A session runner (`runners/CSTQ03_nucell_fab2026_10_session.py`,
 `runners/CSTQ03_qcage_fab2026_09_session.py`) builds `SESSION = Session(DEVICE, qubit_readout=...,
 qubit_pulse=..., bias_v=...)`, a `STEP` dict of recipes and `PLAN = [...]`. `run(SESSION, PLAN)`
 connects (RFSoC over Pyro4, charge yoko), validates the device against the board and runs the
-steps in order. `run(SESSION, plan, dry_run=True)` (`--dry-run`) compiles every program against
+steps in order. `runners/bench.py` is the session for cable loops on the bench: no sample, no charge
+yoko (`python -m runners.bench --data <folder> --dry-run`). `run(SESSION, plan, dry_run=True)` (`--dry-run`) compiles every program against
 the fakes in `qicklab/core/fakes.py`, saves to a temp folder and plays nothing; steps with many
 repetitions stop at the dry-run guard (`INCOMPLETE`), so dry-run those with few. Guides:
 `docs/running_a_session.md`, `docs/parameters.md` (every knob, units, defaults).

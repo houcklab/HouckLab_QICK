@@ -19,6 +19,7 @@ from qicklab.core.session import GROUPS, Step
 from qicklab.runs import groups as G
 from qicklab.runs.active_reset import run_active_reset_verify
 from qicklab.runs.auto_coherence import AUTO_COHERENCE_PARAMS, run_auto_coherence
+from qicklab.runs.bench import run_output_drift, run_output_noise
 from qicklab.runs.charge_dispersion import (
     run_charge_dispersion_quasicw,
     run_charge_dispersion_ramsey,
@@ -149,6 +150,91 @@ def constant_two_tone(*, hold_s=None):
     The tone period is the tones group's tone_length. docs/experiments/cw_tones.md
     """
     return _step("constant_two_tone", locals())
+
+
+_NOISE = _Slot(
+    "noise_params",
+    _keys(
+        "out_ch",
+        "out_nqz",
+        "ro_chs",
+        "out_freqs",
+        "out_gain",
+        "out_gains",
+        "level_ro_freq",
+        "far_detuning",
+        "records",
+        "read_period_us",
+        "read_blocks",
+        "cable_delay_us",
+        "gate_time_us",
+        "alpha_mhz",
+    ),
+)
+_DRIFT = _Slot(
+    "drift_params",
+    _keys(
+        "out_ch",
+        "ref_chs",
+        "out_nqz",
+        "ro_chs",
+        "out_freqs",
+        "out_gain",
+        "window_us",
+        "reps",
+        "interval_s",
+        "duration_s",
+    ),
+)
+
+
+def output_noise(
+    *,
+    out_ch=None,
+    out_nqz=None,
+    ro_chs=(0, 1),
+    out_freqs=(1500, 2000, 2350),
+    out_gain=30000,
+    out_gains=(7500, 15000),
+    level_ro_freq=160,
+    far_detuning=-100,
+    records=256,
+    read_period_us=1.0,
+    read_blocks=32,
+    cable_delay_us=0.0035,
+    gate_time_us=0.0132,
+    alpha_mhz=106,
+):
+    """Bench loopback (OutputNoise): noise of an output against offset, and its gate error.
+
+    out_ch / out_nqz None: the qubit generator's. ro_chs: two readouts behind a splitter, one gives
+    upper limits only. out_freqs [MHz]: output frequencies; (0,) holds a level and looks around
+    level_ro_freq. cable_delay_us: analog delay of the loop, about 0.005 per meter.
+    docs/experiments/output_noise.md
+    """
+    return _step("output_noise", locals())
+
+
+def output_drift(
+    *,
+    out_ch=None,
+    ref_chs=(5, 6),
+    out_nqz=None,
+    ro_chs=(0,),
+    out_freqs=(2000,),
+    out_gain=30000,
+    window_us=10,
+    reps=200,
+    interval_s=60,
+    duration_s=86400,
+):
+    """Bench loopback (OutputDrift): amplitude and phase of an output against references, for hours.
+
+    out_ch / out_nqz None: the qubit generator's. ref_chs: generators played in the same shot.
+    One point every interval_s [s] for duration_s [s], appended to the file as it is taken.
+    docs/experiments/output_drift.md
+    """
+    return _step("output_drift", locals())
 
 
 # live_plot rides in the group overrides: a None is dropped there, so with it off the run
@@ -1445,6 +1531,8 @@ def zero_span_parity(
 
 _register("constant_tone", run_constant_tone, "A", _CW)
 _register("constant_two_tone", run_constant_two_tone, "A", _CW)
+_register("output_noise", run_output_noise, "A", _NOISE)
+_register("output_drift", run_output_drift, "A", _DRIFT)
 _register("transmission_fit", run_transmission_fit, "A", _TRANSMISSION_OVERRIDES)
 _register("transmission_sweep", run_transmission_sweep, "A", _TRANSMISSION_OVERRIDES)
 _register(

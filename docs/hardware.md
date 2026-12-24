@@ -117,6 +117,8 @@ The pin index is the one in the `print(soccfg)` list of tProc output pins.
 
 Yokogawa GS200 at `GPIB1::9::INSTR` in voltage mode, connected to the charge line.
 
+- `Setup(yoko_addr=None)` makes a session without a charge source, for a bench (`runners/bench.py`):
+  nothing is opened, the bias must be 0, and a step that moves the bias raises `ChargeLineError`.
 - `connect()` opens it with `open_charge_yoko(rm, address, start_voltage)` and then ramps to the
   session `bias_v`. `run()` closes the VISA session in `finally`. Closing does not turn the output
   off: the source keeps holding the last level.

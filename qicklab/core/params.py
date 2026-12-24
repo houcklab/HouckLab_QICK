@@ -248,7 +248,7 @@ _DEVICE = (
     ("Setup.rfsoc_name", "text", "QICK server name registered on the nameserver", "hardware",
      "connect makeProxy", ""),
     ("Setup.yoko_addr", "text", "VISA address of the charge-line yoko (voltage mode)",
-     "hardware", "connect open_charge_yoko", ""),
+     "hardware", "connect open_charge_yoko", "None: no charge source, nothing is opened"),
     ("Setup.board_overrides", "dict", "keys merged over BASE_CONFIG (nqz, qubit_nqz, "
      "cavity_winding_*, trig_*)", "hardware", "Setup.board_config Device.validate",
      "connect refuses a non-empty dict: build_context does not apply it yet"),
@@ -414,6 +414,8 @@ for _group, _rows in _GROUPS.items():
 STEP_FUNCTIONS = {
     "constant_tone": "run_constant_tone",
     "constant_two_tone": "run_constant_two_tone",
+    "output_noise": "run_output_noise",
+    "output_drift": "run_output_drift",
     "transmission_fit": "run_transmission_fit",
     "transmission_sweep": "run_transmission_sweep",
     "chi_shift": "run_chi_shift",
@@ -787,6 +789,37 @@ _F_VIRT = {"f_virt_mhz": ("MHz", "virtual detuning: phase advance of the second 
 
 _recipe("constant_tone", "hold_s")
 _recipe("constant_two_tone", "hold_s")
+_BENCH = {
+    "out_ch":    ("index", "generator under test", "runs", "None: qubit_ch"),
+    "out_nqz":   ("1", "Nyquist zone of the generators", "runs", "None: qubit_nqz"),
+    "ro_chs":    ("index", "ADC readouts behind the splitter", "runs", "None: the board's ro_chs"),
+    "out_freqs": ("MHz", "output frequencies, one after the other"),
+    "out_gain":  ("DAC units", "gain of the constant tone, 0..32767"),
+}
+_recipe("output_noise",
+        "out_ch out_nqz ro_chs out_freqs out_gain out_gains level_ro_freq far_detuning records "
+        "read_period_us read_blocks cable_delay_us gate_time_us alpha_mhz", own=_BENCH | {
+            "out_freqs":      ("MHz", "output frequencies; (0,) holds a level"),
+            "out_gains":      ("DAC units", "extra gains for the noise density against gain"),
+            "level_ro_freq":  ("MHz", "readout frequency and reference tone of a held level"),
+            "far_detuning":   ("MHz", "readout minus output frequency of the far capture",
+                               "runs", "negative: lower sideband, where f01 - |alpha| lies"),
+            "records":        ("1", "decimated records per capture"),
+            "read_period_us": ("us", "spacing of the accumulated reads"),
+            "read_blocks":    ("1", "blocks of 16000 accumulated reads (0: none)"),
+            "cable_delay_us": ("us", "analog delay of the loop, output to ADC", "analysis"),
+            "gate_time_us":   ("us", "pi/2 pulse length the error is quoted for", "analysis"),
+            "alpha_mhz":      ("MHz", "anharmonicity the leakage is quoted for", "analysis"),
+        })
+_recipe("output_drift",
+        "out_ch ref_chs out_nqz ro_chs out_freqs out_gain window_us reps interval_s duration_s",
+        own=_BENCH | {
+            "ref_chs":    ("index", "reference generators played in the same shot"),
+            "window_us":  ("us", "ADC window of each tone"),
+            "reps":       ("shots", "shots averaged per time point"),
+            "interval_s": ("s", "time between two points"),
+            "duration_s": ("s", "length of the run"),
+        })
 _LIVE_PLOT = {"live_plot": ("flag", "live transmission window: each point drawn as it is "
                                     "measured, beside the earlier sweeps (waterfall, dip drift)",
                             "runs", "None: off; the measurement and its cfg are unchanged "
@@ -1131,6 +1164,45 @@ _ARV, _MRC, _ZSPC = "ActiveResetVerify", "ModifiedRamsey", "ZeroSpanParity"
 _ROPT, _QOPT = "ReadOpt_wSingleShotFF", "QubitPulseOpt_wSingleShotFF"
 
 _CFG = (
+    # bench loopback (output_noise, output_drift)
+    ("out_ch", "cfg", "index", "generator under test", "experiments", "OutputDrift OutputNoise",
+     ""),
+    ("out_nqz", "cfg", "1", "Nyquist zone of the bench generators", "experiments",
+     "OutputDrift OutputNoise", ""),
+    ("out_freqs", "cfg", "MHz", "output frequencies, one after the other", "experiments",
+     "OutputDrift OutputNoise", ""),
+    ("out_freq", "cfg", "MHz", "output frequency of one bench program", "experiments",
+     "OutputDrift OutputNoise", "program cfg only, not saved"),
+    ("out_gain", "cfg", "DAC units", "gain of the constant tone", "experiments",
+     "OutputDrift OutputNoise", ""),
+    ("out_gains", "cfg", "DAC units", "extra gains for the noise density against gain",
+     "experiments", "OutputNoise", ""),
+    ("ro_freq", "cfg", "MHz", "readout frequency of one bench program", "experiments",
+     "OutputNoise", "program cfg only, not saved"),
+    ("read_samples", "cfg", "1", "decimated samples per ADC window", "experiments",
+     "OutputNoise", "program cfg only, not saved"),
+    ("level_ro_freq", "cfg", "MHz", "readout frequency and reference tone of a held level",
+     "experiments", "OutputNoise", ""),
+    ("far_detuning", "cfg", "MHz", "readout minus output frequency of the far capture",
+     "experiments", "OutputNoise", ""),
+    ("records", "cfg", "1", "decimated records per capture", "experiments", "OutputNoise", ""),
+    ("read_period_us", "cfg", "us", "spacing of the accumulated reads", "experiments",
+     "OutputNoise", ""),
+    ("read_blocks", "cfg", "1", "blocks of 16000 accumulated reads", "experiments",
+     "OutputNoise", ""),
+    ("cable_delay_us", "cfg", "us", "analog delay of the loop, output to ADC", "experiments",
+     "OutputNoise", ""),
+    ("gate_time_us", "cfg", "us", "pi/2 pulse length the error is quoted for", "experiments",
+     "OutputNoise", ""),
+    ("alpha_mhz", "cfg", "MHz", "anharmonicity the leakage is quoted for", "experiments",
+     "OutputNoise", ""),
+    ("ref_chs", "cfg", "index", "reference generators played in the same shot", "experiments",
+     "OutputDrift", ""),
+    ("gens", "cfg", "index", "generators in the order they play, out_ch first", "experiments",
+     "OutputDrift", "program cfg only, not saved"),
+    ("window_us", "cfg", "us", "ADC window of each tone", "experiments", "OutputDrift", ""),
+    ("interval_s", "cfg", "s", "time between two points", "experiments", "OutputDrift", ""),
+    ("duration_s", "cfg", "s", "length of the run", "experiments", "OutputDrift", ""),
     # (key, scope, units, meaning, layer, read_by, notes)
     # board wiring (hardware.board.BASE_CONFIG)
     ("res_ch", "cfg", "index", "readout DAC generator channel", "hardware", _ALL, "0"),
@@ -1377,6 +1449,12 @@ for _row in _CFG:
 # run functions carry them on ctx.config). Each cites the qicklab/experiments, qicklab/analysis
 # or qicklab/runs file in which the AST lint finds its literal cfg subscript.
 UNRECORDED_CFG = {
+    **{(k, "cfg"): "output_noise.py: bench loopback, added after the golden was frozen" for k in (
+        "out_ch", "out_nqz", "out_freqs", "out_freq", "out_gain", "out_gains", "ro_freq",
+        "read_samples", "level_ro_freq", "far_detuning", "records", "read_period_us",
+        "read_blocks", "cable_delay_us", "gate_time_us", "alpha_mhz")},
+    **{(k, "cfg"): "output_drift.py: bench loopback, added after the golden was frozen" for k in (
+        "ref_chs", "gens", "window_us", "interval_s", "duration_s")},
     ("Qubit_number", "cfg:rabi"): "rabi.py: AmplitudeRabiFF_N.save_data (flat-top Rabi)",
     ("qubit_gain", "cfg:rabi"): "rabi.py: AmplitudeRabiFF_N.acquire gain loop (flat-top Rabi)",
     ("gain_start", "cfg"): "rabi.py: AmplitudeRabiFF_N gain grid (flat-top Rabi)",
@@ -1506,6 +1584,10 @@ for _key, _units, _meaning, _read_by, _notes in _UNRECORDED:
 # that these and the golden's recorded classes are every ExperimentClass under
 # qicklab/experiments, and that every literal key of the class and its program is listed.
 UNREACHED_CLASSES = {
+    "OutputDrift": ("output_drift.py", "InterleavedOutputsProgram",
+                    "added 2026-12-24, after the golden was frozen; tested on the emulator"),
+    "OutputNoise": ("output_noise.py", "BenchToneProgram",
+                    "added 2026-12-24, after the golden was frozen; tested on the emulator"),
     "AmplitudeRabiFF_N": ("rabi.py", "AmplitudeRabiPointProg",
                           "flat-top Rabi: run_amplitude_rabi with a flat-top qubit pulse; "
                           "no label has one"),
@@ -1517,6 +1599,8 @@ UNREACHED_CLASSES = {
                                 "runs undriven_readout_optimize"),
 }
 _UNREACHED_READS = {
+    "OutputDrift": "ro_chs reps rounds soft_avgs",
+    "OutputNoise": "ro_chs reps rounds soft_avgs",
     # class: the cfg keys it reads in their plain "cfg" meaning (its cfg:<variant> and
     # UNRECORDED_CFG rows name it already)
     "AmplitudeRabiFF_N": (

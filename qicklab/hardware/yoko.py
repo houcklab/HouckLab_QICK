@@ -55,6 +55,24 @@ class HeldYoko:
         )
 
 
+class NoYoko:
+    """ctx.yoko of a session without a charge source (Setup.yoko_addr None), e.g. on a bench.
+
+    Nothing is opened. close() does nothing; a step that asks for the bias raises."""
+
+    resource_name = None
+
+    def close(self):
+        pass
+
+    def query(self, cmd):
+        raise ChargeLineError(
+            f"this session has no charge source (Setup.yoko_addr is None): refused {cmd!r}"
+        )
+
+    write = query
+
+
 def bias_held(yoko, step, instead):
     """True when `yoko` is held (HeldYoko), after printing what `step` does instead of moving it."""
     if not isinstance(yoko, HeldYoko):

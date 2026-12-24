@@ -20,6 +20,7 @@ import pytest
 
 from devices.archive.CSTQ03_2026_10_01 import DEVICE
 from qicklab.core.config import rebuild_singleshot_config
+from qicklab.core import params as P
 from qicklab.core.context import build_context
 from qicklab.core.device import ParityParams
 from qicklab.core.session import GROUPS, Step
@@ -67,6 +68,14 @@ CANONICAL = {  # design.md "Device / session layer": step -> regime
     "charge_transmission_sweep": "A",
     "zero_span_parity": "B",
 }
+
+# Steps added after the golden was frozen (docs/dev/READINESS.md):
+# step -> (regime, the slot merged whole into the experiment's cfg, the class that reads that cfg)
+ADDED_STEPS = {
+    "output_noise": ("A", "noise_params", "OutputNoise"),
+    "output_drift": ("A", "drift_params", "OutputDrift"),
+}
+CANONICAL |= {step: regime for step, (regime, _, _) in ADDED_STEPS.items()}
 
 # keywords that are not legacy keys of a slot table: they carry another Step or a shared dict
 SPECIAL_KEYWORDS = {
@@ -390,6 +399,11 @@ def test_own_slot_keys_are_what_the_run_reads(step, slot):
         assert reads.merged.get(()) == {"ctx.working_config"}
         assert set(value) <= golden_reads("RunChiShift", "ChiShift")
         return
+    if slot == ADDED_STEPS.get(step, (None, None, None))[1]:  # no golden: the registry's read_by,
+        assert () in reads.merged  # which tests/test_params_registry.py checks against the code
+        cls = ADDED_STEPS[step][2]
+        assert set(value) <= {p.key for p in P.entries("cfg") if cls in p.read_by}
+        return
     assert "<dynamic>" not in reads.at(), reads.kinds()
     assert set(value) == reads.at()
 
@@ -422,6 +436,10 @@ WHOLE_DICT_MERGES = {
     ("auto_coherence", "AutoCoherence_override_params", ()): "over AUTO_COHERENCE_PARAMS",
     ("zero_span_parity", ZSP, ("ZSP_StrobeParams",)): "the ZeroSpanParity cfg (golden)",
     ("zero_span_parity", ZSP, ("ZSP_DecimatedParams",)): "the ZeroSpanParity cfg (source)",
+} | {
+    (step, slot, ()): "the experiment's cfg: test_own_slot_keys (registry)"
+    for step, (_, slot, _) in ADDED_STEPS.items()
+    if slot is not None
 }
 
 
