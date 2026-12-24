@@ -28,6 +28,7 @@ from qicklab.runs.charge_dispersion import (
 from qicklab.runs.charge_sweep import run_charge_sweep, run_charge_transmission_sweep
 from qicklab.runs.clifford_rb import run_clifford_rb
 from qicklab.runs.coherence import run_t1, run_t1_t2e, run_t1_t2r_t2e, run_t2, run_t2e
+from qicklab.runs.dephasing import run_noise_spectrum, run_photon_dephasing
 from qicklab.runs.interleave import run_interleaved_coherence
 from qicklab.runs.modified_ramsey import run_modified_ramsey, run_modified_ramsey_control
 from qicklab.runs.rabi import run_amplitude_rabi
@@ -291,6 +292,87 @@ def clifford_rb(
     docs/experiments/clifford_rb.md
     """
     return _step("clifford_rb", locals())
+
+
+_PHOTON = _Slot(
+    "PD_params",
+    _keys(
+        "kappa_mhz",
+        "tone_center",
+        "tone_freqs",
+        "tone_gains",
+        "times",
+        "shots",
+        "relax_delay",
+        "plot_disp",
+    ),
+)
+_SPECTRUM = _Slot(
+    "NS_params",
+    _keys(
+        "max_time",
+        "time_shares",
+        "spacings",
+        "trains",
+        "rabi_freqs",
+        "kappa_mhz",
+        "chi2_mhz",
+        "dispersion_mhz",
+        "shots",
+        "relax_delay",
+        "plot_disp",
+    ),
+)
+
+
+def photon_dephasing(
+    *,
+    kappa_mhz=None,
+    tone_center=None,
+    tone_freqs=None,
+    tone_gains=None,
+    times=(6, 12, 24, 48),
+    shots=1000,
+    relax_delay=500,
+    plot_disp=False,
+):
+    """Echo with a weak tone on the readout mode (PhotonDephasing): 2chi, photons, thermal limit.
+
+    kappa_mhz [MHz]: full linewidth from R.chi_shift, required. tone_center [MHz]: middle of the
+    mode frequencies for 0 and 1 (None: the readout frequency); tone_freqs [MHz] (None: center and
+    one linewidth to either side); tone_gains [DAC units] on resonance (None: 0.025 and 0.05 of the
+    readout gain). times [us]: one half of the echo. relax_delay [us]: 5 T1 or more.
+    docs/experiments/photon_dephasing.md
+    """
+    return _step("photon_dephasing", locals())
+
+
+def noise_spectrum(
+    *,
+    max_time=200,
+    time_shares=(0.2, 0.5, 1.0),
+    spacings=None,
+    trains=("cpmg", "xy8"),
+    rabi_freqs=None,
+    kappa_mhz=None,
+    chi2_mhz=None,
+    dispersion_mhz=0.0,
+    shots=2000,
+    relax_delay=500,
+    plot_disp=False,
+):
+    """Dephasing noise spectrum (NoiseSpectrum): T1, echo and CPMG / XY trains or spin locking.
+
+    max_time [us]: longest total time, 1 to 1.5 times the best T2; time_shares: the times played, as
+    fractions of it. spacings [us]: pulse center to center, 8 sigma or more; each looks at
+    1/(2 spacing) (None: doubling from 0.5 us or 8.1 sigma to max_time / 10). trains: some of
+    "cpmg", "xy4", "xy8". rabi_freqs [MHz], "hourly" or "full": spin locking at these Rabi
+    frequencies in place of the trains, for the photon step; it needs kappa_mhz and chi2_mhz [MHz],
+    linewidth and 2chi of the readout mode. dispersion_mhz [MHz]: full width of the charge
+    dispersion. relax_delay [us]: 5 T1 or more.
+    docs/experiments/noise_spectrum.md
+    """
+    return _step("noise_spectrum", locals())
 
 
 # live_plot rides in the group overrides: a None is dropped there, so with it off the run
@@ -1590,6 +1672,8 @@ _register("constant_two_tone", run_constant_two_tone, "A", _CW)
 _register("output_noise", run_output_noise, "A", _NOISE)
 _register("output_drift", run_output_drift, "A", _DRIFT)
 _register("clifford_rb", run_clifford_rb, "B", _RB)
+_register("photon_dephasing", run_photon_dephasing, "A", _PHOTON)
+_register("noise_spectrum", run_noise_spectrum, "A", _SPECTRUM)
 _register("transmission_fit", run_transmission_fit, "A", _TRANSMISSION_OVERRIDES)
 _register("transmission_sweep", run_transmission_sweep, "A", _TRANSMISSION_OVERRIDES)
 _register(

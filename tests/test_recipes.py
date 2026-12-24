@@ -76,6 +76,8 @@ ADDED_STEPS = {
     "output_noise": ("A", "noise_params", "OutputNoise"),
     "output_drift": ("A", "drift_params", "OutputDrift"),
     "clifford_rb": ("B", None, None),
+    "photon_dephasing": ("A", None, None),
+    "noise_spectrum": ("A", None, None),
 }
 CANONICAL |= {step: regime for step, (regime, _, _) in ADDED_STEPS.items()}
 

@@ -415,6 +415,8 @@ for _group, _rows in _GROUPS.items():
 STEP_FUNCTIONS = {
     "constant_tone": "run_constant_tone",
     "constant_two_tone": "run_constant_two_tone",
+    "photon_dephasing": "run_photon_dephasing",
+    "noise_spectrum": "run_noise_spectrum",
     "clifford_rb": "run_clifford_rb",
     "output_noise": "run_output_noise",
     "output_drift": "run_output_drift",
@@ -791,6 +793,36 @@ _F_VIRT = {"f_virt_mhz": ("MHz", "virtual detuning: phase advance of the second 
 
 _recipe("constant_tone", "hold_s")
 _recipe("constant_two_tone", "hold_s")
+_recipe("photon_dephasing",
+        "kappa_mhz tone_center tone_freqs tone_gains times shots relax_delay plot_disp", own={
+    "kappa_mhz":   ("MHz", "full linewidth of the readout mode, from R.chi_shift", "runs",
+                    "required: None raises"),
+    "tone_center": ("MHz", "middle of the mode frequencies for the qubit in 0 and 1", "runs",
+                    "None: the readout frequency"),
+    "tone_freqs":  ("MHz", "tone frequencies, one program each", "runs",
+                    "None: the center and one linewidth to either side"),
+    "tone_gains":  ("DAC units", "tone gains on resonance; 0 is always added", "runs",
+                    "None: 0.025 and 0.05 of the readout gain"),
+    "times":       ("us", "one half of the echo; the shortest at least 4 photon lifetimes"),
+    "shots":       ("shots", "shots per tone frequency, each with all sequences"),
+})
+_recipe("noise_spectrum",
+        "max_time time_shares spacings trains rabi_freqs kappa_mhz chi2_mhz dispersion_mhz shots "
+        "relax_delay plot_disp", own={
+    "max_time":    ("us", "longest total time of a sequence"),
+    "time_shares": ("1", "total times played, as fractions of max_time"),
+    "spacings":    ("us", "pulse center to pulse center; at least 8 sigma", "runs",
+                    "None: doubling from 0.5 us or 8.1 sigma to max_time / 10"),
+    "trains":      ("text", "pulse trains: cpmg, xy4, xy8"),
+    "rabi_freqs":  ("MHz", 'spin locking at these Rabi frequencies, or "hourly" / "full"', "runs",
+                    "None: pulse trains"),
+    "kappa_mhz":   ("MHz", "full linewidth of the readout mode", "runs",
+                    "required with rabi_freqs"),
+    "chi2_mhz":    ("MHz", "2chi of the readout mode", "runs", "required with rabi_freqs"),
+    "dispersion_mhz": ("MHz", "full width of the charge dispersion; Rabi frequencies stay above "
+                       "1.5 times this"),
+    "shots":       ("shots", "shots, each with all sequences"),
+})
 _recipe("clifford_rb",
         "gates gate_cycles idle_cycles gain drag detuning_mhz vz_deg anharm_mhz lengths circuits "
         "purity_circuits shots passes seed relax_delay t1_us t2_us", own={
@@ -1192,6 +1224,33 @@ _ARV, _MRC, _ZSPC = "ActiveResetVerify", "ModifiedRamsey", "ZeroSpanParity"
 _ROPT, _QOPT = "ReadOpt_wSingleShotFF", "QubitPulseOpt_wSingleShotFF"
 
 _CFG = (
+    # echo with a tone on the readout mode (photon_dephasing), pulse trains (noise_spectrum)
+    ("kappa_mhz", "cfg", "MHz", "full linewidth of the readout mode", "experiments",
+     "NoiseSpectrum PhotonDephasing", ""),
+    ("chi2_mhz", "cfg", "MHz", "2chi of the readout mode", "experiments", "NoiseSpectrum", ""),
+    ("dispersion_mhz", "cfg", "MHz", "full width of the charge dispersion", "experiments",
+     "NoiseSpectrum", ""),
+    ("rabi_freqs", "cfg", "MHz", "Rabi frequencies of the spin lock", "experiments",
+     "NoiseSpectrum", "None: pulse trains"),
+    ("tone_center", "cfg", "MHz", "middle of the mode frequencies for 0 and 1", "experiments",
+     "PhotonDephasing", ""),
+    ("tone_freqs", "cfg", "MHz", "tone frequencies, one program each", "experiments",
+     "PhotonDephasing", ""),
+    ("tone_freq", "cfg", "MHz", "tone frequency of one program", "experiments",
+     "PhotonDephasing", "program cfg only, not saved"),
+    ("tone_gains", "cfg", "DAC units", "tone gains on resonance", "experiments",
+     "PhotonDephasing", ""),
+    ("times", "cfg", "us", "one half of the echo", "experiments", "PhotonDephasing", ""),
+    ("fill_time", "cfg", "us", "tone before the first pulse", "experiments", "PhotonDephasing",
+     "10 photon lifetimes, set by the class"),
+    ("max_time", "cfg", "us", "longest total time of a sequence", "experiments",
+     "NoiseSpectrum", ""),
+    ("time_shares", "cfg", "1", "total times as fractions of max_time", "experiments",
+     "NoiseSpectrum", ""),
+    ("spacings", "cfg", "us", "pulse center to pulse center", "experiments", "NoiseSpectrum",
+     ""),
+    ("trains", "cfg", "text", "pulse trains: cpmg, xy4, xy8", "experiments", "NoiseSpectrum",
+     ""),
     # randomized benchmarking (clifford_rb); the tune-up classes read ef_gate too
     ("gate", "cfg", "dict", "gate setting of the record (gate_sequence.Gate)", "experiments",
      "CliffordRB", ""),
@@ -1492,6 +1551,12 @@ for _row in _CFG:
 # run functions carry them on ctx.config). Each cites the qicklab/experiments, qicklab/analysis
 # or qicklab/runs file in which the AST lint finds its literal cfg subscript.
 UNRECORDED_CFG = {
+    **{(k, "cfg"): "photon_dephasing.py: added after the golden was frozen" for k in (
+        "kappa_mhz", "tone_center", "tone_freqs", "tone_freq", "tone_gains", "times",
+        "fill_time")},
+    **{(k, "cfg"): "noise_spectrum.py: added after the golden was frozen" for k in (
+        "max_time", "time_shares", "spacings", "trains", "rabi_freqs", "chi2_mhz",
+        "dispersion_mhz")},
     **{(k, "cfg"): "clifford_rb.py: added after the golden was frozen" for k in (
         "gate", "ef_gate", "rb_lengths", "rb_circuits", "purity_circuits", "passes", "seed",
         "t1_guess_us", "t2_guess_us")},
@@ -1630,6 +1695,11 @@ for _key, _units, _meaning, _read_by, _notes in _UNRECORDED:
 # that these and the golden's recorded classes are every ExperimentClass under
 # qicklab/experiments, and that every literal key of the class and its program is listed.
 UNREACHED_CLASSES = {
+    "PhotonDephasing": ("photon_dephasing.py", "ToneEchoProgram",
+                        "added 2026-12-24, after the golden was frozen; tested on the emulator; "
+                        "its program extends noise_spectrum.PulseTrainProgram"),
+    "NoiseSpectrum": ("noise_spectrum.py", "PulseTrainProgram",
+                      "added 2026-12-24, after the golden was frozen; tested on the emulator"),
     "CliffordRB": ("clifford_rb.py", "CliffordRB",
                    "added 2026-12-24, after the golden was frozen; tested on the emulator; its "
                    "program is gate_sequence.GateSequenceProgram"),
@@ -1648,6 +1718,11 @@ UNREACHED_CLASSES = {
                                 "runs undriven_readout_optimize"),
 }
 _UNREACHED_READS = {
+    # both programs are noise_spectrum.PulseTrainProgram's
+    **{cls: (
+        "res_ch qubit_ch ro_chs nqz qubit_nqz pulse_freq pulse_gain length readout_length "
+        "adc_trig_offset res_phase f_ge pi_gain pi2_gain sigma flattop_length relax_delay shots "
+        "reps rounds soft_avgs") for cls in ("PhotonDephasing", "NoiseSpectrum")},
     # its program is gate_sequence.GateSequenceProgram
     "CliffordRB": (
         "res_ch qubit_ch ro_chs nqz qubit_nqz pulse_freq pulse_gain length readout_length "
