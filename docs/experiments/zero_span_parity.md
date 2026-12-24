@@ -209,6 +209,7 @@ and the bound.
    g → e axis is rotated there. The same holds for `pulse_gain` and `res_phase`, which must
    equal this run's. A cache without them (written before 2026-12-21, or by hand)
    is not checked; if stage 1 had moved the probe in the run that wrote it, recalibrate.
+   A separator given in the step gets nothing added from `zsp_cache.json`.
 8. `parity_drive_freq` must lie in the qubit generator's DDS band `[−f_dds/2,
    +f_dds/2]`, which is QICK's `freq2reg` valid range, **not** `[0, f_dds]`. The rule
    is skipped if the soccfg has no `f_dds`.

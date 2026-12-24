@@ -282,7 +282,11 @@ def _step_pi2_ss(ctx, step, args):
 
 
 def _zsp_fill_from_cache(session, p):
-    """Fill the step's still-None cache entries from zsp_cache.json (same readout/pulse qubits)."""
+    """Fill the step's still-None cache entries from zsp_cache.json (same readout/pulse qubits).
+
+    The separator is one calibration: with any of its vectors given in the step, nothing of the
+    file's (its probe, gain and phase belong to the file's vectors) is added to it.
+    """
     record = io.read_zsp_cache(session.device, session.qubit_pulse)
     if record is None:
         return
@@ -295,6 +299,8 @@ def _zsp_fill_from_cache(session, p):
     for sub in io.ZSP_CACHED:
         target = p.get(sub)
         if not isinstance(target, dict):
+            continue
+        if any(target.get(k) is not None for k in ("g_center", "e_center", "normal", "midpoint")):
             continue
         for key, value in (record.get(sub) or {}).items():
             if key in target and target[key] is None and value is not None:

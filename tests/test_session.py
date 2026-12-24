@@ -787,6 +787,24 @@ def test_zero_span_step_writes_and_reuses_the_cache(fake_board, device, capsys):
     assert seen[-1]["ZSP_ParityFreqs_Cached"]["higher_peak_MHz"] is None
 
 
+def test_a_separator_given_in_the_step_gets_nothing_from_the_cache_file(fake_board, device):
+    """The file's gain and phase would refuse it, or be stored with vectors they do not belong to."""
+    file_sep = {k: np.array([1.0, 2.0]) for k in ("g_center", "e_center", "normal", "midpoint")}
+    file_sep |= {"probe_freq": 6900.25, "pulse_gain": 1200.0, "res_phase": 7.0}
+    peaks = {"lower_peak_MHz": 1.0, "higher_peak_MHz": 2.0}
+    io.write_zsp_cache(device, 5, peaks, file_sep, qubit_readout=5, qubit_pulse=5)
+    own = {k: [5.0, 6.0] for k in ("g_center", "e_center", "normal", "midpoint")}
+    seen = []
+    step = R.zero_span_parity(
+        recalibrate_parity_freqs=False, recalibrate_separator=False, separator_cached=own
+    )
+    run_step(connect(Session(device, 5, 5)), dataclasses.replace(step, fn=_fake_zsp(seen)))
+    separator = seen[-1]["ZSP_Separator_Cached"]
+    assert {k: list(separator[k]) for k in own} == own
+    assert all(separator[k] is None for k in ("probe_freq", "pulse_gain", "res_phase"))
+    assert seen[-1]["ZSP_ParityFreqs_Cached"]["higher_peak_MHz"] == 2.0  # still filled
+
+
 def test_device_parity_wins_over_the_cache(fake_board, device):
     io.write_zsp_cache(
         device,
