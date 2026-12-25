@@ -554,7 +554,9 @@ def analyze_levels(iq, seq, t1_us, f01_mhz, f12_mhz, tone_p1=0.0):
     out["heated"] = (out["p1_change"] - tone_p1 > SEEN_SIGMA * out["p1_change_err"]) | (
         out["p2_change"] > SEEN_SIGMA * out["p2_change_err"]
     )
-    out["heated"][0] = False
+    # a rise the tone could have made by itself is neither heating nor none: tone_p1 is an estimate
+    out["rise_unclear"] = ~out["heated"] & (out["p1_change"] > SEEN_SIGMA * out["p1_change_err"])
+    out["heated"][0] = out["rise_unclear"][0] = False
     for key, name in _RATES.items():
         value, err = linear(x[at[name]], **{name: 1})
         out[key], out[f"{key}_err"] = 1e6 * value, 1e6 * err

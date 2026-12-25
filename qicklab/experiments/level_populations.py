@@ -361,9 +361,14 @@ def _burst_text(d, k):
         f"{p} {d[p + '_change'][k]:+.2g} +/- {d[p + '_change_err'][k]:.2g}" for p in ("p1", "p2")
     )
     tone = float(np.broadcast_to(d.get("tone_p1", 0.0), np.shape(d["p1"]))[k])
-    verdict = "populations rise" if d["heated"][k] else "no heating seen"
-    return (f"  change by the burst: {change}: {verdict}. The tone alone may excite p1 = {tone:.1g} (white dephasing, "
-            f"T_phi = T1)\n  pulse errors after it: 0-1 {d['pi_error'][k]:.3f}, 1-2 {d['ef_error'][k]:.3f}")  # fmt: skip
+    if d["heated"][k]:
+        verdict = "POPULATIONS RISE by more than the tone alone may excite"
+    elif d["rise_unclear"][k]:
+        verdict = "p1 RISES, HEAT OR THE TONE ITSELF: repeat with the tone twice as far away"
+    else:
+        verdict = "no rise seen"
+    return (f"  change by the burst: {change}: {verdict}. The tone alone may excite p1 = {tone:.1g} (estimate: white "
+            f"dephasing, T_phi = T1)\n  pulse errors after it: 0-1 {d['pi_error'][k]:.3f}, 1-2 {d['ef_error'][k]:.3f}")  # fmt: skip
 
 
 def read_series(path):

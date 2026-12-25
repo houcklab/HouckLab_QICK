@@ -468,6 +468,16 @@ def test_bursts_heat_with_their_power(tmp_path, capsys):
     assert pulses[pulses.index(end) + 1].t_us - end.end_us < 0.01
 
 
+def test_a_rise_the_tone_could_make_is_not_called_no_heating(tmp_path, capsys):
+    """Heat of 0.01 where the tone alone may excite 0.014: only a second frequency can tell."""
+    dev = Ladder((0.03, 0.05, 0.05, 0.05), COVERED, heating=0.001)
+    r = measure(dev, tmp_path, burst_gains=[16000], burst_freq=2900.0, burst_length=300.0)
+    assert r["ok"], r["reason"]
+    assert 4 * r["p1_change_err"][1] < r["p1_change"][1] < r["tone_p1"][1]
+    assert r["rise_unclear"].tolist() == [False, True] and not r["heated"].any()
+    assert "HEAT OR THE TONE ITSELF" in capsys.readouterr().out
+
+
 def test_a_burst_of_30_ms_is_one_tone(tmp_path):
     """Longer than an attenuator needs to warm up; 197 joined pulses from a loop."""
     dev = Ladder((0.03, 0.05, 0.05, 0.05), heating=0.005)

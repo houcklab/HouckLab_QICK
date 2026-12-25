@@ -111,6 +111,7 @@ sequences (`seq_*`) and
 |---|---|
 | `p1`, `p2` with `_err`, `_lo`, `_hi` | populations: the first entry is the equilibrium, then one per `burst_gains`; `_lo`, `_hi`: 95 % interval, `_lo` = 0 when nothing is seen |
 | `p1_change`, `p2_change` with `_err`; `heated` | what each burst changed; whether a population rose by more than 3 errors, p1 beyond `tone_p1` |
+| `rise_unclear` | p1 rose by more than 3 errors, but not beyond `tone_p1`: heat or the tone itself. Only a second `burst_freq` tells them apart |
 | `tone_p1`, `burst_rabi_mhz` | p1 that the tone may excite without heat; Rabi frequency the burst would have on 0-1 |
 | `gamma_01`, `gamma_10`, `gamma_12`, `gamma_21`, `gamma_20` | rates in 1/s; the first digit is the start |
 | `ratio_01`, `temp_01_mk` | p1/p0 and the temperature it stands for |
