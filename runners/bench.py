@@ -22,8 +22,12 @@ OUT_CH = 1  # generator under test: 1 is the qubit drive, 2, 4, 5, 6 are the flu
 CARRIERS = (2000,)  # MHz; the band-pass filter in the loop has to pass every one of them
 BASEBAND_CH = 2  # flux line of the *_baseband steps
 BASEBAND_MHZ = 50  # its tone, inside the band of the balun (10 MHz to 1 GHz); no band-pass filter
-REF_CHS = (5, 6)  # references of the drift run: two other generators, combined into the loop
-CABLE_DELAY_US = 0.0035  # analog delay of the loop, about 0.005 per meter of cable
+# references of the drift run: two other generators, combined into the loop. At 2000 MHz they need
+# baluns that pass it: flux lines may have the ones for 10 MHz to 1 GHz
+REF_CHS = (5, 6)
+# TO SET: delay of the whole loop, from a network analyzer: cable (0.005 per meter), band-pass filter
+# (0.002 to 0.003), splitter, attenuators and board. Wrong by more than 10 % hides lines.
+CABLE_DELAY_US = 0.005
 
 RF = {"out_ch": OUT_CH, "out_freqs": CARRIERS}
 BASEBAND = {"out_ch": BASEBAND_CH, "out_nqz": 1, "out_freqs": (BASEBAND_MHZ,)}
@@ -37,7 +41,7 @@ STEP = {
     "line": R.line_response(out_ch=OUT_CH, out_freq=CARRIERS[0]),
     # two readouts behind a splitter; a few minutes
     "noise": R.output_noise(**RF, cable_delay_us=CABLE_DELAY_US),
-    # the same with 100 m of cable (about 0.5 us): lower offsets
+    # the same with 100 m of cable (about 0.5 us): only for the offsets it settles, 0.3 to 1.7 MHz
     "noise_long_cable": R.output_noise(**RF, cable_delay_us=0.5, out_gains=()),
     # noise that multiplies the height of a flux pulse, above and below 60 Hz, then noise added to
     # a held level

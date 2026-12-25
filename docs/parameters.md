@@ -298,7 +298,7 @@ Recipe: `R.output_noise(...)` (`qicklab.runs.recipes`, `help(R.output_noise)`): 
 | `records` | `256` | 1 | decimated records per capture |  |
 | `read_period_us` | `1.0` | us | spacing of the accumulated reads |  |
 | `read_blocks` | `32` | 1 | blocks of 16000 accumulated reads (0: none) |  |
-| `cable_delay_us` | `0.0035` | us | analog delay of the loop, output to ADC |  |
+| `cable_delay_us` | `0.0035` | us | analog delay of the loop, output to ADC | cable, filter, splitter, attenuators and board traces together |
 | `gate_time_us` | `0.0132` | us | pi/2 pulse length the error is quoted for |  |
 | `alpha_mhz` | `106` | MHz | anharmonicity the leakage is quoted for |  |
 

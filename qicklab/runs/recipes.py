@@ -227,7 +227,7 @@ def output_noise(
 
     out_ch / out_nqz None: the qubit generator's. ro_chs: two readouts behind a splitter, one gives
     upper limits only. out_freqs [MHz]: output frequencies; (0,) holds a level and looks around
-    level_ro_freq. cable_delay_us: analog delay of the loop, about 0.005 per meter.
+    level_ro_freq. cable_delay_us: delay of the whole loop, cable (0.005 per meter), filter and all.
     docs/experiments/output_noise.md
     """
     return _step("output_noise", locals())

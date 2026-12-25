@@ -16,6 +16,7 @@ SETTLE_US = 20.0  # tone on before the first trigger
 RECORD_SAMPLES = 1024  # decimated buffer of one readout
 READS_PER_BLOCK = 16000  # below avg_maxlen (16384), so the streamer cannot fall behind
 READ_GAP_US = 0.1  # between two accumulated reads: the loop overhead is about 30 tProc cycles
+LONG_LOOP_US = 0.02  # above: a cable for low offsets, useless for the headline
 SIDE_MHZ = 50.0  # held level: a tone this far above the readout gives the sign of the axis
 SIDE_RECORDS = 4
 RAW_KEYS = ("records", "reads", "side_records")  # complex64 in the file
@@ -476,6 +477,13 @@ def _print_gate(r, d, required):
         f"  what the clock shared by output and ADC does cancels below {_hz(1 / (6e-6 * delay))} "
         f"in the {delay * 1e3:.3g} ns loop: a longer cable or an analyzer with its own reference tells"
     )
+    if delay > LONG_LOOP_US:
+        print(
+            "  a loop this long serves the offsets it settles, the error comes from the short one"
+        )
+    else:
+        print("  that delay has to be the one of cable, filter, splitter and board together, or a")
+        print(f"  line near {_hz(1e6 / delay)} can be missed")
     if _measured(r):
         value = f"{e['r']:.2g} +- {e['err']:.1g} (per Clifford {e['r'] * clifford:.2g})"
     else:

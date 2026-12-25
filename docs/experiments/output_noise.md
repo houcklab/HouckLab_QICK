@@ -19,7 +19,7 @@ Recipe: `R.output_noise(...)` (`qicklab.runs.recipes`, `help(R.output_noise)`): 
 | `records` | `256` | 1 | decimated records per capture |  |
 | `read_period_us` | `1.0` | us | spacing of the accumulated reads |  |
 | `read_blocks` | `32` | 1 | blocks of 16000 accumulated reads (0: none) |  |
-| `cable_delay_us` | `0.0035` | us | analog delay of the loop, output to ADC |  |
+| `cable_delay_us` | `0.0035` | us | analog delay of the loop, output to ADC | cable, filter, splitter, attenuators and board traces together |
 | `gate_time_us` | `0.0132` | us | pi/2 pulse length the error is quoted for |  |
 | `alpha_mhz` | `106` | MHz | anharmonicity the leakage is quoted for |  |
 
@@ -52,8 +52,14 @@ multiplied by 4 sin^2(pi f tau), with tau the analog delay between the two conve
 - A short loop settles offsets from about 1/(6 tau) (48 MHz for 3.5 ns) to 5/(6 tau) (240 MHz):
   there shared noise appears at full strength or more. This is the range that drives leakage.
 - A loop delay between 2 and 3.9 ns has no null from 90 to 210 MHz. 5 ns has one at 200 MHz.
+- **The delay is that of everything between the converters**: cable (5 ns per meter), band-pass filter, splitter,
+  attenuators, baluns and board traces. A filter 0.5 GHz wide alone adds about 2.1 ns (5 poles) to 2.9 ns (7 poles;
+  Butterworth, calculated). So a loop with the filter has 4.5 to 6 ns even with short cables, and its null
+  lies between 165 and 220 MHz. That does no harm if the delay entered is right within 10 %: what is seen there is
+  divided by the small transfer. With a wrong delay a line of the shared clock near the null is missed: at 140 MHz,
+  -55 dBc costs 1.5e-6, and a loop of 7.1 ns entered as 3.5 ns called 1e-6 settled (simulated).
 - `far_detuning=-150` reaches 260 MHz, where the study also asks for discrete tones (multiples of the
-  245.76 MHz reference). The loop must then have no null there: less than 3.8 ns.
+  245.76 MHz reference). A loop with a filter has its null not far from there: take the run at two cable lengths.
 - A 10 m cable brings 3 to 17 MHz within reach, a 100 m cable 0.3 to 1.7 MHz. 100 m of good
   low-loss cable costs about 20 dB at 2 GHz (catalog value for LMR-400), which the ADC noise then
   shows in full.
@@ -66,8 +72,8 @@ multiplied by 4 sin^2(pi f tau), with tau the analog delay between the two conve
 
 The digital latency of the generator and the readout does not count in tau. A clock error acts
 only at the moment a sample is converted, and a number that waits in a register for some clock
-cycles does not pick up a new one (THEORY, not tested on a board). Using the cable delay alone is
-also the safe choice, because a longer tau would make the bound smaller.
+cycles does not pick up a new one (THEORY, not tested on a board). For smooth noise a delay that is too short
+is the safe side, because the bound gets larger. For lines it is not, see above.
 
 ## Pulse sequence
 
@@ -115,8 +121,9 @@ PLAN = [R.output_noise(out_freqs=(0,), level_ro_freq=330)]                      
    add attenuation and start again. **Look at the ADC noise first**: it checks the scale of the
    level ([below](#adc-noise-and-how-many-records)). If the program warns that it is far from
    -150 dBFS/Hz, the level is not to be trusted.
-2. Set `cable_delay_us` to the length of the loop: about 5 ns per meter of cable plus the board
-   traces (to be checked, about 0.5 to 1 ns).
+2. Set `cable_delay_us` to the delay of the whole loop, filter included (`CABLE_DELAY_US` in `runners/bench.py`).
+   Measure it: group delay of S21 on a network analyzer from the output cable to the ADC cable with everything
+   between them in place, plus the board traces (to be checked, about 0.5 to 1 ns). Right within 10 % is enough.
 3. Run. Repeat with a 10 m cable if the 3 to 17 MHz range matters.
 4. Use the bench session, `python -m runners.bench --data <folder>`: it opens no charge source. In a
    session of a device file, `run()` opens the source and ramps it to `bias_v` first. Its steps are
