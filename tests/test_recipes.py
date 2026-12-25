@@ -73,6 +73,7 @@ CANONICAL = {  # design.md "Device / session layer": step -> regime
 # step -> (regime, the slot merged whole into the experiment's cfg, the class that reads that cfg);
 # None, None: the run reads the slot key by key
 ADDED_STEPS = {
+    "output_hold": ("A", None, None),
     "output_noise": ("A", "noise_params", "OutputNoise"),
     "output_drift": ("A", "drift_params", "OutputDrift"),
     "line_response": ("A", "line_params", "LineResponse"),

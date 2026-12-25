@@ -1,4 +1,5 @@
-"""CW tones (F69): one periodic program, held, then always stopped with soc.reset_gens().
+"""CW tones (F69) and output_hold: one periodic program, held, then always stopped with
+soc.reset_gens().
 
 A periodic generator output keeps playing after the tProc `end` and after Python returns, so
 every exit path of ConstantTwoTone / SingleTone (Enter, hold_s, Ctrl-C, no stdin) must call
@@ -11,6 +12,7 @@ import json
 import os
 import time
 
+import h5py
 import pytest
 
 from tests.regression import capture
@@ -151,3 +153,73 @@ def test_run_makes_one_folder_and_saves_the_settings(tmp_path, monkeypatch, run)
     with open(saved) as fid:
         assert json.load(fid)["pulse_freq"] == 7095.4
     assert len(glob.glob(str(tmp_path / "*" / "*"))) == 1
+
+
+# output_hold -------------------------------------------------------------------------------------
+
+
+def _hold(tmp_path, soc, soccfg, **changes):
+    from qicklab.experiments.cw_tones import OutputHold
+
+    cfg = {"out_chs": [1], "out_freqs": [2000.0], "out_gain": 30000, "out_nqz": 1}
+    return OutputHold(
+        path="OutputHold",
+        outerFolder=str(tmp_path) + os.sep,
+        cfg=cfg | changes,
+        soc=soc,
+        soccfg=soccfg,
+    )
+
+
+def test_output_hold_plays_what_it_says(tmp_path, monkeypatch):
+    """Emulated tProc: every output starts at once, repeats its pulse and ends only at the stop."""
+    from qicklab.core import fakes
+    from tests.sim.device import SimSoc
+
+    soc = SimSoc(None, soccfg=fakes.FakeSocCfg())
+    order = []
+    monkeypatch.setattr(soc, "reset_gens", lambda: order.append("stop"))
+    monkeypatch.setattr(time, "sleep", lambda s: order.append((s, len(soc.timelines))))
+    exp = _hold(tmp_path, soc, soc.soccfg, out_chs=[1, 2, 5], out_freqs=[1500.0, 0, 50.0])
+    data = exp.acquire(hold_s=7)["data"]
+    assert order == [(7, 1), "stop"]  # one program, held while it plays, stopped afterwards
+    (block,) = soc.timelines[0].blocks
+    pulses = {p.gen: p for p in block.pulses}
+    assert sorted(pulses) == [1, 2, 5] and len(block.pulses) == 3 and not block.readouts
+    for ch, freq in ((1, 1500.0), (2, 0.0), (5, 50.0)):
+        p = pulses[ch]
+        assert p.freq_mhz == pytest.approx(freq, abs=2e-3) and p.gain == 30000 and p.periodic
+        assert p.phase_deg == 0 and p.t_us == pulses[1].t_us
+    assert data["freq_mhz"] == pytest.approx([1500.0, 0.0, 50.0], abs=2e-3)
+    with h5py.File(exp.fname) as f:
+        assert list(f["gens"]) == [1, 2, 5] and f["off_s"][()] >= f["on_s"][()]
+
+
+def test_output_hold_one_frequency_for_all_and_refusals(tmp_path):
+    soccfg = capture.FakeSocCfg("A")
+    data = _hold(tmp_path, RecordingSoc(), soccfg, out_chs=[1, 2]).acquire(hold_s=0)["data"]
+    assert data["freq_mhz"] == pytest.approx([2000.0, 2000.0], abs=1e-3)
+    for change, text in (
+        ({"out_chs": []}, "out_chs"),
+        ({"out_chs": [1, 1]}, "out_chs"),
+        ({"out_chs": [1, 2, 5], "out_freqs": [2000.0, 50.0]}, "out_chs"),
+        ({"out_gain": 40000}, "out_gain"),
+    ):
+        soc = RecordingSoc()
+        with pytest.raises(ValueError, match=text):
+            _hold(tmp_path, soc, soccfg, **change).acquire(hold_s=0)
+        assert "start_tproc" not in soc.calls  # refused before anything plays
+
+
+def test_output_hold_stops_on_ctrl_c_and_keeps_the_times(tmp_path, monkeypatch):
+    def interrupt(*_):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(builtins, "input", interrupt)
+    soc = RecordingSoc()
+    exp = _hold(tmp_path, soc, capture.FakeSocCfg("A"))
+    with pytest.raises(KeyboardInterrupt):
+        exp.acquire()
+    assert soc.calls[-1] == "reset_gens"
+    with h5py.File(exp.fname) as f:
+        assert "off_s" in f and "config" in f.attrs

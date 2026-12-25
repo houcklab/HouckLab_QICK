@@ -64,6 +64,7 @@ consecutive steps differ in regime. Details in
 | constant_two_tone | `ConstantTwoTone` | A | Resonator + qubit tones on continuously, no readout | [cw_tones.md](cw_tones.md) |
 | constant_tone | `SingleTone` | A | Resonator tone only, no readout | [cw_tones.md](cw_tones.md) |
 | output_noise | `OutputNoise` | A | Bench loop: noise of an output against offset, limits, gate error | [output_noise.md](output_noise.md) |
+| output_hold | `OutputHold` | A | Bench: tones or levels held for an external instrument | [cw_tones.md](cw_tones.md#output_hold) |
 | output_drift | `OutputDrift` | A | Bench loop: slow drift of an output against references | [output_drift.md](output_drift.md) |
 | line_response | `LineResponse` | A | Bench loop: tails, echoes, compression and phase shift of the drive chain, for a 20 ns gate | [line_response.md](line_response.md) |
 | transmission_fit | `CavitySpecFF` | A | Resonator sweep + hanger fit; carries the fit minimum to later steps | [transmission_fit.md](transmission_fit.md) |

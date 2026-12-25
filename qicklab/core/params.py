@@ -426,6 +426,7 @@ STEP_FUNCTIONS = {
     "photon_dephasing": "run_photon_dephasing",
     "noise_spectrum": "run_noise_spectrum",
     "clifford_rb": "run_clifford_rb",
+    "output_hold": "run_output_hold",
     "output_noise": "run_output_noise",
     "output_drift": "run_output_drift",
     "transmission_fit": "run_transmission_fit",
@@ -944,6 +945,11 @@ _BENCH = {
     "out_freqs": ("MHz", "output frequencies, one after the other"),
     "out_gain":  ("DAC units", "gain of the constant tone, 0..32767"),
 }
+_recipe("output_hold", "out_chs out_freqs out_gain out_nqz hold_s", own=_BENCH | {
+    "out_chs":   ("index", "generators that play"),
+    "out_freqs": ("MHz", "one frequency for each output, or one for all; 0 holds a level"),
+    "hold_s":    ("s", "keep the outputs on this long (None: until Enter)"),
+})
 _recipe("output_noise",
         "out_ch out_nqz ro_chs out_freqs out_gain out_gains level_ro_freq far_detuning records "
         "read_period_us read_blocks cable_delay_us gate_time_us alpha_mhz", own=_BENCH | {
@@ -1425,14 +1431,16 @@ _CFG = (
     # bench loopback (output_noise, output_drift)
     ("out_ch", "cfg", "index", "generator under test", "experiments", "OutputDrift OutputNoise",
      ""),
+    ("out_chs", "cfg", "index", "generators that play together", "experiments", "OutputHold",
+     ""),
     ("out_nqz", "cfg", "1", "Nyquist zone of the bench generators", "experiments",
-     "OutputDrift OutputNoise", ""),
+     "OutputDrift OutputHold OutputNoise", ""),
     ("out_freqs", "cfg", "MHz", "output frequencies, one after the other", "experiments",
-     "OutputDrift OutputNoise", ""),
+     "OutputDrift OutputHold OutputNoise", "OutputHold: one for each output, or one for all"),
     ("out_freq", "cfg", "MHz", "output frequency of one bench program", "experiments",
      "LineResponse OutputDrift OutputNoise", "LineResponse: saved; else program cfg only"),
     ("out_gain", "cfg", "DAC units", "gain of the constant tone", "experiments",
-     "OutputDrift OutputNoise", ""),
+     "OutputDrift OutputHold OutputNoise", ""),
     ("out_gains", "cfg", "DAC units", "extra gains for the noise density against gain",
      "experiments", "OutputNoise", ""),
     ("ro_freq", "cfg", "MHz", "readout frequency of one bench program", "experiments",
@@ -1733,6 +1741,7 @@ UNRECORDED_CFG = {
         "out_ch", "out_nqz", "out_freqs", "out_freq", "out_gain", "out_gains", "ro_freq",
         "read_samples", "level_ro_freq", "far_detuning", "records", "read_period_us",
         "read_blocks", "cable_delay_us", "gate_time_us", "alpha_mhz")},
+    ("out_chs", "cfg"): "cw_tones.py: OutputHold, added after the golden was frozen",
     **{(k, "cfg"): "output_drift.py: bench loopback, added after the golden was frozen" for k in (
         "ref_chs", "gens", "window_us", "interval_s", "duration_s")},
     ("Qubit_number", "cfg:rabi"): "rabi.py: AmplitudeRabiFF_N.save_data (flat-top Rabi)",
@@ -1890,6 +1899,8 @@ UNREACHED_CLASSES = {
     "CliffordRB": ("clifford_rb.py", "CliffordRB",
                    "added 2026-12-24, after the golden was frozen; tested on the emulator; its "
                    "program is gate_sequence.GateSequenceProgram"),
+    "OutputHold": ("cw_tones.py", "OutputHoldProg",
+                   "added 2026-12-24, after the golden was frozen; tested on the emulator"),
     "OutputDrift": ("output_drift.py", "InterleavedOutputsProgram",
                     "added 2026-12-24, after the golden was frozen; tested on the emulator"),
     "OutputNoise": ("output_noise.py", "BenchToneProgram",

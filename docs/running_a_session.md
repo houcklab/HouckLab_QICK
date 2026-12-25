@@ -259,7 +259,7 @@ parameters.
 | `qubit_optimize` | QubitPulseOpt_wSingleShotFF | `SingleShot_OptQubit` | B | single_shot |
 | `auto_coherence` | (orchestrator) | `AutoCoherence/run_<timestamp>/auto-*` | B | |
 | `zero_span_parity` | ZeroSpanParity, QubitSpecSliceFF, SingleShotProgramFFMUX | `ZeroSpanParity`, `ZeroSpanParity/ZeroSpanParity_Spec` | B | |
-| `output_noise`, `output_drift`, `line_response` | OutputNoise, OutputDrift, LineResponse (cable loop, no qubit) | the class name | A | |
+| `output_noise`, `output_drift`, `line_response`, `output_hold` | OutputNoise, OutputDrift, LineResponse (cable loop, no qubit), OutputHold (for an instrument) | the class name | A | |
 | `photon_dephasing`, `noise_spectrum` | PhotonDephasing, NoiseSpectrum | the class name | A | |
 | `level_populations` | LevelPopulations | the class name | A | |
 | `ef_calibration`, `gate_tuneup`, `clifford_rb` | EFCalibration, GateTuneup, CliffordRB | the class name | B | single_shot |

@@ -44,6 +44,7 @@ PAGE_OF = {
     "ef_calibration": "gate_tuneup",
     "constant_tone": "cw_tones",
     "constant_two_tone": "cw_tones",
+    "output_hold": "cw_tones",
     "t1_t2e": "coherence_combos",
     "t1_t2r_t2e": "coherence_combos",
     "two_tone_charge_dispersion_quasicw": "charge_dispersion",

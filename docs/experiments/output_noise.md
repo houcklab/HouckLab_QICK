@@ -122,8 +122,22 @@ PLAN = [R.output_noise(out_freqs=(0,), level_ro_freq=330)]                      
    session of a device file, `run()` opens the source and ramps it to `bias_v` first. Its steps are
    `noise` (one carrier, 2000 MHz; `CARRIERS` at the top of `runners/bench.py`), `noise_long_cable`,
    `noise_baseband` and `level_baseband` (flux output, `--step <name>`).
-5. Repeat with the tone on another output and once with the output connector terminated at the
-   splitter input: the second one is the noise floor of the whole method.
+5. Repeat with the tone on another output.
+6. Once, terminate the input of the splitter with 50 ohm instead of the output. The step then ends with
+   "no usable tone ... No result", as it should. Read the line "noise with the tone off": it is the noise of
+   the ADC alone and has to agree with the same line of the runs with the output connected. If those are
+   higher, the silent output or the pickup of the cables adds noise. The records are in the file, and the
+   part that both readouts share, which the splitter cannot remove, comes from them:
+
+   ```python
+   import h5py, numpy as np
+   with h5py.File("..._data.h5") as f:
+       kinds = [k.decode() for k in f["capture_kind"]]
+       z = f["records"][0, kinds.index("off_near")]          # (records, readouts, samples)
+   z = z - z.mean((0, 2), keepdims=True)
+   shared = abs(np.mean(z[:, 0] * z[:, 1].conj())) / np.sqrt(np.prod(np.mean(abs(z) ** 2, (0, 2))))
+   print(shared, "of the ADC noise is shared; 256 records resolve about", 2 / np.sqrt(z[:, 0].size))
+   ```
 
 **Merging an analyzer trace** (no board needed):
 
@@ -172,7 +186,8 @@ converter. A shaped pulse of the same gain has half that amplitude.
 ### Analyzer
 
 A phase-noise or signal-source analyzer with cross-correlation has its own reference and settles
-10 kHz to 30 MHz directly. Typical published sensitivity at a 1 GHz carrier is -174 dBc/Hz at
+10 kHz to 30 MHz directly. The tone for it comes from [`R.output_hold`](cw_tones.md#output_hold)
+(`python -m runners.bench --data <folder> --step hold_tone --mhz 2000`). Typical published sensitivity at a 1 GHz carrier is -174 dBc/Hz at
 10 kHz and -185 dBc/Hz at 1 to 10 MHz (R&S FSWP brochure, with the cross-correlation option), far
 below what is needed here. A spectrum analyzer shows the sum of the tone's noise and the noise of
 its own local oscillator. Read that floor from its data sheet first: if it is above -141 dBc/Hz at
@@ -332,8 +347,7 @@ within 20 %.
 
 - The noise itself, the scale of the ADC level, the sign of the frequency axis, the shape of the
   decimation filter. The program checks scale and sign in every run.
-- That the ADC noise of the two channels is independent. Check: with the splitter input terminated
-  the cross-spectrum has to vanish.
+- That the ADC noise of the two channels is independent. Check: step 6 of [how to run](#how-to-run).
 - That the shared part follows the transfer above. Check: the noise at 3 to 17 MHz rises when the
   short cable is replaced by 10 m, by the amount in the table. The PLLs of the DAC and ADC tiles
   filter the reference differently, which acts like extra delay inside their loop bandwidth.

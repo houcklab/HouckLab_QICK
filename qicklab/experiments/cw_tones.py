@@ -2,6 +2,7 @@ import time
 
 from qick import QickProgram
 
+from qicklab.core.config import check_gain
 from qicklab.core.experiment import ExperimentClass
 
 # A periodic const pulse is repeated by the generator itself, back to back, until another pulse
@@ -210,3 +211,49 @@ class SingleTone(ExperimentClass):
 
     def save_data(self, data=None):
         pass
+
+
+class OutputHoldProg(_CWProgram):
+    """One tone or level (frequency 0) on each of cfg["out_chs"], repeated by the generators."""
+
+    def initialize(self):
+        cfg = self.cfg
+        self.freqs_mhz = []
+        self.synci(500)  # time to write the registers, so that all outputs start together
+        for ch, freq in zip(cfg["out_chs"], cfg["out_freqs"], strict=True):
+            self.declare_gen(ch=ch, nqz=cfg["out_nqz"])
+            reg = self.freq2reg(freq, gen_ch=ch)
+            self.freqs_mhz.append(self.reg2freq(reg, gen_ch=ch) if freq else 0.0)
+            self._periodic(ch, reg, cfg["out_gain"], self.us2cycles(1.0, gen_ch=ch))
+
+
+class OutputHold(ExperimentClass):
+    """Bench: tones or levels on any outputs, held for an external instrument, then stopped.
+
+    docs/experiments/cw_tones.md#output_hold."""
+
+    def acquire(self, progress=False, hold_s=None):
+        cfg = self.cfg
+        chs, freqs = [int(c) for c in cfg["out_chs"]], [float(f) for f in cfg["out_freqs"]]
+        if len(freqs) == 1:
+            freqs *= len(chs)
+        if not chs or len(set(chs)) < len(chs) or len(freqs) != len(chs):
+            raise ValueError("out_chs: different outputs, with one out_freqs for each or for all")
+        check_gain("out_gain", cfg["out_gain"])
+        prog = OutputHoldProg(self.soccfg, cfg | {"out_chs": chs, "out_freqs": freqs})
+        self.data = {"config": cfg, "data": {"gens": chs, "freq_mhz": prog.freqs_mhz}}
+        self.save_config()  # a hold that is killed is still a record
+        try:
+            prog.run(self.soc)
+            self.data["data"]["on_s"] = time.time()
+            self.save_data(self.data["data"])
+            for ch, f in zip(chs, prog.freqs_mhz, strict=True):
+                what = f"{f:.6f} MHz" if f else "a constant level"
+                print(f"output {ch}: {what}, gain {cfg['out_gain']}")
+            wait_for_stop(hold_s)
+        finally:
+            stop_tones(self.soc)
+            self.data["data"]["off_s"] = time.time()
+            self.save_data(self.data["data"])
+            print(">>> outputs stopped (soc.reset_gens()).")
+        return self.data

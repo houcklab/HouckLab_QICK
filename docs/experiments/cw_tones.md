@@ -1,4 +1,4 @@
-# cw_tones: constant_two_tone, constant_tone
+# cw_tones: constant_two_tone, constant_tone, output_hold
 
 <!-- params:begin -->
 
@@ -15,6 +15,16 @@ Recipe: `R.constant_two_tone(...)` (`qicklab.runs.recipes`, `help(R.constant_two
 | Keyword | Default | Units | Meaning | Notes |
 |---|---|---|---|---|
 | `hold_s` | `None` | s | keep the tones on this long (None: until Enter) |  |
+
+Recipe: `R.output_hold(...)` (`qicklab.runs.recipes`, `help(R.output_hold)`): regime [A](../concepts/config_regimes.md#regime-a-what-is-in-the-config), calls `run_output_hold`, session groups none ([shared groups](../running_a_session.md#shared-groups)). Every parameter: [parameters.md](../parameters.md#routput_hold).
+
+| Keyword | Default | Units | Meaning | Notes |
+|---|---|---|---|---|
+| `out_chs` | `(1,)` | index | generators that play |  |
+| `out_freqs` | `(2000,)` | MHz | one frequency for each output, or one for all; 0 holds a level |  |
+| `out_gain` | `30000` | DAC units | gain of the constant tone, 0..32767 |  |
+| `out_nqz` | `None` | 1 | Nyquist zone of the generators | None: qubit_nqz |
+| `hold_s` | `None` | s | keep the outputs on this long (None: until Enter) |  |
 
 <!-- params:end -->
 
@@ -34,6 +44,27 @@ saved apart from the settings (JSON, below).
 The step turns the tones on, **holds them until you press Enter** (or for `hold_s` seconds),
 then stops them with `soc.reset_gens()` and returns, so the next step of the plan starts with
 quiet lines.
+
+<a id="output_hold"></a>
+## output_hold: tones and levels for an instrument on the bench
+
+`R.output_hold` (`OutputHold`) holds a tone on any outputs, or a constant level (`out_freqs=(0,)`), for an
+instrument that has its own reference: a phase-noise analyzer, a power meter, a voltmeter. Same
+mechanism as below, and the same hazard: check first that the outputs named do not go into the refrigerator.
+
+```python
+PLAN = [R.output_hold(out_chs=(1,), out_freqs=(2000,))]                # until Enter
+PLAN = [R.output_hold(out_chs=(2,), out_freqs=(0,), out_nqz=1, hold_s=90000)]    # a level for 25 h
+```
+
+On the bench, `python -m runners.bench --data <folder> --step hold_tone --mhz 1500` and
+`--step hold_level_baseband`. The h5 file holds `gens`, `freq_mhz` (as realized), `on_s` and `off_s`
+(Unix time), and is written when the outputs start. The log of the meter is analyzed with `drift.analyze_log`
+([output_drift](output_drift.md#log-of-a-meter)).
+
+- Nothing is read on the board. A drift run or a noise run cannot go on at the same time, because the board runs one
+  program and those steps switch their outputs off when they end.
+- A level reaches the instrument only through a DC-coupled output. Behind a balun it reads zero.
 
 ## Pulse sequence
 

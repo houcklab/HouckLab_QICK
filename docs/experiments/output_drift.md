@@ -24,7 +24,7 @@ Recipe: `R.output_drift(...)` (`qicklab.runs.recipes`, `help(R.output_drift)`): 
 Drift of the amplitude and phase of one RFSoC output against reference outputs, over minutes to a
 day, measured on the bench with the board's own ADCs (`OutputDrift` in
 `qicklab/experiments/output_drift.py`, analysis in `qicklab/analysis/drift.py`). No refrigerator and no
-qubit. The log of a voltmeter or power meter can be compared afterwards.
+qubit. The absolute drift comes from a meter, in a run of its own ([below](#log-of-a-meter)).
 
 **Decision it serves.** How stable is a pulse height between calibrations? The two-qubit study
 (gates-2q at commit d6b75f3, sections 2, 4.8 and 7) wants this number before the mask is drawn. For a baseband pulse through one
@@ -49,7 +49,7 @@ flat ratio therefore does not prove a stable output. The absolute number needs a
 | Meter | Resolution against 0.02 % (0.0017 dB) |
 |---|---|
 | RF power meter | display 0.001 dB (0.012 % in amplitude). Zero and gain drift with temperature decide, keep the sensor at constant temperature and check it against a second one |
-| 6.5-digit voltmeter, 10 V range | about 10 to 20 ppm over a day, enough. Needs a DC-coupled output and a held level |
+| 6.5-digit voltmeter (34401A data sheet, 24 h, 23 +- 1 C) | 1 V range: 0.0020 % of the reading + 6 uV, which is 0.004 % of a 0.3 V level: enough. 10 V range: 40 uV, 0.015 % of 0.3 V: not enough. Needs a DC-coupled output and a held level |
 
 ## Pulse sequence
 
@@ -87,17 +87,35 @@ PLAN = [R.output_drift(out_ch=2, ref_chs=(5, 6), duration_s=3600, interval_s=10)
 5. Swap the cables of output and reference at the combiner and repeat. A drift that stays with
    the cable is not a drift of the output.
 
-**Comparing with a meter** (no board needed):
+<a id="log-of-a-meter"></a>
+**Log of a meter: the absolute drift.** The loop can only show that an output is not good enough. That
+it is good enough needs a meter, in a run of its own: between two points of a drift run the outputs are
+silent. Hold a level or a tone with [`R.output_hold`](cw_tones.md#output_hold), let the meter log one reading
+every 10 s or so for a day, together with the temperature, and analyze the log (no board needed):
+
+```python
+from qicklab.analysis import drift
+r = drift.analyze_log("meter.csv", unit="V")     # columns: time, value[, temperature]
+print(r["fit"]["slope"] * 86400, "+-", r["fit"]["slope_err"] * 86400, "per day")
+for c in r["changes"]:                            # within 1 h and within 24 h
+    print(f"within {c['after_s'] / 3600:.0f} h: at most {100 * c['most']:.2g} %")
+```
+
+The readings are averaged over minutes (`bin_s`), then treated as the points of a drift run
+([analysis](#analysis)). The drift of the meter is included, so a bad result can also be the meter's. In simulated logs of
+26 h (a reading every 10 s with 0.002 % of noise) a slope of 0.04 % per day and a temperature
+coefficient come back within the quoted errors, and a steady output passes 0.01 %.
+
+**Temperature in a drift run** (no board needed):
 
 ```python
 import h5py
 from qicklab.analysis import drift
 with h5py.File("..._data.h5") as f:
     d = {k: f[k][()] for k in f}
-log = drift.read_log("meter.csv", unit="V")          # columns: time, value[, temperature]
+log = drift.read_log("room.csv", unit="none")         # columns: time, any value, temperature
 r = drift.analyze(d, log)[0]                          # temperature column enters the fit
 print(r["fit"]["temp_coef"], r["fit"]["temp_coef_err"])
-print(drift.compare_log(r["t_s"], r["y"], *log[:2])["common"])   # what the loop cannot see
 ```
 
 Time is Unix seconds or ISO 8601 in local time. `unit` is `"V"`, `"W"`, `"dBm"` or `"none"`. The clock of the
@@ -125,7 +143,7 @@ ref 2   --/
   a baseband output with a tone inside the balun's band: 30 to 100 MHz for a balun of 10 MHz to
   1 GHz. That covers converter gain and reference, not a drift of the DC offset. For the DC part, bring
   the output out DC-coupled (differential pair or a DC-coupled amplifier), hold a level and
-  read it with a 6.5-digit voltmeter. Which outputs can be DC-coupled on this board is to be checked:
+  read it with a 6.5-digit voltmeter on its 1 V range ([log of a meter](#log-of-a-meter)). Which outputs can be DC-coupled on this board is to be checked:
   [hardware.md](../hardware.md) names generators 2, 4, 5 and 6 as fast-flux lines, without their
   coupling.
 - Do not connect a common 50 ohm load and a high-impedance meter at once without counting both.

@@ -3,6 +3,7 @@
     python -m runners.bench --data D:/bench --dry-run      fake board, plays nothing
     python -m runners.bench --data D:/bench                the RFSoC, PLAN below
     python -m runners.bench --data D:/bench --step line --reference <h5 of the short cable>
+    python -m runners.bench --data D:/bench --step hold_tone --mhz 1500       another carrier
 
 Run sheet with the wiring of each step: docs/dev/READINESS.md. Without --dry-run this connects to
 the board and plays tones on the outputs named in STEP: check first that they go into the loop
@@ -48,6 +49,9 @@ STEP = {
     "drift_day": R.output_drift(**RF, **DAY),
     "drift_hour_baseband": R.output_drift(**BASEBAND, **HOUR),
     "drift_day_baseband": R.output_drift(**BASEBAND, **DAY),
+    # until Enter, for an instrument: phase-noise analyzer or power meter, then a DC voltmeter
+    "hold_tone": R.output_hold(out_chs=(OUT_CH,), out_freqs=CARRIERS[:1]),
+    "hold_level_baseband": R.output_hold(out_chs=(BASEBAND_CH,), out_freqs=(0,), out_nqz=1),
 }
 PLAN = [STEP["noise"]]
 
@@ -70,6 +74,7 @@ def main(argv=None):
     parser.add_argument("--data", required=True, help="folder for the data")
     parser.add_argument("--step", choices=STEP, help="this step instead of PLAN")
     parser.add_argument("--reference", help="--step line: h5 file of the run with the short cable")
+    parser.add_argument("--mhz", type=float, help="--step hold_tone: another frequency")
     parser.add_argument("--dry-run", action="store_true", help="fake board, nothing is kept")
     args = parser.parse_args(argv)
     plan = [STEP[args.step]] if args.step else PLAN
@@ -77,6 +82,10 @@ def main(argv=None):
         if args.step != "line":
             parser.error("--reference goes with --step line")
         plan = [R.line_response(out_ch=OUT_CH, out_freq=CARRIERS[0], reference=args.reference)]
+    if args.mhz is not None:
+        if args.step != "hold_tone":
+            parser.error("--mhz goes with --step hold_tone")
+        plan = [R.output_hold(out_chs=(OUT_CH,), out_freqs=(args.mhz,))]
     return run(bench_session(args.data), plan, dry_run=args.dry_run)
 
 

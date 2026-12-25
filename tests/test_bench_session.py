@@ -48,12 +48,16 @@ def test_every_bench_step_dry_runs(tmp_path):
     plan = [step for name, step in bench.STEP.items() if not name.startswith("drift")]
     plan += [R.output_drift(**which, **quick) for which in (bench.RF, bench.BASEBAND)]
     report = run(session, plan, dry_run=True)
-    assert [e["status"] for e in report] == ["ok"] * 7 and all(e["programs"] for e in report)
+    assert [e["status"] for e in report] == ["ok"] * 9 and all(e["programs"] for e in report)
     assert not (tmp_path / "data").exists()
 
 
 def test_steps_for_the_drive_and_for_a_baseband_output():
     asked = {name: step.arguments({})[0] for name, step in bench.STEP.items()}
+    level = asked.pop("hold_level_baseband")
+    assert (level["out_chs"], level["out_freqs"]) == ((2,), (0,))
+    tone = asked.pop("hold_tone")
+    assert (tone["out_chs"], tone["out_freqs"], tone["hold_s"]) == ((1,), (2000,), None)
     drive = {"noise", "noise_long_cable", "drift_hour", "drift_day"}
     for name in drive:  # one carrier, the one the filter in the loop passes
         assert (asked[name]["out_ch"], asked[name]["out_freqs"]) == (1, bench.CARRIERS)
@@ -77,3 +81,13 @@ def test_the_reference_file_reaches_the_line_step_only(monkeypatch, capsys):
     with pytest.raises(SystemExit):
         bench.main(["--data", "D:/bench", "--step", "noise", "--reference", "cable.h5"])
     assert "--step line" in capsys.readouterr().err
+
+
+def test_another_frequency_reaches_the_held_tone_only(monkeypatch, capsys):
+    monkeypatch.setattr(bench, "run", lambda session, plan, dry_run: plan)
+    (step,) = bench.main(["--data", "D:/bench", "--step", "hold_tone", "--mhz", "1500"])
+    asked = step.arguments({})[0]
+    assert (step.name, asked["out_chs"], asked["out_freqs"]) == ("output_hold", (1,), (1500.0,))
+    with pytest.raises(SystemExit):
+        bench.main(["--data", "D:/bench", "--step", "noise", "--mhz", "1500"])
+    assert "--step hold_tone" in capsys.readouterr().err

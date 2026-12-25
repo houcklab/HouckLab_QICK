@@ -135,6 +135,7 @@ def test_step_catalogue_has_every_canonical_step():
         # readiness, 2026-12-24
         "output_noise",
         "output_drift",
+        "output_hold",
         "line_response",
         "clifford_rb",
         "ef_calibration",

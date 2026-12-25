@@ -208,22 +208,27 @@ def read_log(path, unit="V"):
     return t, _TO_LOG_AMPLITUDE[unit](v), temp if np.isfinite(temp).any() else None
 
 
-def compare_log(t_s, y, t_log, y_log):
-    """Loop ratio y against an absolute log of the same output, over the time both cover.
+def analyze_log(path, unit="V", bin_s=60.0):
+    """Drift of one output held for hours (R.output_hold), from the log of a meter.
 
-    Returns fits of the log, of the ratio, and of log - ratio: a drift of the difference is one
-    the loop cannot see, common to output and reference (or the drift of the meter itself).
+    Readings are averaged over bins of bin_s seconds, the scatter inside a bin gives the error of its
+    mean. Returns t_s, y (logarithm of the amplitude), shot (that error, rms), fit (fit_drift, with
+    the temperature column if there is one) and changes (as in analyze: "most" is the largest
+    change within after_s that the log allows). The drift of the meter is in all of them.
     """
-    t_s, y = np.asarray(t_s, dtype=float), np.asarray(y, dtype=float)
-    both = (t_s >= t_log[0]) & (t_s <= t_log[-1])
-    if both.sum() < 10:
-        raise ValueError(f"the log covers {both.sum()} points of the run, at least 10 needed")
-    log = np.interp(t_s[both], t_log, y_log)
-    return {
-        "log": fit_drift(t_s[both], log),
-        "ratio": fit_drift(t_s[both], y[both]),
-        "common": fit_drift(t_s[both], log - y[both]),
-    }
+    t, y, temperature = read_log(path, unit)
+    index = np.floor((t - t[0]) / bin_s).astype(int)
+    columns = [t, y] if temperature is None else [t, y, temperature]
+    used, count = np.unique(index, return_counts=True)
+    means = [np.bincount(index, c)[used] / count for c in columns]
+    many = count > 1
+    var = np.bincount(index, (y - np.interp(index, used, means[1])) ** 2)[used]
+    shot = (
+        float(np.sqrt(np.mean(var[many] / (count - 1)[many] / count[many]))) if many.any() else 0.0
+    )
+    fit = fit_drift(means[0], means[1], *means[2:])
+    out = {"t_s": means[0], "y": means[1], "shot": shot, "fit": fit}
+    return out | {"changes": _changes(fit, means[0], means[1], shot)}
 
 
 # a whole run --------------------------------------------------------------------------------------------
@@ -247,7 +252,7 @@ def analyze(d, log=None):
     """Drift of the output under test against each reference, and of the references themselves.
 
     Outputs are ordered [out_ch, *ref_chs]. log: optional (t_s, value, temperature) of read_log;
-    only its temperature is used here (compare_log uses the value). Returns a list of dicts.
+    only its temperature is used, analyze_log is for the value. Returns a list of dicts.
     """
     results = []
     names = [int(g) for g in d["gens"]]
@@ -269,13 +274,16 @@ def analyze(d, log=None):
                 row["allan"] = allan(y, float(np.median(np.diff(t))) if len(t) > 1 else 1.0)
                 size = np.abs(np.asarray(d["z"])[:, i, [a, b]])
                 row["level_dbfs"] = float(np.max(2 * db(np.median(size, axis=0) / ADC_FULL_SCALE)))
-                row["changes"] = [
-                    _change(fit, t, y, after, row["shot"])
-                    for after in WINDOWS_S
-                    if fit["ok"] and after < 1.1 * (t[-1] - t[0])
-                ]
+                row["changes"] = _changes(fit, t, y, row["shot"])
                 results.append(row)
     return results
+
+
+def _changes(fit, t, y, shot):
+    """_change for every time of WINDOWS_S that the run covers."""
+    if not fit["ok"]:
+        return []
+    return [_change(fit, t, y, w, shot) for w in WINDOWS_S if w < 1.1 * (t[-1] - t[0])]
 
 
 def _change(fit, t, y, after, shot):

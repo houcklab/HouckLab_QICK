@@ -317,26 +317,52 @@ def test_bad_requests_are_refused(tmp_path, monkeypatch):
             run(tmp_path, monkeypatch, **change)
 
 
-# external log --------------------------------------------------------------------------------------------
+# log of a meter ------------------------------------------------------------------------------------------
 
 
-def test_external_log_separates_the_common_drift(tmp_path):
-    """Output and reference share a drift: the ratio is flat, the meter sees it."""
-    rng = np.random.default_rng(8)
-    t = 1.8e9 + np.arange(289) * 300.0
-    common = 4e-4 * (t - t[0]) / DAY
-    ratio = 1e-5 * rng.normal(size=len(t))
-    path = tmp_path / "meter.csv"
-    t_log = 1.8e9 + np.arange(1500) * 60.0
-    volts = 0.35 * (1 + 4e-4 * (t_log - t[0]) / DAY + 1e-5 * rng.normal(size=1500))
-    lines = [f"{a:.1f},{v:.9f},{23 + 0.1 * np.sin(a / 9000):.3f}" for a, v in zip(t_log, volts)]
+def meter_log(path, rng, slope=0.0, swing=0.0, noise=2e-5, temp_coef=0.0, hours=26):
+    """A voltmeter on a held level: a reading every 10 s, `noise` relative, its own time stamps."""
+    t = 1.8e9 + np.arange(0, 3600 * hours, 10.0) + rng.uniform(0, 0.3, 360 * hours)
+    s = t - t[0]
+    room = 23 + 0.5 * np.sin(2 * np.pi * s / 5400.0)
+    y = slope * s + swing * np.sin(2 * np.pi * s / DAY + 0.4) + temp_coef * (room - 23)
+    volts = 0.35 * (1 + y + noise * rng.normal(size=len(t)))
+    lines = [f"{a:.1f},{v:.9f},{c:.3f}" for a, v, c in zip(t, volts, room, strict=True)]
     path.write_text("Time,Voltage (V),Temp (C)\n" + "\n".join(lines))
-    t_read, y_read, temp = drift.read_log(path, unit="V")
-    assert len(t_read) == 1500 and temp is not None
-    res = drift.compare_log(t, ratio, t_read, y_read)
-    assert not res["ratio"]["slope_seen"]
-    assert res["common"]["slope"] * DAY == pytest.approx(4e-4, rel=0.05)
-    assert res["log"]["slope"] == pytest.approx(np.polyfit(t - t[0], common, 1)[0], rel=0.05)
+    return path
+
+
+def test_meter_log_gives_the_drift_back(tmp_path):
+    """0.04 % per day and 2e-5 per degree, 12 logs: both within the quoted errors."""
+    slope, coef, pulls = 4e-4 / DAY, 2e-5, []
+    for seed in range(12):
+        path = meter_log(tmp_path / "meter.csv", np.random.default_rng(seed), slope, temp_coef=coef)
+        r = drift.analyze_log(path, unit="V")
+        fit = r["fit"]
+        pulls.append(
+            [
+                (fit["slope"] - slope) / fit["slope_err"],
+                (fit["temp_coef"] - coef) / fit["temp_coef_err"],
+            ]
+        )
+        assert len(r["t_s"]) == 26 * 60 and r["shot"] == pytest.approx(2e-5 / np.sqrt(6), rel=0.1)
+        hour, day = r["changes"]
+        assert (hour["after_s"], day["after_s"]) == drift.WINDOWS_S
+        assert 4e-4 < day["most"] < 4.8e-4 and hour["most"] < 1e-4
+    print("pulls of slope and temperature: ", np.mean(pulls, 0), np.std(pulls, 0))
+    assert np.all(np.abs(np.mean(pulls, 0)) < 0.9) and np.all(np.std(pulls, 0) < 1.6)
+    assert np.all(np.abs(pulls) < 4)
+
+
+def test_meter_log_without_drift_and_with_a_daily_swing(tmp_path):
+    rng = np.random.default_rng(3)
+    flat = drift.analyze_log(meter_log(tmp_path / "flat.csv", rng))
+    assert not flat["fit"]["slope_seen"] and max(c["most"] for c in flat["changes"]) < 1e-4
+    swing = drift.analyze_log(meter_log(tmp_path / "swing.csv", rng, swing=3e-4))
+    assert swing["changes"][1]["most"] > 5.8e-4  # 0.06 % from end to end
+    short = drift.analyze_log(meter_log(tmp_path / "short.csv", rng, hours=2))
+    assert [c["after_s"] for c in short["changes"]] == [3600.0]
+    assert drift.analyze_log(tmp_path / "short.csv", bin_s=1.0)["shot"] == 0  # one reading per bin
 
 
 def test_log_formats(tmp_path):

@@ -19,7 +19,7 @@ from qicklab.core.session import GROUPS, Step
 from qicklab.runs import groups as G
 from qicklab.runs.active_reset import run_active_reset_verify
 from qicklab.runs.auto_coherence import AUTO_COHERENCE_PARAMS, run_auto_coherence
-from qicklab.runs.bench import run_output_drift, run_output_noise
+from qicklab.runs.bench import run_output_drift, run_output_hold, run_output_noise
 from qicklab.runs.charge_dispersion import (
     run_charge_dispersion_quasicw,
     run_charge_dispersion_ramsey,
@@ -193,6 +193,17 @@ _DRIFT = _Slot(
         "duration_s",
     ),
 )
+
+_HOLD = _Slot("hold_params", _keys("out_chs", "out_freqs", "out_gain", "out_nqz", "hold_s"))
+
+
+def output_hold(*, out_chs=(1,), out_freqs=(2000,), out_gain=30000, out_nqz=None, hold_s=None):
+    """Bench (OutputHold): tones on any outputs until Enter, or for hold_s [s], for an instrument.
+
+    out_freqs [MHz]: one for each of out_chs, or one for all; 0 holds a constant level.
+    docs/experiments/cw_tones.md
+    """
+    return _step("output_hold", locals())
 
 
 def output_noise(
@@ -1912,6 +1923,7 @@ def zero_span_parity(
 
 _register("constant_tone", run_constant_tone, "A", _CW)
 _register("constant_two_tone", run_constant_two_tone, "A", _CW)
+_register("output_hold", run_output_hold, "A", _HOLD)
 _register("output_noise", run_output_noise, "A", _NOISE)
 _register("output_drift", run_output_drift, "A", _DRIFT)
 _register("clifford_rb", run_clifford_rb, "B", _RB)

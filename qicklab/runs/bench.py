@@ -1,6 +1,7 @@
 """Bench measurements of the RFSoC outputs in a cable loop: no refrigerator, no qubit."""
 
 from qicklab.core.experiment import finish
+from qicklab.experiments.cw_tones import OutputHold
 from qicklab.experiments.output_drift import OutputDrift
 from qicklab.experiments.output_noise import OutputNoise
 
@@ -36,3 +37,15 @@ def run_output_noise(ctx, noise_params):
 def run_output_drift(ctx, drift_params):
     """docs/experiments/output_drift.md"""
     return _run(OutputDrift, "OutputDrift", ctx, drift_params)
+
+
+def run_output_hold(ctx, hold_params):
+    """docs/experiments/cw_tones.md#output_hold"""
+    keys = ("out_chs", "out_freqs", "out_gain", "out_nqz")
+    cfg = ctx.working_config({k: hold_params[k] for k in keys})
+    if cfg["out_nqz"] is None:
+        cfg["out_nqz"] = cfg["qubit_nqz"]
+    inst = OutputHold(
+        path="OutputHold", cfg=cfg, soc=ctx.soc, soccfg=ctx.soccfg, outerFolder=ctx.outerFolder
+    )
+    return inst.acquire(hold_s=hold_params["hold_s"])
