@@ -16,6 +16,11 @@ from qicklab.core.schedule import RepPeriodMixin
 _LOG = "[TwoQubitParity]"
 # largest tolerable share of episodes that both qubits have (next-detector report, section 6)
 NEEDED = ((0.006, "all kinds of episodes"), (0.02, "bursts only"))
+NEARLY_BLIND = 10  # percent of the common bursts of one length found in both qubits
+
+
+def _names(lengths_us):
+    return [f"{x:g} us" if x < 1000 else f"{x / 1000:g} ms" for x in lengths_us]
 
 
 class TwoQubitParityProgram(RepPeriodMixin, AveragerProgram):
@@ -102,7 +107,7 @@ class TwoQubitParity(ExperimentClass):
         )
         self.save_config()  # a run that is killed is still a complete record
         super().save_data(data)
-        t0, self.stopped_by = time.time(), None
+        t0, self.stopped_by, told = time.time(), None, False
         self.data = {"config": cfg, "data": data}
         try:
             for r in range(n_records):
@@ -114,6 +119,7 @@ class TwoQubitParity(ExperimentClass):
                 )
                 self._append(z, begin)
                 self._report_blobs(r, n_records, z)
+                told = told or self._report_visibility(z)
         except (Exception, KeyboardInterrupt) as err:  # what is in the file is still a measurement
             print(f"{_LOG} stopped by {err!r}")
             self.stopped_by = err
@@ -164,6 +170,26 @@ class TwoQubitParity(ExperimentClass):
         if warn:
             print("  WARNING: a qubit is near its node (or its readout is off): move the charge bias "
                   "to where both show two blobs")  # fmt: skip
+
+    def _report_visibility(self, z):
+        """Which common bursts the run can see, while there is still time to change it. Returns True
+        when it has been said. An error here is printed and does not stop the acquisition."""
+        d = self.data["data"]
+        try:
+            seen = tp.burst_visibility(z, d["window_us"], d["period_us"], d["read_lag_us"])
+        except Exception as err:
+            print(f"  which common bursts can be seen is not known: {err!r}")
+            return True
+        if seen is None:  # a qubit without two blobs: the next record may have them
+            return False
+        names, both = np.array(_names(tp.BURSTS_US)), 100 * seen[:, 2]
+        print(f"  common bursts of {tp.BURST_SWITCHES} switches in each qubit that would be found in both: "
+              + ", ".join(f"{name} {x:.0f} %" for name, x in zip(names, both)))  # fmt: skip
+        if (both < NEARLY_BLIND).any():
+            print(f"  WARNING: nearly blind to common bursts of {', '.join(names[both < NEARLY_BLIND])}: "
+                  "few pairs of episodes will say nothing about them. A lower switching rate, a "
+                  "shorter period or more separation helps")  # fmt: skip
+        return True
 
     def records(self):
         """The records in the file, one (z_a, z_b) at a time."""
@@ -245,11 +271,11 @@ class TwoQubitParity(ExperimentClass):
         print(
             f"  common bursts of {tp.BURST_SWITCHES} switches in each qubit, put into the simulated twin:"
         )
-        names = [f"{x:g} us" if x < 1000 else f"{x / 1000:g} ms" for x in d["burst_us"]]
+        names = _names(d["burst_us"])
         for k, name in enumerate(names):
             a, b, both = 100 * d["burst_seen"][k]
             text = f"found in A {a:.0f} %, in B {b:.0f} %, in both {both:.0f} %"
-            text += ", nearly blind" if both < 10 else ""
+            text += ", nearly blind" if both < NEARLY_BLIND else ""
             h, lo, hi = (d[f"burst_per_hour_{x}"][k] for x in ("h", "lo", "hi"))
             rate = f"at most {d['burst_limit_per_hour'][k]:.2g} per hour in this run"
             if d["seen"] and np.isfinite(h):

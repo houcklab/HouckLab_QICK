@@ -466,6 +466,33 @@ def test_blobs_that_drift_do_not_change_the_rates():
             assert d["drift"] == pytest.approx(drift, abs=0.25)
 
 
+def test_the_run_says_at_once_what_it_can_see(tmp_path, monkeypatch, capsys):
+    """After the first record with two blobs, and an error there does not end the run."""
+    calls, real = [], tp.burst_visibility
+
+    def none_at_first(*args):
+        calls.append(1)
+        return real(*args) if len(calls) > 1 else None
+
+    monkeypatch.setattr(tp, "burst_visibility", none_at_first)
+    monkeypatch.setattr(TwoQubitParity, "display", lambda *args, **kwargs: None)
+    run = dict(shots=310_000, duration_s=50)
+    measure(tmp_path / "a", Pair((200, 300)), **run)
+    text = capsys.readouterr().out
+    i, q = np.random.default_rng(0).normal(size=(2, 2, 100_000))
+    assert real(i + 1j * q, *TIMING) is None
+    assert len(calls) == 2 and text.index("record 2/") < text.index("found in both: 55 us 0 %")
+    assert text.count("nearly blind to common bursts of 55 us, 142 us") == 1
+
+    def broken(*args):
+        raise RuntimeError("no twin")
+
+    monkeypatch.setattr(tp, "burst_visibility", broken)
+    d, _ = measure(tmp_path / "b", Pair((200, 300)), **run)
+    assert len(d["t_s"]) == 4 and d["stopped_by"] == ""
+    assert capsys.readouterr().out.count("no twin") == 1
+
+
 def test_steady_switching_gives_no_episodes():
     """Two hours each: at 60 and 2000 per second switches come in pairs, at 5 per second 2 s hold too
     few of them for a rate. Then one real cluster."""

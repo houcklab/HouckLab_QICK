@@ -81,8 +81,13 @@ PLAN = [R.two_qubit_parity(partner=2, duration_s=20)]                     # for 
 4. After every record the step prints the separation of both qubits and warns below 3 sigma. Records
    in which a qubit has less than 2.5 sigma are saved but left out of the result. If that happens often,
    stop (Ctrl-C keeps the data), move the bias and start again.
-5. Read the burst lines of the printout before the episode lines. They say which common bursts the run could
-   see at all ([below](#which-common-bursts-are-seen)).
+5. **Read the burst line after the first record.** It says which common bursts a run at these rates and
+   separations can see ([below](#which-common-bursts-are-seen)), from a simulation at the values of that
+   record, and warns when that is less than 10 %. A run that cannot see them is better stopped now than
+   in the morning. The line comes once, after the first record in which both qubits have two blobs, and takes about 4 s. The
+   same numbers, from all records, stand before the limits in the final printout.
+6. Allow time for the analysis: about 6 s for a record of 1e6 shots, 70 min after 8 h at a period of 41 us. The raw
+   reads of every record are in the file before it starts, so nothing is lost if it is stopped.
 
 **If the run is interrupted** (Ctrl-C, a lost connection, any error), the complete records are analyzed, plotted
 and saved. A record that was cut off is removed from the file. After an error the step then raises it, so that the
@@ -255,6 +260,10 @@ per hour on such bursts that 10 h without any would give, calculated from the sh
   sees, and only when the limit is a number.
 - The study tolerates about one false pair per hour. **Qubits at 1 switch per second reach that limit for every length in
   about one night, qubits at 200 per second for none.** There a lower switching rate, or a search in the raw reads as in the study, is needed.
+
+The row at 20 per second was checked with rare bursts, one every 10 s, put into 75 records of a third generator and searched with
+the rates that each record gives: 20 / 5 % at 142 us, 61 / 38 % at 700 us and 82 / 66 % at 4 ms (100 bursts each, +-5 %). **The table holds
+for rare bursts.** Bursts that come every second or two raise the rates around them, and fewer are found.
 
 Checked against another generator at a known rate of common bursts (10 switches):
 

@@ -558,6 +558,30 @@ def _burst_twin(rng, n, timing, gains_hz, separations, length_us, windows, chanc
     return len(begin), np.array([*seen.sum(1), seen.all(0).sum()]), excess
 
 
+def burst_visibility(z_pair, read_us, period_us, lag_us, seed=0):
+    """Part of the common bursts of each length in BURSTS_US that is found as an episode in A, in B and
+    in both, (lengths, 3), at the rates and separations of these reads. None when a qubit does not
+    show two blobs MIN_SEPARATION apart."""
+    z_pair = [z[:_TWIN_READS] for z in z_pair]
+    lost = lost_reads(z_pair)
+    try:
+        traces = [decode(z, read_us, period_us, lost) for z in z_pair]
+    except ValueError:  # one blob
+        return None
+    separations = [t["separation"] for t in traces]
+    if min(separations) < MIN_SEPARATION:
+        return None
+    gains = np.array([t["gains_hz"] for t in traces])
+    rng, windows = np.random.default_rng(seed), np.array([1.01 * period_us])
+    timing, out = (read_us, period_us, lag_us), []
+    for length in BURSTS_US:
+        number, seen, _ = _burst_twin(
+            rng, _TWIN_READS, timing, gains, separations, length, windows, np.zeros((2, 1))
+        )
+        out.append(seen / number)
+    return np.array(out)
+
+
 # ------------------------------------------------------------------------- everything together
 def _switches(traces, bad, period_us, lag_us):
     """Of both qubits outside the cuts: times of the switches and which go 0 -> 1; and how many pairs
