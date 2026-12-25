@@ -526,7 +526,7 @@ def _print_height(r, d, required):
         answer = "ABOVE the target"
     else:
         answer = "not settled"
-    print(f"RMS OF THE HEIGHT: at most {100 * total:.2g} % together: {answer}")
+    print(f"RMS OF THE HEIGHT to 10 MHz: at most {100 * total:.2g} % together: {answer}")
     if r["height"][0][2] > 2:
         print("  slower noise: the same with read_period_us=100 (bench step noise_baseband_slow)")
     print(

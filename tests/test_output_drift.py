@@ -273,7 +273,8 @@ def test_no_drift_gives_a_limit(tmp_path, monkeypatch, capsys):
     assert fit["ok"] and not fit["walk_seen"]
     assert drift.largest_change(fit, DAY) < 1e-4  # 0.01 % over the day is excluded
     out = capsys.readouterr().out
-    assert out.count("stays below: 0.01 %, 0.02 %, 0.04 %, 0.1 %") == 2  # 1 h and 24 h
+    text = "stays below: 0.005 %, 0.01 %, 0.018 %, 0.028 %, 0.1 %"
+    assert out.count(text) == 2  # 1 h and 24 h
     assert "one-qubit pulse" in out and "WARNING" not in out
     r = exp.results[0]
     assert r["fit"]["white"] == pytest.approx(r["shot"], rel=0.25)  # ADC drift does not leak in
@@ -286,7 +287,7 @@ def test_a_drift_common_to_all_outputs_is_said_to_be_hidden(tmp_path, monkeypatc
     exp, _ = run(tmp_path, monkeypatch, swing)
     exp.display(exp.data)
     out = capsys.readouterr().out
-    assert out.count("rms RELATIVE TO THE REFERENCE stays below: 0.01 %") == 2
+    assert out.count("rms RELATIVE TO THE REFERENCE stays below: 0.005 %") == 2
     alone = exp.results[-1]
     assert (alone["quantity"], alone["ref"]) == ("amplitude alone", None)
     assert alone["changes"][1]["seen"] > 2.5e-3
@@ -297,7 +298,7 @@ def test_a_drift_common_to_all_outputs_is_said_to_be_hidden(tmp_path, monkeypatc
 
 @pytest.mark.parametrize("change", [{"swing": {2: 5e-4}}, {"jumps": {2: 3.2e-4}}])
 def test_a_change_the_model_does_not_know_fails(tmp_path, monkeypatch, capsys, change):
-    """A daily swing of +-0.05 % and new values of 0.032 % rms: both beyond 0.04 % rms."""
+    """A daily swing of +-0.05 % and new values of 0.032 % rms: both beyond 0.028 % rms."""
     exp, _ = run(tmp_path, monkeypatch, change, interval_s=60.0, out_freqs=[50.0])
     exp.display(exp.data)
     out = capsys.readouterr().out

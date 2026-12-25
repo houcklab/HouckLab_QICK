@@ -98,16 +98,27 @@ every 10 s or so for a day, together with the temperature, and analyze the log (
 
 ```python
 from qicklab.analysis import drift
-r = drift.analyze_log("meter.csv", unit="V")     # columns: time, value[, temperature]
+r = drift.analyze_log("meter.csv", unit="V", zero=0.0)   # columns: time, value[, temperature]
 print(r["fit"]["slope"] * 86400, "+-", r["fit"]["slope_err"] * 86400, "per day")
 for c in r["changes"]:                            # within 1 h and within 24 h
     print(f"within {c['after_s'] / 3600:.0f} h: at most {100 * c['rms_most']:.2g} % rms")
 ```
 
-The readings are averaged over minutes (`bin_s`), then treated as the points of a drift run
-([analysis](#analysis)). The drift of the meter is included, so a bad result can also be the meter's. In simulated logs of
-26 h (a reading every 10 s with 0.002 % of noise) a slope of 0.04 % per day and a temperature
-coefficient come back within the quoted errors, and a steady output passes 0.01 %.
+The changes compare single readings, the fit of slope and slow noise works on averages over a minute (`bin_s`), see
+[analysis](#analysis). Four things decide whether the number can be trusted:
+
+- **The noise of the meter counts as drift**, because the log cannot tell it from an output that jitters from reading to reading.
+  0.002 % of noise gives 0.0028 % rms. Measure it on a steady level (a battery) with the same settings and pass it
+  as `meter_noise` (relative, of one reading): only that much is taken out.
+- **Take off the reading at gain 0** with `zero`, or read the output differentially. One leg of a differential output sits on a
+  common-mode voltage: 0.3 V on 0.9 V makes a drift look four times smaller than it is.
+- The drift of the meter, and a change of its range, are included. A bad result can also be the meter's.
+- A time is judged only if the readings cover it, gaps not counted. Overload readings (9.9E37) stop the analysis. One wrong reading hardly moves
+  the rms: look at the largest change (`"seen"`) too.
+
+In simulated logs of 26 h (a reading every 10 s with 0.002 % of noise) a slope of 0.04 % per day and a temperature
+coefficient come back within the quoted errors, and a steady output passes 0.005 %. Jitter of 0.05 % per reading reads 0.071 % rms, as it
+should. Six logs with 1/f noise of 0.06 % rms within 24 h gave limits of 0.065 to 0.080 %.
 
 **Temperature in a drift run** (no board needed):
 

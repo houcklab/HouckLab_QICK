@@ -235,12 +235,13 @@ def _seconds(text):
         return datetime.datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp()
 
 
-def read_log(path, unit="V"):
+def read_log(path, unit="V", zero=0.0):
     """Log of a voltmeter or power meter: CSV of time, value and optionally temperature.
 
     Time is Unix seconds or ISO 8601 (local time unless it has an offset); lines that do not
     parse are skipped as headers. unit: "V", "W", "dBm" turn the value into the logarithm of the
-    amplitude, "none" keeps it. Returns (t_s, y, temperature or None).
+    amplitude, "none" keeps it. zero: the reading with the output at gain 0 (V or W), taken off first.
+    Returns (t_s, y, temperature or None).
     """
     rows = []
     with open(path, encoding="utf-8-sig", errors="replace") as fid:
@@ -258,32 +259,40 @@ def read_log(path, unit="V"):
     if len(rows) < 2:
         raise ValueError(f"{path}: fewer than two lines 'time, value'")
     t, v, temp = np.array(sorted(rows)).T
+    if np.any(np.abs(v) > 1e30):
+        raise ValueError(f"{path}: {np.sum(np.abs(v) > 1e30)} overload readings (9.9E37)")
+    v = v - zero
     if unit in ("V", "W") and np.any(v <= 0):
-        raise ValueError(f"{path}: a value <= 0 cannot be a {unit} amplitude; check unit")
+        raise ValueError(f"{path}: a value <= 0 cannot be a {unit} amplitude; check unit and zero")
     return t, _TO_LOG_AMPLITUDE[unit](v), temp if np.isfinite(temp).any() else None
 
 
-def analyze_log(path, unit="V", bin_s=60.0):
+def analyze_log(path, unit="V", bin_s=60.0, zero=0.0, meter_noise=0.0):
     """Drift of one output held for hours (R.output_hold), from the log of a meter.
 
-    Readings are averaged over bins of bin_s seconds, the scatter inside a bin gives the error of its
-    mean. Returns t_s, y (logarithm of the amplitude), shot (that error, rms), fit (fit_drift, with
-    the temperature column if there is one) and changes (as in analyze: "rms_most" is the 95 % limit
-    on the rms change within after_s of a calibration). The drift of the meter is in all of them.
+    The changes compare single readings, so an output that jitters from reading to reading shows it. The
+    log cannot tell such jitter from the noise of the meter: meter_noise is the relative standard deviation
+    of one reading of a steady level (a battery, a shorted input), and only that is taken out. The fit works on
+    averages over bin_s seconds. zero: the reading with the output at gain 0; a level that sits on a
+    common-mode voltage reads too steady without it.
+    Returns t_s, y (averages of the logarithm of the amplitude), scatter (of a reading within bin_s, rms),
+    shot (error of an average from that scatter), fit (fit_drift, with the temperature column if there is one)
+    and changes (as in analyze: "rms_most" is the 95 % limit on the rms change within after_s of a
+    calibration; none for a time that the readings do not cover). The drift of the meter is in all of them.
     """
-    t, y, temperature = read_log(path, unit)
+    t, y, temperature = read_log(path, unit, zero)
     index = np.floor((t - t[0]) / bin_s).astype(int)
     columns = [t, y] if temperature is None else [t, y, temperature]
     used, count = np.unique(index, return_counts=True)
     means = [np.bincount(index, c)[used] / count for c in columns]
     many = count > 1
     var = np.bincount(index, (y - np.interp(index, used, means[1])) ** 2)[used]
-    shot = (
-        float(np.sqrt(np.mean(var[many] / (count - 1)[many] / count[many]))) if many.any() else 0.0
-    )
+    var = var[many] / (count - 1)[many]
+    shot = float(np.sqrt(np.mean(var / count[many]))) if many.any() else 0.0
+    scatter = float(np.sqrt(np.mean(var))) if many.any() else np.nan
     fit = fit_drift(means[0], means[1], *means[2:])
-    out = {"t_s": means[0], "y": means[1], "shot": shot, "fit": fit}
-    return out | {"changes": _changes(fit, means[0], means[1], shot)}
+    out = {"t_s": means[0], "y": means[1], "shot": shot, "scatter": scatter, "fit": fit}
+    return out | {"changes": _changes(fit, t, y, meter_noise)}
 
 
 # a whole run --------------------------------------------------------------------------------------------
@@ -344,10 +353,11 @@ def analyze(d, log=None):
 
 
 def _changes(fit, t, y, shot):
-    """_change for every time of WINDOWS_S that the run covers."""
+    """_change for every time of WINDOWS_S that the points cover, gaps not counted."""
     if not fit["ok"]:
         return []
-    return [_change(fit, t, y, w, shot) for w in WINDOWS_S if w < 1.1 * (t[-1] - t[0])]
+    covered = min(t[-1] - t[0], len(t) * np.median(np.diff(t)))
+    return [_change(fit, t, y, w, shot) for w in WINDOWS_S if w < 1.1 * covered]
 
 
 def _change(fit, t, y, after, shot):
