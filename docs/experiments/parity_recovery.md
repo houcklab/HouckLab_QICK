@@ -232,6 +232,7 @@ Calibration on simulated runs:
 | 1 switch or 0.1 switches per pulse, all during the pulse | counted right (median 0.99 and 0.10) and called significant in 40 of 40 runs; an excess after the pulse in 1 |
 | 10 and 1000 per second (the rare blob holds 1 % of the reads), 1500 shots, no pulse effect | reads left out in 0 of 400 arms; with 50 / 2000 and 200 / 200 per second, 300 to 2000 shots, in 0 of 1000 |
 | the pulse brings the blobs 10 % closer for 30 us, no switches, 2500 shots, blobs 3, 3.5, 4 sigma apart | an excess, or switches across the pulse, in 1, 2 and 1 of 100 runs each. Without the correction for the rest of the disturbance it was 27, 14 and 6 |
+| other small disturbances, no switches, 60 runs each | 15 % closer for 20 us at 3.2 sigma: 4 runs with an excess or switches across the pulse; 8 % closer and 8 % wider for 30 us at 3.5 sigma: 3; 5 % closer for 80 us at 3.5 sigma and 10 % wider for 40 us at 4 sigma: 0 |
 | the pulse brings the blobs up to 30 % closer or widens them by 30 %, for 50 to 100 us, no switches | an excess in 2 of 160 runs (2000 shots); 32 to 84 of the 100 reads left out in the typical run. When the blobs come 30 % closer for 100 us, too few reads are left for a result in 10 of 40 runs |
 | blobs 20 to 30 % closer for 30 to 50 us on top of a = 5e3 per second, 0.5 switches | median a 5.3e3 and 4.8e3 per second, error 21 and 14 % (7 % without the disturbance); called recombination in 1 of 40 runs |
 
