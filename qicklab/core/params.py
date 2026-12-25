@@ -1419,6 +1419,8 @@ _CFG = (
      "CliffordRB", ""),
     ("ef_gate", "cfg", "dict", "pi pulse on 1-2 (gate_sequence.Gate)", "experiments",
      "CliffordRB", "None: state 2 is not prepared"),
+    ("ef_from_guess", "cfg", "flag", "ef_gate was made from anharm_mhz, not calibrated",
+     "experiments", "CliffordRB", ""),
     ("rb_lengths", "cfg", "1", "numbers of Cliffords", "experiments", "CliffordRB",
      "None: chosen from t1_guess_us and t2_guess_us"),
     ("rb_circuits", "cfg", "1", "random circuits per length", "experiments", "CliffordRB", ""),
@@ -1736,8 +1738,8 @@ UNRECORDED_CFG = {
         "max_time", "time_shares", "spacings", "trains", "rabi_freqs", "chi2_mhz",
         "dispersion_mhz")},
     **{(k, "cfg"): "clifford_rb.py: added after the golden was frozen" for k in (
-        "gate", "ef_gate", "rb_lengths", "rb_circuits", "purity_circuits", "passes", "seed",
-        "t1_guess_us", "t2_guess_us")},
+        "gate", "ef_gate", "ef_from_guess", "rb_lengths", "rb_circuits", "purity_circuits",
+        "passes", "seed", "t1_guess_us", "t2_guess_us")},
     **{(k, "cfg"): "output_noise.py: bench loopback, added after the golden was frozen" for k in (
         "out_ch", "out_nqz", "out_freqs", "out_freq", "out_gain", "out_gains", "ro_freq",
         "read_samples", "level_ro_freq", "far_detuning", "records", "read_period_us",

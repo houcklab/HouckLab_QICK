@@ -531,8 +531,8 @@ def analyze_record(
             )
     else:
         out["conditional"] = (
-            "no leakage number: total and incoherent are right only if no more leaks than the sum of "
-            "the pairs shows"
+            "no leakage number: total, incoherent and coherent are right only if no more leaks than "
+            "the sum of the pairs shows"
         )
     try:
         if not z[0] > max(0.1, 5 * z_err[0]):

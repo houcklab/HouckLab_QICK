@@ -104,10 +104,14 @@ PLAN = [R.clifford_rb(gate_cycles=10, idle_cycles=4, gain=14000, drag=0.5, vz_de
    | total error read too high by | 0.2 % | 2 % | 4 % | 9 % |
    | limit from T1 and echo read too high by | 3 % | 7 % | 19 % | 51 % |
 
-   The step compares the delay with the T1 it measures. Below 5 T1 it warns, below 2 T1 all `*_ok` flags are False.
-4. Give `anharm_mhz` (or a tune-up file with an `ef` pulse). The 1-2 pulse made from it is 46 ns long, longer if the drive
-   line is too weak for that. Without it state 2 is not prepared, there is no leakage number, and the total error is a
-   range, see [Analysis](#analysis).
+   The step sees a short delay in the shots themselves: how much a shot depends on the one before (`left_over`, exp(-delay/T1)).
+   Below about 4.5 T1 it warns, below 2 T1 all `*_ok` flags are False. Checked with an independent
+   simulation and a delay of 500 us: no word at T1 = 100 us (17 of 17 runs), a warning at 150 us (8 of 8), refused at 250, 300 and 500 us (24 of 24).
+4. For a leakage number take the file of a [tune-up](gate_tuneup.md) with an `ef` pulse, or give `gate_cycles` with `anharm_mhz`. The 1-2
+   pulse made from `anharm_mhz` is 46 ns long, longer if the drive line is too weak for that. **It needs the anharmonicity within
+   3 MHz**, less for a longer pulse. Simulated with a guess that is off by 8 and 12 MHz, leakage read 1.3 and 1.7 times too high, and 1.7 and 4 times
+   where 2 reads like 0. The step cannot see this and says so (`conditional`). Without a prepared 2 there
+   is no leakage number, and the total error is a range, see [Analysis](#analysis).
 5. Look at the notes line. It says whether 2 is told from 0 and 1, which fit was not resolved, and whether the incoherent
    error is above the coherence limit.
 6. Compare the total error with the limit from T1 and echo measured in the same run, not with older values.
@@ -177,7 +181,8 @@ like 1, a 1-2 pulse that does nothing looks the same, and the printout says so.
 even mixture. There is then no leakage number and no limit. The total is a range, from r plus the leakage that
 the sum shows to 2 r, because leakage takes at least half of itself out of the contrast. `error_per_gate` and `incoherent_per_gate`
 assume that no more leaks than the sum shows. In a simulated gate with a leakage of 4.6e-4 and an even mixture,
-the total read 8.0e-4 with a range up to 1.6e-3 (true: 1.04e-3), and the incoherent part 7.6e-4 (true: 5.8e-4). The coherent error does not depend on it.
+the total read 8.0e-4 with a range up to 1.6e-3 (true: 1.04e-3), and the incoherent part 7.6e-4 (true: 5.8e-4). The coherent error can be wrong too: a
+gate that leaks 4.4e-4 read 1.9e-4 where 7e-5 is true. Do not retune the angle of such a gate, measure its leakage.
 
 What to keep in mind:
 

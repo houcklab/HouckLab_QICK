@@ -89,6 +89,7 @@ class CliffordRB(ExperimentClass):
                 "idle_us": t_us,
                 "slot_us": slot_us,
                 "relax_us": cfg["relax_delay"],
+                "ef_from_guess": ef is not None and bool(cfg["ef_from_guess"]),
                 "sequence": np.array([encode_sequence(names) for names in circuits.names]),
                 "cliffords": circuits.m,
                 "target": circuits.target,
@@ -126,6 +127,12 @@ class CliffordRB(ExperimentClass):
             d.get("relax_us"),
             left,
         )
+        if out["leakage_ok"] and d.get("ef_from_guess", False):
+            text = (
+                "leakage and total are right only if anharm_mhz is within 3 MHz: a prepared 2 that is "
+                "half 1 makes leakage read too high. ef_calibration measures it"
+            )
+            out["conditional"] = "; ".join(filter(None, (out["conditional"], text)))
         out.update(assignment=readout.assign, reads_two=readout.reads_two)
         return out
 

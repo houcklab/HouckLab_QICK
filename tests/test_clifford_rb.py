@@ -368,6 +368,18 @@ def test_a_short_relax_delay_is_seen_when_t1_is_not_what_one_thinks(relax, tmp_p
 # --- the record ------------------------------------------------------------------------------
 
 
+def test_a_1_2_pulse_from_a_guess_is_named(tmp_path, monkeypatch):
+    dev = Transmon(t1_us=10.0, noise=0.35)
+    fit = quick(FastPlayer(dev), tmp_path, monkeypatch, purity_circuits=0)
+    assert fit["leakage_ok"] and "within 3 MHz" in fit["conditional"]
+    gate, ef = rb_gates(context(dev, tmp_path), STEP | dict(gate_cycles=10, drag=0.5))
+    file = tmp_path / "gates.json"
+    file.write_text(json.dumps({"gates": [asdict(gate[0])], "ef": asdict(ef)}), encoding="utf-8")
+    step = dict(gates=str(file), gate_cycles=None, drag=0.0, anharm_mhz=None, purity_circuits=0)
+    fit = quick(FastPlayer(dev), tmp_path, monkeypatch, **step)
+    assert fit["leakage_ok"] and not fit["conditional"]
+
+
 def test_one_record_per_setting_and_the_saved_shots_give_the_result_again(tmp_path):
     dev = Transmon(t1_us=5.0, noise=0.35)
     small = dict(circuits=4, purity_circuits=2, shots=40, lengths=[1, 20, 60], t1_us=5.0)
@@ -399,8 +411,12 @@ def test_gates_from_the_tuneup(tmp_path):
     gate, ef = make_gate(9, drag=0.7, vz_deg=1.0), make_gate(20)
     file = tmp_path / "gates.json"
     file.write_text(json.dumps({"gates": [asdict(gate)], "ef": asdict(ef)}), encoding="utf-8")
-    assert rb_gates(ctx, STEP | dict(gates=str(file))) == ([gate], ef)
-    assert rb_gates(ctx, STEP | dict(gates=[asdict(gate)])) == ([gate], None)
+    step = STEP | dict(anharm_mhz=None)
+    assert rb_gates(ctx, step | dict(gates=str(file))) == ([gate], ef)
+    assert rb_gates(ctx, step | dict(gates=[asdict(gate)])) == ([gate], None)
+    for more in (dict(anharm_mhz=-200), dict(idle_cycles=(0, 4)), dict(gain=9000), dict(vz_deg=1)):
+        with pytest.raises(ValueError, match="would be ignored"):
+            rb_gates(ctx, step | dict(gates=str(file)) | more)
     for wrong in (dict(), dict(gates=[asdict(gate)], gate_cycles=9),
                   dict(gate_cycles=9, drag=0.5, anharm_mhz=None)):  # fmt: skip
         with pytest.raises(ValueError, match="clifford_rb"):

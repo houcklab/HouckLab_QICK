@@ -27,6 +27,14 @@ def rb_gates(ctx, p):
     if p["gates"] is not None:
         if p["gate_cycles"] is not None:
             raise ValueError("clifford_rb: give gates or gate_cycles, not both")
+        extra = [k for k in ("idle_cycles", "drag", "detuning_mhz", "vz_deg") if np.any(p[k])]
+        extra += [k for k in ("gain", "anharm_mhz") if p[k] is not None]
+        if extra:
+            raise ValueError(
+                f"clifford_rb: {', '.join(extra)} would be ignored, the settings and the 1-2 pulse come "
+                "from gates. For an idle scan tune at each idle time; for the leakage take the file of a "
+                "tune-up with ef"
+            )
         found = p["gates"]
         if isinstance(found, str):
             with open(found, encoding="utf-8") as fid:
@@ -81,6 +89,7 @@ def run_clifford_rb(ctx, rb_params):
             {
                 "gate": asdict(gate),
                 "ef_gate": asdict(ef) if ef else None,
+                "ef_from_guess": rb_params["gates"] is None,
                 "rb_lengths": rb_params["lengths"],
                 "rb_circuits": rb_params["circuits"],
                 "purity_circuits": rb_params["purity_circuits"],
