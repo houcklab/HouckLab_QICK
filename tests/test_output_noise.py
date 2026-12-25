@@ -526,7 +526,7 @@ def test_height_noise_between_the_bands_is_not_lost(tmp_path, soccfg, capsys):
     for seed in range(8):
         exp, d, _ = measure(tmp_path, soccfg, LoopBench(height=_hump), seed=seed, **change)
         ms, err, lo, hi = pn.analyze(d)[0]["height"][-1]
-        assert lo == pytest.approx(3e5, rel=0.01) and hi == 110e6
+        assert lo == pytest.approx(3e5, rel=0.01) and hi == 10e6
         found.append(ms)
         # a record of 3.33 us loses what follows its mean: sinc^2(f T), 2 % of this noise
         pulls.append((ms - 0.98 * 9e-6) / err)
@@ -540,6 +540,17 @@ def test_height_noise_between_the_bands_is_not_lost(tmp_path, soccfg, capsys):
     table = out.split("amplitude noise by offset")[1]
     offsets = [line.split()[:2] for line in table.splitlines() if "nPhi0/rtHz" in line]
     assert ["1.78", "kHz"] in offsets and ["562", "kHz"] not in offsets
+
+
+def test_white_noise_above_10_mhz_does_not_count_for_the_height(tmp_path, soccfg, capsys):
+    """-150 dBc/Hz up to 110 MHz: 0.047 % rms in all, 0.014 % below 10 MHz, where the study judges it."""
+    bench = LoopBench(height=lambda f: 2e-15 * (f < 110e6))
+    exp, d, _ = measure(tmp_path, soccfg, bench, **BASEBAND | {"records": 128})
+    ms, err, _, hi = pn.analyze(d)[0]["height"][-1]
+    assert hi == 10e6 and abs(ms - 2e-15 * 9.9e6) < 4 * err and err < 6e-9
+    exp.display(exp.data)
+    out = capsys.readouterr().out
+    assert "ABOVE the target" not in out and "stops at the baluns" in out
 
 
 def test_slow_reads_reach_below_one_hertz(tmp_path, soccfg, capsys):

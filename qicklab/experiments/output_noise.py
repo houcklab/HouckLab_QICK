@@ -513,7 +513,14 @@ def _print_height(r, d, required):
     """Tone on a baseband output: noise that multiplies the height of a flux pulse."""
     am = r["am"]
     print("question: how steady is the height of a flux pulse from this output (gates-2q section")
-    print(f"  7 item 2: below {100 * HEIGHT_TARGET:.2g} % rms from 1 Hz to 10 MHz)?")
+    print(
+        f"  7 item 2: below {100 * HEIGHT_TARGET:.2g} % rms from 1 Hz to 10 MHz for qubits 120 MHz"
+    )
+    print("  apart; 240 MHz apart 0.005 % costs 1e-5 and 0.017 % costs 1e-4)?")
+    print(
+        "  Only noise that multiplies the level: noise added below about 10 MHz stops at the baluns,"
+    )
+    print("  so a pass here needs an FFT analyzer on a DC-coupled output beside it")
     low = [max(ms, 0) ** 0.5 if ms > 2 * err else 0.0 for ms, err, *_ in r["height"]]
     most = [np.sqrt(max(ms, 0) + pn.Z95 * err) for ms, err, *_ in r["height"]]
     for a, b, (*_, f0, f1) in zip(low, most, r["height"], strict=True):

@@ -13,6 +13,9 @@ import numpy as np
 PER_DECADE = 10
 GRID_EDGES = 10.0 ** (np.arange(0, 9 * PER_DECADE + 1) / PER_DECADE)  # 1 Hz .. 1 GHz
 GRID = np.sqrt(GRID_EDGES[1:] * GRID_EDGES[:-1])
+HEIGHT_BAND_HZ = (
+    10e6  # gates-2q judges the height of a flux pulse up to here, faster noise as a density
+)
 LOBE = 4  # half width of the main lobe of the window, in FFT bins
 FIRST_BIN = 3  # lowest FFT bin used after the carrier is removed
 MAX_SCATTER = 0.1  # rms of z / carrier - 1 above which there is no tone to speak of
@@ -77,17 +80,23 @@ def tone_spectra(z, dt_us, carrier_mhz=0.0):
     return f, _cross(u.imag, dt_us)[:, sel], _cross(u.real, dt_us)[:, sel]
 
 
-def height_noise(z, dt_us, to_hz, carrier_mhz=0.0):
+def height_noise(z, dt_us, to_hz, carrier_mhz=0.0, cut=False):
     """Mean square of the relative amplitude of a tone, as far as both readouts share it.
 
-    A time average, so every offset between 1 / (length of a record) and to_hz counts, lines and noise
-    folded by the sampling too. to_hz: what the filter or the window of a read passes. Returns
-    (mean square, standard error over records, from Hz, to Hz). One readout: its noise is in it.
+    Every offset between 1 / (length of a record) and to_hz counts, lines too. cut: leave out what is
+    faster than to_hz (records); else to_hz is what the window of a read passes and noise folded by the
+    sampling is in the result. Returns (mean square, standard error over records, from Hz, to Hz).
+    One readout: its noise is in it.
     """
     a = _relative(z, dt_us, carrier_mhz)[0].real
-    a = a - a.mean(-1, keepdims=True)
-    p = np.mean(a[:, 0] * a[:, -1], -1)
-    return p.mean(), p.std(ddof=1) / np.sqrt(len(p)), 1e6 / (a.shape[-1] * dt_us), to_hz
+    n = a.shape[-1]
+    spec = np.fft.rfft(a - a.mean(-1, keepdims=True), axis=-1) / n
+    keep = np.fft.rfftfreq(n, dt_us * 1e-6) <= to_hz if cut else slice(None)
+    weight = np.full(n // 2 + 1, 2.0)
+    if n % 2 == 0:
+        weight[-1] = 1.0
+    p = np.sum((weight * (spec[:, 0] * spec[:, -1].conj()).real)[..., keep], -1)
+    return p.mean(), p.std(ddof=1) / np.sqrt(len(p)), 1e6 / (n * dt_us), to_hz
 
 
 def sideband_spectra(z, dt_us, carrier_mhz):
@@ -600,7 +609,7 @@ def analyze_carrier(d, i, analyzer=None):
     amp = _relative(rec["near"], dt, bb)[1]
     res["level_dbfs"] = 2 * db(amp.mean(0) / ADC_FULL_SCALE)
     f, pm, am = tone_spectra(rec["near"], dt, bb)
-    res["height"] = [height_noise(rec["near"], dt, 110e6, bb)]  # the filter falls off there
+    res["height"] = [height_noise(rec["near"], dt, HEIGHT_BAND_HZ, bb, cut=True)]
     h = response(f)
     fix = np.where(h > MIN_RESPONSE, 1 / np.maximum(h, 1e-9), np.nan)
     known = known_lines(out[j], ro[j], fs_adc, fs_dac, 0.5 / dt)
