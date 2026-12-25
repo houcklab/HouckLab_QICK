@@ -1,10 +1,11 @@
 """Parity switches that two qubits make together, from undriven reads of both taken in turn.
 
-Per record: a two-state hidden Markov model decodes each qubit, reads at which the points of the two
-qubits leave their blobs together with a common glitch are cut out, and the switches of one qubit
-are looked up around those of the other. What would happen by chance comes from the same record with
-one qubit shifted in time by 0.1 to 3 s, so a slow drift of the rates cancels. A simulated twin of
-every record, with a known number of shared switches, gives the detection efficiency.
+Per record: losses of the signal are taken out, a two-state hidden Markov model decodes each qubit,
+reads at which the points of the two qubits leave their blobs together with a common glitch are cut
+out, and the switches of one qubit are looked up around those of the other. What would happen by
+chance comes from the same record with one qubit shifted in time by 0.1 to 3 s, so a slow drift of
+the rates cancels. Simulated twins of every record, with a known number of shared switches or of
+common bursts, give the detection efficiencies.
 
 A second estimate, without any threshold, uses the products x(t) x(t + w) of the raw reads. Episodes
 (clusters of switches) are compared in the same way as single switches.
@@ -15,6 +16,7 @@ docs/experiments/two_qubit_parity.md.
 
 import numpy as np
 from scipy import stats
+from scipy.linalg import expm
 
 from qicklab.analysis.hidden_parity import Record
 
@@ -26,6 +28,10 @@ WINDOW_MAX_US = 2e4
 N_WINDOWS = 14
 EPISODE_WINDOW_US = 1e4  # two episodes coincide when at most this lies between them
 CLUSTER_SIZES = (4, 6, 8, 12, 16, 24, 32, 48, 64)  # switches in a row tested for an episode
+BURSTS_US = (55.0, 142.0, 700.0, 4000.0)  # burst lengths (1/e) of the detector study
+BURST_SWITCHES = 10  # mean number of switches of each qubit in a burst of the twin
+MAX_CUT = 0.25  # a record that loses more of its time to glitches is left out
+MAX_RATIO = 4  # between the two rates of a qubit, for the flip correlation to say something
 MIN_RECORD_S = 4 * SHIFTS * SHIFT_STEP_US * 1e-6  # three quarters of a record stay in every shift
 
 _CORE, _MARGIN = 1000, 50  # reads per segment of the smoother, and the overlap on either side
@@ -35,10 +41,13 @@ _VETO_SPANS = (1, 4, 16, 64)  # reads averaged to look for a glitch
 _VETO_P = 1e-6  # chance that one such average of good reads is cut
 _VETO_PAD = 5  # reads cut on either side
 _RETURN = 3  # reads: a common excursion that ends this soon is a glitch
+_RETURN_P = 1e-2  # chance that a longer good one is taken for a glitch
 _BLOCK = 16384  # reads over which the slow motion of the blobs is subtracted
 _LAG_BINS = 25  # reads on either side in the histogram of time differences
 _CORR_BLOCK_US = 5e5  # block of the flip correlation: rates may drift from block to block
 _TWIN_READS = 250_000
+_TWIN_MIN_HZ = 20.0  # a slower qubit gets this rate in the twin, or there is nothing to count
+_BURST_GAP_US = 6e4  # between the bursts of a twin
 
 
 # ------------------------------------------------------------------------- one qubit
@@ -78,32 +87,12 @@ def _smooth(u, mu, sigma, a, b):
     return p1, (w01 / total)[inside].sum(), (w10 / total)[inside].sum(), n - p1.sum(), p1.sum()
 
 
-def decode(z, read_us, period_us):
-    """One record of one qubit, complex reads -> dict.
-
-    state (0 / 1 per read), u and v (position along and across the line between the blobs, in noise
-    sigma, u = 0 halfway), mu, sigma, separation (sigma), rate_hz (switches per second, whatever
-    their direction). Raises ValueError when the cloud has one blob.
-    """
-    thin = max(1, len(z) // _BLOB_READS)
-    rec = Record(z.real[::thin], z.imag[::thin], read_us, period_us)
-    w = (np.stack([z.real, z.imag], axis=-1) - rec.center) @ rec.to_sigma.T
-    u, v = (w - rec.start_blobs.mean(0)).T
-    half = 0.5 * float(np.diff(rec.start_blobs[:, 0])[0])
-    mu, sigma, a, b = np.array([-half, half]), 1.0, 0.01, 0.01
-    part = u[:_MODEL_READS]
-    for _ in range(30):
-        p1, n01, n10, t0, t1 = _smooth(part, mu, sigma, a, b)
-        good = np.abs(part) < abs(half) + 4  # a glitch must not move the blobs
-        weight = np.stack([1 - p1, p1]) * good
-        mu = weight @ part / weight.sum(1)
-        sigma = float(np.sqrt((weight * (part - mu[:, None]) ** 2).sum() / weight.sum()))
-        before, a, b = a + b, (n01 + 0.5) / (t0 + 1), (n10 + 0.5) / (t1 + 1)
-        if abs(a + b - before) < 0.003 * before:
-            break
+def _trace(u, v, mu, sigma, a, b, period_us):
+    """The result of decode() for reads in noise sigma and a known model."""
     p1, n01, n10, t0, t1 = _smooth(u, mu, sigma, a, b)
     a, b = n01 / t0, n10 / t1
     total = -np.log(max(1 - a - b, 1e-6)) / (period_us * 1e-6)  # the two rates together
+    gains = total * np.array([a, b]) / (a + b)
     return {
         "state": (p1 > 0.5).astype(np.int8),
         "u": u - mu.mean(),
@@ -111,46 +100,74 @@ def decode(z, read_us, period_us):
         "mu": mu - mu.mean(),
         "sigma": sigma,
         "separation": float(abs(mu[1] - mu[0]) / sigma),
-        "rate_hz": float(2 * total * a * b / (a + b) ** 2),
+        "gains_hz": gains,
+        "rate_hz": float(2 * gains.prod() / gains.sum()),
     }
 
 
+def decode(z, read_us, period_us, lost=None):
+    """One record of one qubit, complex reads -> dict. lost: reads without a signal (lost_reads).
+
+    state (0 / 1 per read), u and v (position along and across the line between the blobs, in noise
+    sigma, u = 0 halfway), mu, sigma, separation (sigma), gains_hz (rate 0 -> 1 and 1 -> 0, each while
+    in the state it leaves), rate_hz (switches per second of record, both directions together,
+    2 g01 g10 / (g01 + g10)). Raises ValueError when the cloud has one blob.
+    """
+    lost = np.zeros(len(z), bool) if lost is None else lost
+    kept = z[~lost] if lost.any() else z
+    thin = max(1, len(kept) // _BLOB_READS)
+    rec = Record(kept.real[::thin], kept.imag[::thin], read_us, period_us)
+    w = (np.stack([z.real, z.imag], axis=-1) - rec.center) @ rec.to_sigma.T
+    u, v = np.where(lost, 0.0, (w - rec.start_blobs.mean(0)).T)  # halfway: says nothing
+    half = 0.5 * float(np.diff(rec.start_blobs[:, 0])[0])
+    mu, sigma, a, b = np.array([-half, half]), 1.0, 0.01, 0.01
+    part = u[:_MODEL_READS]
+    for _ in range(30):
+        p1, n01, n10, t0, t1 = _smooth(part, mu, sigma, a, b)
+        good = (np.abs(part) < abs(half) + 4) & ~lost[:_MODEL_READS]  # no glitch moves the blobs
+        weight = np.stack([1 - p1, p1]) * good
+        mu = weight @ part / weight.sum(1)
+        sigma = float(np.sqrt((weight * (part - mu[:, None]) ** 2).sum() / weight.sum()))
+        before, a, b = a + b, (n01 + 0.5) / (t0 + 1), (n10 + 0.5) / (t1 + 1)
+        if abs(a + b - before) < 0.003 * before:
+            break
+    return _trace(u, v, mu, sigma, a, b, period_us)
+
+
 # ------------------------------------------------------------------------- glitches
-def undo_common_returns(traces):
-    """Take back the excursions to the other blob, of at most 3 reads, that both qubits make together.
+def lost_reads(records):
+    """Reads at which both signals are far from their usual place at the same time: a dropout.
 
-    A switch that both make at the same moment lasts; a glitch of a read or two that pushes both
-    points toward the other blob is over at once. Returns their number.
+    It has to go before the blobs are looked for, or it is taken for the second blob. Far: more than
+    8 to 45 noise sigma from the median. For each qubit the distance is chosen at which the far
+    reads of the two are the same ones; those in the second blob of a qubit are not, because the
+    parities change at different times. Two parities that always change together would look the same:
+    what takes more than 5 % of the record counts only if both signals fall below half.
     """
-    dwells = []
-    for t in traces:
-        k = np.flatnonzero(np.diff(t["state"])) + 1
-        short = np.diff(k) <= _RETURN
-        dwells.append((k[:-1][short], k[1:][short]))
-    (a0, a1), (b0, b1) = dwells
-    if not len(b0):
-        return 0
-    j = np.minimum(np.searchsorted(b0, a0 - 1), len(b0) - 1)
-    same = np.flatnonzero((np.abs(a0 - b0[j]) <= 1) & (np.abs(a1 - b1[j]) <= 1))
-    number, end = 0, -1
-    for i in same:
-        if a0[i] <= end:  # the stay between two excursions is not one
-            continue
-        for t, first, last in ((traces[0], a0[i], a1[i]), (traces[1], b0[j[i]], b1[j[i]])):
-            t["state"][first:last] = 1 - t["state"][first:last]
-        number, end = number + 1, max(a1[i], b1[j[i]])
-    return number
+    limits, order = np.array([8.0, 11.0, 16.0, 23.0, 32.0, 45.0]), []
+    for z in records:
+        noise = np.sqrt(np.median(np.abs(np.diff(z)) ** 2) / (4 * np.log(2)))
+        far = np.abs(z - np.median(z.real) - 1j * np.median(z.imag)) / noise
+        order.append(np.searchsorted(limits, far))  # how many of the limits the read exceeds
+    table = np.histogram2d(*order, bins=np.arange(len(limits) + 2) - 0.5)[0]
+    above = table[::-1, ::-1].cumsum(0).cumsum(1)[::-1, ::-1]  # reads beyond limit i and limit j
+    both, alone = above[1:, 1:], np.maximum(above[1:, :1], above[:1, 1:])
+    both = np.where(both > 0.8 * alone, both, 0)
+    lost = np.zeros(len(order[0]), bool)
+    for best in np.argsort(both, axis=None)[::-1][: np.count_nonzero(both)]:
+        i, j = np.unravel_index(best, both.shape)
+        far = (order[0] > i) & (order[1] > j)
+        left = [np.median(np.abs(z[far])) / np.median(np.abs(z[~far])) for z in records]
+        if far.mean() < 0.05 or max(left) < 0.5:
+            for first, last in zip(*_runs(far)):
+                lost[max(0, first - _VETO_PAD) : last + _VETO_PAD] = True
+            break
+    return lost
 
 
-def glitch_mask(traces, between=True):
-    """Reads at which the points of the two qubits leave their blobs: True = cut out.
-
-    Off the line between the blobs, or beyond their outer sides, in one read; or away from the blob
-    of the decoded state in the mean of 4, 16 or 64 reads. A switch in the middle of a read lies on
-    the line and does not count. between=False: only what lies off the line, or beyond a blob. The
-    points of a burst that switches too fast for the reads lie between the blobs, like those of a
-    glitch, so episodes are looked for with this mask.
-    """
+def _offsets(traces):
+    """Distance of every read from the blob of its decoded state, across and along the line, for both
+    qubits, in noise sigma and without the slow motion of the blobs."""
     n = len(traces[0]["u"])
     edges = np.arange(0, n, _BLOCK)
     sizes = np.diff(np.append(edges, n))
@@ -159,10 +176,73 @@ def glitch_mask(traces, between=True):
         return x - np.repeat(np.add.reduceat(x, edges) / sizes, sizes)
 
     across = [steady(t["v"]) for t in traces]
-    along = [steady(t["u"] - t["mu"][t["state"]]) / t["sigma"] for t in traces]
+    return across, [steady(t["u"] - t["mu"][t["state"]]) / t["sigma"] for t in traces]
+
+
+def _offsets(traces):
+    """Distance of every read from the blob of its decoded state, across and along the line, for both
+    qubits, in noise sigma and without the slow motion of the blobs."""
+    n = len(traces[0]["u"])
+    edges = np.arange(0, n, _BLOCK)
+    sizes = np.diff(np.append(edges, n))
+
+    def steady(x):
+        return x - np.repeat(np.add.reduceat(x, edges) / sizes, sizes)
+
+    across = [steady(t["v"]) for t in traces]
+    return across, [steady(t["u"] - t["mu"][t["state"]]) / t["sigma"] for t in traces]
+
+
+def undo_common_returns(traces):
+    """Take back excursions to the other blob that both qubits begin and end together: glitches.
+
+    A switch that both make at the same moment lasts. An excursion of at most 3 reads is always taken
+    back; one of up to 64, with ends up to 2 reads apart, when its points do not sit on the other
+    blobs (chance 1e-2 for good ones). Returns their number.
+    """
+    dwells = []
+    for t in traces:
+        k = np.flatnonzero(np.diff(t["state"])) + 1
+        short = np.diff(k) <= _VETO_SPANS[-1]
+        dwells.append((k[:-1][short], k[1:][short]))
+    (a0, a1), (b0, b1) = dwells
+    if not len(b0):
+        return 0
+    j = np.minimum(np.searchsorted(b0, a0 - 2), len(b0) - 1)
+    apart = np.maximum(np.abs(a0 - b0[j]), np.abs(a1 - b1[j]))
+    same = np.flatnonzero(apart <= 2)
+    offsets = sum(_offsets(traces), []) if len(same) else []
+    limit = stats.chi2.isf(_RETURN_P, 2 * len(traces))
+    number, end = 0, -1
+    for i in same:
+        if a0[i] <= end:  # the stay between two excursions is not one
+            continue
+        spans = ((a0[i], a1[i]), (b0[j[i]], b1[j[i]]))
+        if max(last - first for first, last in spans) > _RETURN or apart[i] > 1:
+            # the first and the last read may hold a part of the other state
+            first, last = max(a0[i], b0[j[i]]) + 1, min(a1[i], b1[j[i]]) - 1
+            if sum(x[first:last].sum() ** 2 for x in offsets) <= limit * max(last - first, 0):
+                continue
+        for t, (first, last) in zip(traces, spans):
+            t["state"][first:last] = 1 - t["state"][first:last]
+        number, end = number + 1, max(a1[i], b1[j[i]])
+    return number
+
+
+def glitch_mask(traces, between=True, lost=None):
+    """Reads at which the points of the two qubits leave their blobs: True = cut out.
+
+    Off the line between the blobs, or beyond their outer sides, in one read; or away from the blob
+    of the decoded state in the mean of 4, 16 or 64 reads. A switch in the middle of a read lies on
+    the line and does not count. between=False: only what lies off the line, or beyond a blob. The
+    points of a burst that switches too fast for the reads lie between the blobs, like those of a
+    glitch, so episodes are looked for with this mask. lost: reads that are cut already.
+    """
+    n = len(traces[0]["u"])
+    across, along = _offsets(traces)
     beyond = [np.maximum(np.abs(t["u"]) - np.abs(t["mu"]).max(), 0) / t["sigma"] for t in traces]
     limit = stats.chi2.isf(_VETO_P, 2 * len(traces))
-    bad = np.zeros(n, bool)
+    bad = np.zeros(n, bool) if lost is None else lost.copy()
     for span in _VETO_SPANS:
         chi2 = 0.0
         for x in across + (beyond if span == 1 else along if between else []):
@@ -236,21 +316,37 @@ def excess_share(valid, hits):
 
 
 # ------------------------------------------------------------------------- episodes
-def find_episodes(t, record_us):
-    """(starts, ends) of the clusters of switches that a steady rate does not give.
+def find_episodes(t, record_us, up=None, gains_hz=None):
+    """(starts, ends) of the clusters of switches that steady rates do not give.
 
-    For 4 to 64 switches in a row, the time they take is compared with the rate in the 2 s around
-    them. The threshold on the log-likelihood ratio allows less than one false cluster per hour. Of
-    clusters that overlap the clearest one stays; what lies within EPISODE_WINDOW_US is one episode.
+    up: which switches go 0 -> 1 (None: every other one). gains_hz: the steady rates 0 -> 1 and
+    1 -> 0 (None: those in the 2 s around each switch, or in the time of 200 switches when that is
+    longer: fewer do not give a rate). With unequal rates switches come in pairs,
+    also when nothing happens. So time is counted in expected switches, g01 x (time in 0) + g10 x
+    (time in 1): on that clock the switches of any steady telegraph are a Poisson process of rate 1.
+    4 to 64 switches in a row are compared with it. The threshold on the log-likelihood ratio allows
+    less than one false cluster per hour. Of clusters that overlap the clearest one stays; what lies
+    within EPISODE_WINDOW_US is one episode.
     """
     if len(t) < CLUSTER_SIZES[0]:
         return np.empty(0), np.empty(0)
-    lo, hi = np.maximum(t - 1e6, 0), np.minimum(t + 1e6, record_us)
-    rate = (np.searchsorted(t, hi) - np.searchsorted(t, lo)) / (hi - lo)
-    threshold = np.log(3600e6 * rate.mean() * len(CLUSTER_SIZES))
+    up = np.arange(len(t)) % 2 == 0 if up is None else up
+    around = max(1e6, 100 * record_us / len(t))
+    lo, hi = np.maximum(t - around, 0), np.minimum(t + around, record_us)
+    before = np.diff(t, prepend=0.0)  # spent in the state that the switch leaves
+    spent, rate = np.empty((2, len(t))), np.empty((2, len(t)))
+    for q, kind in enumerate((up, ~up)):
+        spent[q] = np.cumsum(np.where(kind, before, 0.0))
+        if gains_hz is None:
+            number = np.searchsorted(t[kind], hi) - np.searchsorted(t[kind], lo)
+            in_state = np.interp(hi, t, spent[q]) - np.interp(lo, t, spent[q])
+            rate[q] = number / np.maximum(in_state, 1.0)
+        else:
+            rate[q] = gains_hz[q] * 1e-6
+    threshold = np.log(3600e6 * len(t) / record_us * len(CLUSTER_SIZES))
     clusters = []
     for k in np.array(CLUSTER_SIZES) - 1:
-        expected = rate[:-k] * (t[k:] - t[:-k])
+        expected = np.maximum((rate[:, :-k] * (spent[:, k:] - spent[:, :-k])).sum(0), 1e-9)
         excess = np.where(expected < k, k * np.log(k / expected) - k + expected, 0.0)
         clusters += [(-excess[i], i, i + k) for i in np.flatnonzero(excess > threshold)]
     taken, kept = np.zeros(len(t), bool), []
@@ -285,9 +381,17 @@ def _count_episodes(mine, other, t_other, record_us, shifts):
 
 # ------------------------------------------------------------------------- without a threshold
 def _flip_products(traces, live, lags, block):
-    """(blocks, lags, 4): sums of 1, F_A, F_B, F_A F_B with F = x(t) x(t + lag), blobs at x = +-1."""
-    x, y = (np.where(live, t["u"] / t["mu"][1], 0.0) for t in traces)
-    n_blocks = (len(x) - lags[-1]) // block
+    """(blocks, lags, 4): sums of 1, F_A, F_B, F_A F_B with F = x(t) x(t + lag), blobs at x = +-1.
+
+    The mean of x at the fitted rates is taken off: with unequal ones it is not 0.
+    """
+    n_blocks = (len(live) - lags[-1]) // block
+    signals = []
+    for t in traces:
+        up, down = t["gains_hz"]
+        mean = (up - down) / (up + down)
+        signals.append(np.where(live, t["u"] / t["mu"][1] - mean, 0.0))
+    x, y = signals
     out = np.empty((n_blocks, len(lags), 4))
     for m, lag in enumerate(lags):
         size = n_blocks * block
@@ -298,12 +402,26 @@ def _flip_products(traces, live, lags, block):
     return out
 
 
-def flip_correlation(sums, lags_us):
-    """Shared rate from the raw reads: ln R(w) = c + 4 s w, R = <F_A F_B> / (<F_A> <F_B>).
+def flip_template(gains_hz, shared_hz, lags_us):
+    """ln R(w) of two telegraphs with the rates (0 -> 1, 1 -> 0) of A and of B, shared_hz of them
+    shared. 4 s w for equal rates."""
+    flip, one = np.array([[0.0, 1.0], [1.0, 0.0]]), np.eye(2)
+    own = [np.diag(g - shared_hz) @ flip - np.diag(g - shared_hz) for g in gains_hz]
+    q = np.kron(own[0], one) + np.kron(one, own[1]) + shared_hz * (np.kron(flip, flip) - np.eye(4))
+    p = np.linalg.lstsq(np.vstack([q.T, np.ones(4)]), [0, 0, 0, 0, 1.0], rcond=None)[0]
+    means = [(g[0] - g[1]) / g.sum() for g in gains_hz]
+    f = np.kron(*(np.array([-1.0, 1.0]) - m for m in means))
+    alone = np.prod([1 - m * m for m in means]) * np.exp(-np.sum(gains_hz) * 1e-6 * lags_us)
+    return np.log([(p * f) @ expm(q * w * 1e-6) @ f for w in lags_us] / alone)
+
+
+def flip_correlation(sums, lags_us, gains_hz, shared_hz):
+    """Shared rate from the raw reads: ln R(w) = c + (s / s0) T(w), R = <F_A F_B> / (<F_A> <F_B>), with
+    T the flip_template at a shared rate s0 = shared_hz; T = 4 s0 w when the rates are equal.
 
     The averages of F are taken block by block, so rates that drift do not enter. c takes up gain and
     read noise common to both qubits, which do not grow with w. Returns (ln R, its error, s, error of
-    s); the errors come from the scatter between groups of blocks.
+    s, the fitted curve); the errors come from the scatter between groups of blocks.
     """
     groups = np.array_split(np.arange(len(sums)), min(len(sums), 60))
     n, fa, fb, fab = np.moveaxis(sums, 2, 0)
@@ -318,45 +436,112 @@ def flip_correlation(sums, lags_us):
     leave_out = np.array([ln_ratio(total - one) for one in both])
     g = len(groups)
     cov = (g - 1) / g * (leave_out - leave_out.mean(0)).T @ (leave_out - leave_out.mean(0))
-    y, design = ln_ratio(total), np.stack([np.ones(len(lags_us)), 4e-6 * np.asarray(lags_us)], 1)
+    template = flip_template(gains_hz, shared_hz, lags_us) / shared_hz
+    y, design = ln_ratio(total), np.stack([np.ones(len(lags_us)), template], 1)
     weight = np.linalg.pinv(cov, hermitian=True)
     fit = np.linalg.inv(design.T @ weight @ design)
-    slope = float((fit @ design.T @ weight @ y)[1])
-    return y, np.sqrt(np.diag(cov)), slope, float(np.sqrt(fit[1, 1]))
+    c, s = fit @ design.T @ weight @ y
+    return y, np.sqrt(np.diag(cov)), float(s), float(np.sqrt(fit[1, 1])), c + s * template
 
 
 # ------------------------------------------------------------------------- the twin
-def simulate(rng, n, read_us, period_us, lag_us, rates_hz, shared_hz, separations):
-    """Complex reads of two qubits whose parities switch as Poisson processes, shared_hz of the
-    switches at the same moment in both; the noise is 1, the reads average over the window."""
+def simulate(rng, n, read_us, period_us, lag_us, gains_hz, shared_hz, separations, extra=((), ())):
+    """Complex reads of two qubits whose parities switch as Poisson processes; the noise is 1, the
+    reads average over the window.
+
+    gains_hz: for each qubit its rates 0 -> 1 and 1 -> 0 (or one number for both), shared_hz of each
+    at the same moment in both; extra: times (us) of more switches of A and of B.
+    """
     span = n * period_us
 
     def moments(rate):
         return rng.uniform(0, span, rng.poisson(rate * span * 1e-6))
 
     both, out = moments(shared_hz), []
-    for rate, separation, begin in zip(rates_hz, separations, (0.0, lag_us)):
-        flips = np.sort(np.concatenate([both, moments(rate - shared_hz)]))
-        edges = np.concatenate([[0.0], flips, [span + period_us]])
-        value = 0.5 * separation * (-1.0) ** np.arange(len(edges) - 1)
-        area = np.concatenate([[0.0], np.cumsum(value * np.diff(edges))])
+    for gains, separation, begin, more in zip(gains_hz, separations, (0.0, lag_us), extra):
+        g01, g10 = np.broadcast_to(gains, 2) - shared_hz
+        # own switching: moments at rate g01 + g10 that set the state anew, to 1 with g01/(g01 + g10)
+        times = np.concatenate([[0.0], moments(g01 + g10)])
+        n_set = len(times)
+        times = np.concatenate([times, both, more])
+        order = np.argsort(times)
+        sets = order < n_set
+        value = rng.random(len(times))[order] < g01 / max(g01 + g10, 1e-9)
+        last = np.maximum.accumulate(np.where(sets, np.arange(len(times)), 0))
+        flips = np.cumsum(~sets)
+        state = value[last] ^ ((flips - flips[last]) % 2 == 1)
+        edges = np.append(times[order], max(span, times.max()) + 2 * period_us)
+        area = np.concatenate([[0.0], np.cumsum(separation * (state - 0.5) * np.diff(edges))])
         t = begin + period_us * np.arange(n)
         z = (np.interp(t + read_us, edges, area) - np.interp(t, edges, area)) / read_us
         out.append(z + rng.normal(size=n) + 1j * rng.normal(size=n))
     return out
 
 
+def _twin(rng, n, timing, gains_hz, shared_hz, separations, extra=((), ())):
+    """simulate(), decoded with the model it was made with."""
+    out = []
+    z_pair = simulate(rng, n, *timing, gains_hz, shared_hz, separations, extra)
+    for z, gains, separation in zip(z_pair, gains_hz, separations):
+        a, b = gains / gains.sum() * -np.expm1(-gains.sum() * timing[1] * 1e-6)
+        mu = 0.5 * separation * np.array([-1.0, 1.0])
+        out.append(_trace(z.real, z.imag, mu, 1.0, a, b, timing[1]))
+    return out
+
+
+def _burst_twin(rng, n, timing, gains_hz, separations, length_us, windows, chance):
+    """Bursts of BURST_SWITCHES switches in each qubit (Poisson, exponential in time), common to both,
+    on top of the steady switching. Returns (bursts, [seen as an episode in A, in B, in both],
+    coincident switches that they add (2, windows)).
+
+    Real bursts are rare, those of the twin are not: each one is looked at by itself, against the
+    chance (2, windows) of the record.
+    """
+    begin = np.arange(0.5 * _BURST_GAP_US, n * timing[1] - _BURST_GAP_US, _BURST_GAP_US)
+    begin = begin + rng.uniform(0, 0.3 * _BURST_GAP_US, len(begin))
+    extra = []
+    for _ in range(2):
+        times = np.repeat(begin, rng.poisson(BURST_SWITCHES, len(begin)))
+        extra.append(times + rng.exponential(length_us, len(times)))
+    traces = _twin(rng, n, timing, gains_hz, 0.0, separations, extra)
+    one = _compare(traces, None, timing, windows, np.zeros(1), gains_hz)
+    end, excess = begin + 6 * length_us, np.empty((2, len(windows)))
+
+    def added(t, q):
+        """Those of the times t in the bursts that meet a switch of the other qubit beyond chance."""
+        t = t[np.searchsorted(begin - 1e3, t) > np.searchsorted(end + 1e3, t)]
+        valid, hits, _ = count(t, one["times"][1 - q], one["blank"], windows, np.zeros(1))[:, 0]
+        with np.errstate(divide="ignore", invalid="ignore"):
+            return (hits - chance[q] * valid) / (1 - chance[q])
+
+    seen = np.zeros((2, len(begin)), bool)
+    for q in (0, 1):
+        t, up, rate = one["every"][q], one["up"][q], 2 * gains_hz[q].prod() / gains_hz[q].sum()
+        first = np.searchsorted(t, begin - EPISODE_WINDOW_US)
+        last = np.searchsorted(t, end + EPISODE_WINDOW_US)
+        for i, (j, k) in enumerate(zip(first, last)):
+            steady = (k - j) / rate * 1e6  # a record in which so many switches are usual
+            seen[q, i] = len(find_episodes(t[j:k], steady, up[j:k], gains_hz[q])[0]) > 0
+        # a steady switch of this qubit within a burst of the other one counts as chance in a record
+        reads = (np.arange(n - 1) + 0.5) * timing[1] + q * timing[2]
+        in_burst = added(reads, q) * rate * timing[1] * 1e-6
+        excess[q] = added(one["times"][q], q) - in_burst
+    return len(begin), np.array([*seen.sum(1), seen.all(0).sum()]), excess
+
+
 # ------------------------------------------------------------------------- everything together
 def _switches(traces, bad, period_us, lag_us):
-    """Times of the switches of both qubits outside the cuts, and how many pairs the cuts removed."""
-    times, cut = [], []
+    """Of both qubits outside the cuts: times of the switches and which go 0 -> 1; and how many pairs
+    the cuts removed."""
+    times, up, cut = [], [], []
     for trace, offset in zip(traces, (0.0, lag_us)):
         k = np.flatnonzero(np.diff(trace["state"]))
         removed = bad[k] | bad[k + 1]
         times.append((k[~removed] + 0.5) * period_us + offset)
+        up.append(trace["state"][k[~removed]] == 0)
         cut.append((k[removed] + 0.5) * period_us + offset)
     pairs = int(np.sum(np.abs(_nearest(cut[0], np.sort(cut[1]))) <= 2 * period_us))
-    return times, pairs
+    return times, up, pairs
 
 
 def _blank(bad, period_us):
@@ -367,19 +552,31 @@ def _blank(bad, period_us):
     return begins, ends
 
 
-def _record(z_a, z_b, read_us, period_us, lag_us, windows, shifts):
-    """One record: (traces, cuts, switches, cuts as times, counts, pairs in cuts, episodes, all
-    switches). The last two come from the record as it is but for points off the line."""
-    traces = [decode(z, read_us, period_us) for z in (z_a, z_b)]
-    every, _ = _switches(traces, glitch_mask(traces, between=False), period_us, lag_us)
-    found = [find_episodes(t, len(z_a) * period_us) for t in every]
+def _compare(traces, lost, timing, windows, shifts, gains_hz=(None, None)):
+    """The switches of a decoded record, looked up around those of the other qubit.
+
+    Returns a dict: bad (cuts), blank (the same as times), times, counts, cut_pairs, and from the
+    record as it is but for lost reads and points off the line every (switches), up (which of them go
+    0 -> 1) and found (episodes).
+    """
+    _, period_us, lag_us = timing
+    out, n = {}, len(traces[0]["u"])
+    out["every"], up, _ = _switches(traces, glitch_mask(traces, False, lost), period_us, lag_us)
+    out["up"] = up
+    out["found"] = [
+        find_episodes(t, n * period_us, kind, gains)
+        for t, kind, gains in zip(out["every"], up, gains_hz)
+    ]
     returns = undo_common_returns(traces)
-    bad = glitch_mask(traces)
-    times, cut_pairs = _switches(traces, bad, period_us, lag_us)
-    cut_pairs += 2 * returns
-    blank = _blank(bad, period_us)
-    counts = np.array([count(times[q], times[1 - q], blank, windows, shifts) for q in (0, 1)])
-    return traces, bad, times, blank, counts, cut_pairs, found, every
+    out["bad"] = bad = glitch_mask(traces, True, lost)
+    out["times"], _, cut_pairs = _switches(traces, bad, period_us, lag_us)
+    out["cut_pairs"] = cut_pairs + 2 * returns
+    out["blank"] = _blank(bad, period_us)
+    a, b = out["times"]
+    out["counts"] = np.array(
+        [count(*pair, out["blank"], windows, shifts) for pair in ((a, b), (b, a))]
+    )
+    return out
 
 
 def _lag_histogram(times, blank, period_us, lag_us, shifts):
@@ -403,95 +600,115 @@ def analyze(records, read_us, period_us, lag_us, seed=0):
     are taken one by one, nothing but sums is kept. Returns a flat dict (docs page: Outputs); ok is
     False with a reason when there is no result.
     """
-    rng = np.random.default_rng(seed)
+    rng, timing = np.random.default_rng(seed), (read_us, period_us, lag_us)
     step = max(1, round(SHIFT_STEP_US / period_us)) * period_us  # shifts keep the grid of the reads
     moves = step * np.arange(1, SHIFTS + 1)
     shifts = np.concatenate([[0.0], moves, -moves])
     windows = np.geomspace(1.01 * period_us, WINDOW_MAX_US, N_WINDOWS)
     out = {"ok": False, "reason": "", "warnings": "", "windows_us": windows}
-    per_record = {k: [] for k in ("separation", "rate_hz", "cut_share")}
-    counts, twin, histogram = 0.0, 0.0, 0.0
+    rows = {"separation": [], "gains_hz": [], "cut_share": [], "used": []}
+    counts, twin, twin_rate, twin_shared, histogram = 0.0, 0.0, 0.0, 0.0, 0.0
     products, lags = [], None
     episodes, episode_counts = np.zeros(2), 0.0
-    cut_pairs, live_s, shared_twin = 0, 0.0, 0.0
+    cut_pairs, live_s = 0, 0.0
+    bursts = [[0, 0.0, 0.0] for _ in BURSTS_US]  # number, seen, coincident switches
 
+    def burst(k, *model):
+        for i, x in enumerate(_burst_twin(rng, *model, BURSTS_US[k], windows, chance)):
+            bursts[k][i] = bursts[k][i] + x
+
+    model = chance = None
     for z_a, z_b in records:
-        n = len(z_a)
+        lost = lost_reads((z_a, z_b))
         try:
-            result = _record(z_a, z_b, read_us, period_us, lag_us, windows, shifts)
+            traces = [decode(z, read_us, period_us, lost) for z in (z_a, z_b)]
         except ValueError:  # one blob
-            result = None
-        separation = [t["separation"] for t in result[0]] if result else [np.nan, np.nan]
-        per_record["separation"].append(separation)
-        if not np.min(separation) >= MIN_SEPARATION:
-            per_record["rate_hz"].append([np.nan, np.nan])
-            per_record["cut_share"].append(np.nan)
+            traces = None
+        rows["separation"].append([t["separation"] for t in traces] if traces else [np.nan] * 2)
+        rows["gains_hz"].append([t["gains_hz"] for t in traces] if traces else [[np.nan] * 2] * 2)
+        rows["cut_share"].append(np.nan)
+        rows["used"].append(False)
+        if not np.min(rows["separation"][-1]) >= MIN_SEPARATION:
             continue
-        traces, bad, times, blank, one, pairs, found, every = result
-        rates = np.array([t["rate_hz"] for t in traces])
-        per_record["rate_hz"].append(rates)
-        per_record["cut_share"].append(bad.mean())
-        counts, cut_pairs = counts + one, cut_pairs + pairs
-        live = np.sum(~bad) * period_us * 1e-6
-        live_s += live
-        histogram = histogram + _lag_histogram(times, blank, period_us, lag_us, shifts)
+        one = _compare(traces, lost, timing, windows, shifts)
+        bad, times, n = one["bad"], one["times"], len(z_a)
+        rows["cut_share"][-1] = bad.mean()
+        if bad.mean() > MAX_CUT:
+            continue
+        rows["used"][-1] = True
+        counts, cut_pairs = counts + one["counts"], cut_pairs + one["cut_pairs"]
+        live_s += np.sum(~bad) * period_us * 1e-6
+        histogram = histogram + _lag_histogram(times, one["blank"], period_us, lag_us, shifts)
 
+        gains = np.array(rows["gains_hz"][-1])
         if lags is None:  # up to the time in which the two parities change once on average
+            rates = 2 * gains.prod(1) / gains.sum(1)
             longest = max(4, int(1e6 / rates.sum() / period_us))
             lags = np.unique(np.geomspace(1, longest, 8).round().astype(int))
         products.append(_flip_products(traces, ~bad, lags, round(_CORR_BLOCK_US / period_us)))
 
+        found, every, span = one["found"], one["every"], n * period_us
         episodes += [len(f[0]) for f in found]
-        episode_counts = episode_counts + np.array(
-            [
-                _count_episodes(found[q], found[1 - q], every[1 - q], n * period_us, shifts)
-                for q in (0, 1)
-            ]
-        )
+        near = [_count_episodes(*found[:: 1 - 2 * q], every[1 - q], span, shifts) for q in (0, 1)]
+        episode_counts = episode_counts + np.array(near)
 
-        shared = 0.5 * rates.min()
-        z_twin = simulate(
-            rng, min(n, _TWIN_READS), read_us, period_us, lag_us, rates, shared, separation
-        )
-        twin = twin + _record(*z_twin, read_us, period_us, lag_us, windows, shifts[::3])[4]
-        shared_twin += shared * live
+        model = (min(n, _TWIN_READS), timing, gains, rows["separation"][-1])
+        valid, hits = one["counts"][:, :2, 1:].sum(2).swapaxes(0, 1)
+        chance = hits / np.maximum(valid, 1)
+        burst(sum(rows["used"]) % len(BURSTS_US), *model)
+        faster = np.maximum(1.0, _TWIN_MIN_HZ / np.maximum(gains.min(1), 1e-6))
+        gains = gains * faster[:, None]
+        shared = 0.5 * gains.min()
+        decoded = _twin(rng, *model[:2], gains, shared, model[3])
+        twin = twin + _compare(decoded, None, timing, windows, shifts[::3], gains)["counts"]
+        twin_rate = twin_rate + 2 * gains.prod(1) / gains.sum(1)
+        twin_shared += shared
 
-    for key, value in per_record.items():
-        out[key] = np.array(value, float)
-    out["n_records_used"] = int(np.isfinite(out["cut_share"]).sum())
+    for key, value in rows.items():
+        out[key] = np.array(value, bool if key == "used" else float)
+    out["rate_hz"] = 2 * out["gains_hz"].prod(-1) / out["gains_hz"].sum(-1)
+    out["n_records_used"] = int(out["used"].sum())
     out["live_s"] = live_s
     if not out["n_records_used"]:
-        out["reason"] = f"no record with two blobs {MIN_SEPARATION} sigma apart in both qubits"
+        out["reason"] = "; ".join(_left_out(out)) or "no records"
+        return out
+    if not counts[:, 0, 0, 0].all():
+        out["reason"] = "a qubit without a switch outside the cuts"
         return out
 
-    used = np.isfinite(out["cut_share"])
-    rate = out["rate_hz"][used].mean(0)
-    out["mean_rate_hz"] = rate
+    for k, (number, _, _) in enumerate(bursts):
+        if not number:
+            burst(k, *model)
+    gains = out["gains_hz"][out["used"]].mean(0)
+    out["mean_rate_hz"] = rate = out["rate_hz"][out["used"]].mean(0)
+    out["mean_gains_hz"] = gains
     out["cut_pairs"] = cut_pairs
-    _shares(out, counts, twin, rate, shared_twin / live_s)
+    _shares(out, counts, twin, rate, twin_shared / twin_rate)
     _order(out, histogram, period_us, lag_us)
     lags_us = lags * period_us
-    ln_r, err, s, s_err = flip_correlation(np.concatenate(products), lags_us)
+    s0 = np.clip(out["shared_h_hz"], 0.01 * gains.min(), 0.9 * gains.min())
+    ln_r, err, s, s_err, fit = flip_correlation(np.concatenate(products), lags_us, gains, s0)
     out |= {"corr_lags_us": lags_us, "corr_ln_ratio": ln_r, "corr_ln_ratio_err": err}
-    out |= {"corr_shared_hz": s, "corr_shared_err_hz": s_err}
+    if (gains.max(1) > MAX_RATIO * gains.min(1)).any():
+        s, s_err, fit = np.nan, np.nan, np.full(len(lags), np.nan)
+    out |= {"corr_shared_hz": s, "corr_shared_err_hz": s_err, "corr_fit": fit}
     _episode_shares(out, episodes, episode_counts)
+    _burst_limits(out, bursts, counts[:, 0, 0, 0] / live_s)
     out["ok"] = True
     out["warnings"] = "; ".join(_warnings(out))
     return out
 
 
-def _shares(out, counts, twin, rate, shared_twin_hz):
+def _shares(out, counts, twin, rate, twin_share):
     """Shares against the window, corrected with the twin, and the numbers at the best window."""
     share = [excess_share(c[0], c[1]) for c in counts]
     efficiency = []
-    for c, r in zip(twin, rate):
+    for c, true in zip(twin, twin_share):
         s = excess_share(c[0], c[1])
         # in a wide window chance hides the shared switches of the twin too: there the efficiency is
         # that of the widest window that measures it to 2 %
-        good = np.maximum.accumulate(
-            np.where(s["noise"] < 0.02 * shared_twin_hz / r, np.arange(N_WINDOWS), 0)
-        )
-        efficiency.append(s["h"][good] * r / shared_twin_hz)
+        good = np.maximum.accumulate(np.where(s["noise"] < 0.02 * true, np.arange(N_WINDOWS), 0))
+        efficiency.append(s["h"][good] / true)
     out["efficiency"] = efficiency = np.array(efficiency)
     for key in ("h", "lo", "hi", "noise"):
         out[f"share_{key}"] = np.array([s[key] for s in share]) / efficiency
@@ -546,19 +763,61 @@ def _episode_shares(out, episodes, counts):
     out["extra_switches_err"] = near[:, 1:].std(1, ddof=1)
 
 
+def _burst_limits(out, bursts, detected_hz):
+    """What the two searches can say about common bursts of each length in BURSTS_US.
+
+    burst_seen (lengths, 3): part of them that is an episode in A, in B, in both. burst_switches:
+    coincident switches that one leaves. burst_per_hour_h, _lo, _hi: their rate if all shared
+    switches came from bursts of this length. burst_limit_per_hour: 95 % limit on the common ones,
+    from the search that is expected to give the lower one. burst_share_hi: limit on the share of the episodes of A and
+    of B, corrected for the common ones that the other qubit misses.
+    """
+    out["burst_us"] = np.array(BURSTS_US)
+    out["burst_seen"] = np.array([seen / number for number, seen, _ in bursts])
+    leaves = np.array([excess / number for number, _, excess in bursts])  # lengths, qubits, windows
+    rate = detected_hz[:, None] * out["efficiency"] * 3600  # share -> coincidences per hour
+    noise = (out["share_noise"] * rate).mean(0)
+    leaves = np.where(leaves.mean(1) > 0.05, leaves.mean(1), np.nan)
+    best = [int(np.nanargmin(noise / x)) if np.isfinite(x).any() else 0 for x in leaves]
+    out["burst_switches"] = np.array([x[w] for x, w in zip(leaves, best)])
+    for key in ("h", "lo", "hi"):
+        found = (out[f"share_{key}"] * rate).mean(0)
+        out[f"burst_per_hour_{key}"] = found[best] / out["burst_switches"]
+    typical = 1.96 * noise[best] / out["burst_switches"]  # the limit when nothing is shared
+    single = np.fmax(out["burst_per_hour_hi"], typical)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        in_both = out["pairs_per_hour_hi"] / out["burst_seen"][:, 2]
+        no_pair = stats.chi2.ppf(0.975, 2) / 2 / (out["live_s"] / 3600) / out["burst_seen"][:, 2]
+        out["burst_share_hi"] = out["episode_share_hi"] / out["burst_seen"][:, 1::-1]
+    out["burst_limit_per_hour"] = np.where(
+        no_pair < np.nan_to_num(typical, nan=np.inf), in_both, single
+    )
+
+
+def _left_out(out):
+    n, n_cut = len(out["used"]), np.sum(out["cut_share"] > MAX_CUT)
+    if n_cut:
+        yield f"{n_cut} of {n} records left out: more than {100 * MAX_CUT:.0f} % of the time cut out"
+    if np.sum(~out["used"]) > n_cut:
+        yield (
+            f"{np.sum(~out['used']) - n_cut} of {n} records left out: a qubit without two blobs "
+            f"{MIN_SEPARATION} sigma apart"
+        )
+
+
 def _warnings(out):
-    used = np.isfinite(out["cut_share"])
-    low = np.nanmin(out["separation"][used], axis=0)
+    used = out["used"]
+    low = out["separation"][used].min(0)
     for name, value in zip("AB", low):
         if value < WARN_SEPARATION:
             yield (
                 f"qubit {name} came down to {value:.1f} sigma: near its node, few of its switches "
                 "are seen there"
             )
-    if not used.all():
-        yield f"{np.sum(~used)} of {len(used)} records left out: a qubit without two blobs"
-    if np.nanmean(out["cut_share"]) > 0.05:
-        yield f"{100 * np.nanmean(out['cut_share']):.0f} % of the time cut out for glitches"
+    yield from _left_out(out)
+    cut = out["cut_share"][used].mean()
+    if cut > 0.05:
+        yield f"{100 * cut:.0f} % of the time cut out for glitches"
     gap = out["shared_h_hz"] - out["corr_shared_hz"]
     if abs(gap) > 3 * np.hypot(out["shared_noise_hz"], out["corr_shared_err_hz"]):
         yield (

@@ -102,42 +102,59 @@ class TwoQubitParity(ExperimentClass):
         )
         self.save_config()  # a run that is killed is still a complete record
         super().save_data(data)
-        t0, taken = time.time(), []
+        t0, self.stopped_by = time.time(), None
         self.data = {"config": cfg, "data": data}
         try:
             for r in range(n_records):
-                taken.append(time.time() - t0)
+                begin = time.time() - t0
                 z = acquire_with_retry(
                     lambda: TwoQubitParityProgram(self.soccfg, dict(cfg)),
                     self.soc,
                     label="TwoQubitParity",
                 )
-                self._append(z)
+                self._append(z, begin)
                 self._report_blobs(r, n_records, z)
-        except KeyboardInterrupt:
-            print(f"{_LOG} stopped by hand")
-        with self.datafile() as f:
-            done = len(f["shots_i"]) if "shots_i" in f else 0
-        data["t_s"] = np.array(taken[:done])
+        except (Exception, KeyboardInterrupt) as err:  # what is in the file is still a measurement
+            print(f"{_LOG} stopped by {err!r}")
+            self.stopped_by = err
+        data["stopped_by"] = "" if self.stopped_by is None else repr(self.stopped_by)
+        data["t_s"] = self._complete_records()
+        if self.stopped_by is not None and not len(data["t_s"]):
+            raise self.stopped_by
         return self.data
 
-    def _append(self, z):
-        """The raw reads of one record go to the file at once, (records, qubits, shots), float32."""
+    def _append(self, z, begin):
+        """The raw reads of one record go to the file at once, (records, qubits, shots), float32.
+
+        The start time is written last: a record without one was interrupted.
+        """
         with self.datafile() as f:
-            for key, x in (("shots_i", z.real), ("shots_q", z.imag)):
-                x = x.astype(np.float32)[None]
+            for key, x in (("shots_i", z.real), ("shots_q", z.imag), ("t_s", np.array(begin))):
+                x = x.astype(float if key == "t_s" else np.float32)[None]
                 if key not in f:
                     f.create_dataset(key, data=x, maxshape=(None, *x.shape[1:]), chunks=x.shape)
                 else:
                     f[key].resize(len(f[key]) + 1, axis=0)
                     f[key][-1] = x[0]
 
+    def _complete_records(self):
+        """Start times of the complete records; a part of one that was interrupted is taken off."""
+        with self.datafile() as f:
+            keys = ("shots_i", "shots_q", "t_s")
+            done = min(len(f[key]) if key in f else 0 for key in keys)
+            for key in keys:
+                if key in f:
+                    f[key].resize(done, axis=0)
+            return f["t_s"][()] if done else np.empty(0)
+
     def _report_blobs(self, r, n_records, z):
         """Blob separation of both qubits at the bias of this record, with a warning near a node."""
         text, warn, d = [], False, self.data["data"]
+        z = z[:, :100_000]
+        lost = tp.lost_reads(z)
         for name, x in zip("AB", z):
             try:
-                part = tp.decode(x[:100_000], d["window_us"], d["period_us"])
+                part = tp.decode(x, d["window_us"], d["period_us"], lost)
                 text.append(f"{name} {part['separation']:.1f} sigma, {part['rate_hz']:.0f} /s")
                 warn |= part["separation"] < tp.WARN_SEPARATION
             except ValueError:
@@ -151,7 +168,7 @@ class TwoQubitParity(ExperimentClass):
     def records(self):
         """The records in the file, one (z_a, z_b) at a time."""
         with self.datafile() as f:
-            for r in range(len(f["shots_i"]) if "shots_i" in f else 0):
+            for r in range(len(f["t_s"])):
                 z = f["shots_i"][r] + 1j * f["shots_q"][r].astype(float)
                 yield z[0], z[1]
 
@@ -162,8 +179,8 @@ class TwoQubitParity(ExperimentClass):
         d.update(result)
         if not result["ok"]:
             print(f"{_LOG} no result: {result['reason']}")
-            return
-        self._report(d)
+        else:
+            self._report(d)
         self._plot(d, plotDisp, figNum)
 
     def _report(self, d):
@@ -173,7 +190,12 @@ class TwoQubitParity(ExperimentClass):
 
         print(f"  {d['live_s'] / 3600:.2f} h of data after cuts; 95 % intervals and limits")
         for k, name in enumerate(("A (readout qubit)", f"B (qubit {self.cfg['partner']})")):
-            print(f"  {name}: {d['mean_rate_hz'][k]:.0f} switches per second")
+            (rise, fall), mean = d["mean_gains_hz"][k], d["mean_rate_hz"][k]
+            print(f"  {name}: {rise:.3g} per second one way, {fall:.3g} back, mean "
+                  f"{(rise + fall) / 2:.3g}; {mean:.3g} switches per second of record")  # fmt: skip
+        print(
+            "    the rates below count switches per second of record, both ways together, 2ab/(a + b)"
+        )
         w = d["best_window_us"]
         if d["seen"]:
             print(
@@ -190,7 +212,10 @@ class TwoQubitParity(ExperimentClass):
             print(f"    switches of {mine} that {other} makes too, beyond chance: "
                   f"{percent('best_share', k)}")  # fmt: skip
         s, err = d["corr_shared_hz"], d["corr_shared_err_hz"]
-        print(f"  without a threshold: {s:.3g} +- {err:.2g} per second")
+        text = f"{s:.3g} +- {err:.2g} per second"
+        if np.isnan(s):
+            text = f"not used, the two rates of a qubit differ by more than {tp.MAX_RATIO} times"
+        print(f"  without a threshold: {text}")
         print(f"  within +-{d['windows_us'][-1] / 1e3:.0f} ms chance alone gives a partner to "
               f"{100 * d['chance'][0, -1]:.0f} % / {100 * d['chance'][1, -1]:.0f} % of the switches")  # fmt: skip
         for k, (mine, other) in enumerate(("AB", "BA")):
@@ -198,41 +223,90 @@ class TwoQubitParity(ExperimentClass):
             if not d["episode_valid"][k]:
                 print(head)
                 continue
-            print(f"{head}; also in {other} within 10 ms: {percent('episode_share', k)}; around one, "
-                  f"{other} makes {d['extra_switches'][k]:.2g} +- {d['extra_switches_err'][k]:.1g} "
+            print(f"{head}; found in {other} too within 10 ms: {percent('episode_share', k)}; around "
+                  f"one, {other} makes {d['extra_switches'][k]:.2g} +- {d['extra_switches_err'][k]:.1g} "
                   "additional switches")  # fmt: skip
-        print(f"  both at once: {d['pairs_per_hour']:.3g} per hour, 95 % interval "
-              f"[{d['pairs_per_hour_lo']:.2g}, {d['pairs_per_hour_hi']:.2g}], chance included")  # fmt: skip
-        hi = np.nanmax(np.append(d["episode_share_hi"], 0.0)) if d["episode_valid"].any() else 1.0
-        for need, what in NEEDED:
-            print(f"    episode share below {100 * need:g} % ({what}): "
-                  f"{'shown' if hi < need else 'not shown'}")  # fmt: skip
+        print(f"  found in both at once: {d['pairs_per_hour']:.3g} per hour, 95 % interval "
+              f"[{d['pairs_per_hour_lo']:.2g}, {d['pairs_per_hour_hi']:.2g}], chance included; "
+              "bursts that the search misses (next lines) are not in this number")  # fmt: skip
+        self._report_bursts(d)
         if d["cut_pairs"]:
             print(f"  {d['cut_pairs']} simultaneous switches were taken for glitches; "
                   f"{100 * np.nanmean(d['cut_share']):.2g} % of the time is cut out")  # fmt: skip
         if d["warnings"]:
             print(f"  WARNING: {d['warnings']}")
 
+    @staticmethod
+    def _report_bursts(d):
+        """What the run says about common bursts of each length, with what the search misses."""
+        print(
+            f"  common bursts of {tp.BURST_SWITCHES} switches in each qubit, put into the simulated twin:"
+        )
+        names = [f"{x:g} us" if x < 1000 else f"{x / 1000:g} ms" for x in d["burst_us"]]
+        for k, name in enumerate(names):
+            a, b, both = 100 * d["burst_seen"][k]
+            text = f"found in A {a:.0f} %, in B {b:.0f} %, in both {both:.0f} %"
+            text += ", nearly blind" if both < 10 else ""
+            h, lo, hi = (d[f"burst_per_hour_{x}"][k] for x in ("h", "lo", "hi"))
+            rate = f"at most {d['burst_limit_per_hour'][k]:.2g} per hour in this run"
+            if d["seen"] and np.isfinite(h):
+                rate = f"{h:.2g} [{lo:.2g}, {hi:.2g}] per hour would leave as many shared switches as seen"
+            print(f"    {name}: {text}; {rate}")
+        for need, what in NEEDED:
+            shown = np.all(d["burst_share_hi"] < need, axis=1)  # a limit that is NaN shows nothing
+            text = "not shown for any length"
+            if shown.any():
+                text = "shown for bursts of " + ", ".join(np.array(names)[shown])
+                if not shown.all():
+                    text += "; not shown for " + ", ".join(np.array(names)[~shown])
+            print(f"    share of common episodes below {100 * need:g} % ({what}): {text}")
+
     def _plot(self, d, plot_disp, fig_num):
         fig, axs = plt.subplots(2, 2, figsize=(11, 8), num=fig_num, clear=True)
-        hours, w = d["t_s"] / 3600, d["windows_us"] / 1e3
+        hours = d["t_s"] / 3600
         twin = axs[0, 0].twinx()
         for k, name in enumerate("AB"):
             axs[0, 0].plot(hours, d["separation"][:, k], "o-", ms=3, color=f"C{k}", label=name)
             twin.plot(hours, d["rate_hz"][:, k], "s--", ms=3, mfc="none", color=f"C{k}")
-            h, lo, hi = (100 * d[f"share_{x}"][k] for x in ("h", "lo", "hi"))
-            shift = 1.03 ** (2 * k - 1)
-            axs[0, 1].errorbar(w * shift, h, yerr=[np.maximum(h - lo, 0), np.maximum(hi - h, 0)],
-                               fmt="o", ms=4, color=f"C{k}", label=f"switches of {name}")  # fmt: skip
         axs[0, 0].axhline(tp.WARN_SEPARATION, color="gray", lw=0.8)
         axs[0, 0].set(xlabel="time (h)", ylabel="blob separation (sigma)")
         twin.set_ylabel("switches per second (dashed)")
         axs[0, 0].legend()
+        if not np.isfinite(d["separation"]).any():
+            self._say(axs[0, 0], "no record with two blobs")
+        if d["ok"]:
+            self._plot_result(axs, d)
+        else:
+            empty = ("share with a partner", "time differences", "estimate without a threshold")
+            for ax, what in zip((axs[0, 1], axs[1, 0], axs[1, 1]), empty):
+                self._say(ax, f"{what}: no result")
+        fig.suptitle(f"{self.titlename}: parity switches shared by two qubits")
+        fig.tight_layout()
+        fig.savefig(self.iname)
+        if plot_disp:
+            plt.show(block=True)
+        plt.close(fig)
+
+    @staticmethod
+    def _say(ax, text):
+        ax.text(0.5, 0.5, text, transform=ax.transAxes, ha="center", va="center", color="gray")
+
+    def _plot_result(self, axs, d):
+        w = d["windows_us"] / 1e3
+        for k, name in enumerate("AB"):
+            h, lo, hi = (100 * d[f"share_{x}"][k] for x in ("h", "lo", "hi"))
+            shift = 1.03 ** (2 * k - 1)
+            axs[0, 1].errorbar(w * shift, h, yerr=[np.maximum(h - lo, 0), np.maximum(hi - h, 0)],
+                               fmt="o", ms=4, color=f"C{k}", label=f"switches of {name}")  # fmt: skip
         axs[0, 1].axhline(0, color="gray", lw=0.8)
         axs[0, 1].axvline(d["best_window_us"] / 1e3, color="gray", ls=":")
-        top = 2 * 100 * np.nanmax(d["best_share_hi"])
-        axs[0, 1].set(xscale="log", ylim=(-0.5 * top, top), xlabel="coincidence window +-w (ms)",
+        axs[0, 1].set(xscale="log", xlabel="coincidence window +-w (ms)",
                       ylabel="share with a partner, beyond chance (%)")  # fmt: skip
+        top = 2 * 100 * np.max(d["best_share_hi"])
+        if np.isfinite(top) and top > 0:
+            axs[0, 1].set_ylim(-0.5 * top, top)
+        elif not np.isfinite(d["share_h"]).any():
+            self._say(axs[0, 1], "no result")
         axs[0, 1].legend()
         lag = d["lag_us"]
         axs[1, 0].step(lag, d["lag_counts"], where="mid", color="C2", label="measured")
@@ -241,17 +315,12 @@ class TwoQubitParity(ExperimentClass):
         axs[1, 0].legend()
         x, y = d["corr_lags_us"] / 1e3, 100 * d["corr_ln_ratio"]
         axs[1, 1].errorbar(x, y, yerr=100 * d["corr_ln_ratio_err"], fmt="o", ms=4, color="C3")
-        middle = np.average(y, weights=d["corr_ln_ratio_err"] ** -2.0)
-        middle_x = np.average(x, weights=d["corr_ln_ratio_err"] ** -2.0)
-        axs[1, 1].plot(x, middle + 0.4 * d["corr_shared_hz"] * (x - middle_x), color="C3", lw=1)
-        axs[1, 1].set(xlabel="time w between the reads (ms)",
-                      ylabel="100 x ln R(w), slope 4 x shared rate")  # fmt: skip
-        fig.suptitle(f"{self.titlename}: parity switches shared by two qubits")
-        fig.tight_layout()
-        fig.savefig(self.iname)
-        if plot_disp:
-            plt.show(block=True)
-        plt.close(fig)
+        axs[1, 1].plot(x, 100 * d["corr_fit"], color="C3", lw=1)
+        if np.isnan(d["corr_shared_hz"]):
+            self._say(axs[1, 1], "not used: unequal rates 0 to 1 and 1 to 0")
+        axs[1, 1].set(
+            xlabel="time w between the reads (ms)", ylabel="100 x ln R(w), fit: shared rate"
+        )
 
     def save_data(self, data=None):
         """Results and settings; the raw reads are in the file since they were taken."""

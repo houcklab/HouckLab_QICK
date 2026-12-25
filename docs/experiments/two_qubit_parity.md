@@ -63,7 +63,7 @@ No qubit is driven. One shot is one read of each qubit. A is the session's reado
 
 ```python
 PLAN = [R.two_qubit_parity(partner=2)]                                    # one hour
-PLAN = [R.two_qubit_parity(partner=2, duration_s=5 * 3600)]               # for the 0.6 % question
+PLAN = [R.two_qubit_parity(partner=2, duration_s=8 * 3600)]               # one night: the 0.6 % question
 PLAN = [R.two_qubit_parity(partner=2, read_length=5.0, shots=2_000_000)]  # faster reads
 PLAN = [R.two_qubit_parity(partner=2, duration_s=20)]                     # for a dry run
 ```
@@ -81,6 +81,12 @@ PLAN = [R.two_qubit_parity(partner=2, duration_s=20)]                     # for 
 4. After every record the step prints the separation of both qubits and warns below 3 sigma. Records
    in which a qubit has less than 2.5 sigma are saved but left out of the result. If that happens often,
    stop (Ctrl-C keeps the data), move the bias and start again.
+5. Read the burst lines of the printout before the episode lines. They say which common bursts the run could
+   see at all ([below](#which-common-bursts-are-seen)).
+
+**If the run is interrupted** (Ctrl-C, a lost connection, any error), the complete records are analyzed, plotted
+and saved. A record that was cut off is removed from the file. After an error the step then raises it, so that the
+session does not count the step as done; the cause is in `stopped_by`.
 
 ## Wiring and instruments
 
@@ -134,62 +140,119 @@ as it is taken: 16 bytes per shot, 1.4 GB per hour at a period of 40 us. The bia
 |---|---|
 | `shots_i`, `shots_q` | raw reads (record, qubit, shot), qubits in the order A, B |
 | `period_us`, `read_lag_us`, `window_us` | time between two reads of a qubit, from A to B, window (realized cycles) |
-| `t_s` | start of each record; the pauses between records are not data |
-| `ok`, `reason`, `warnings` | False with the reason when there is no result |
-| `separation`, `rate_hz`, `cut_share` | per record: blob separation (sigma), switches per second, share of time cut as glitches |
+| `t_s` | start of each record, written with it; the pauses between records are not data |
+| `stopped_by` | what ended the run early, empty if nothing did |
+| `ok`, `reason`, `warnings` | False with the reason when there is no result. The figure then has empty panels that say so |
+| `separation`, `gains_hz`, `rate_hz`, `cut_share`, `used` | per record: blob separation (sigma), rates 0 -> 1 and 1 -> 0, switches per second (below), share of time cut out, False when the record is left out |
+| `mean_gains_hz`, `mean_rate_hz` | the same rates, mean of the records used |
 | `shared_h_hz`, `_lo_hz`, `_hi_hz`, `_noise_hz`, `z`, `seen` | rate of shared switches, 95 % interval, standard error if there were none, ratio of the two; `seen` is z > 3 |
 | `best_share_h`, `_lo`, `_hi` | the same as a share of the switches of A and of B |
 | `share_h`, `share_lo`, `share_hi`, `chance` against `windows_us` | shares for all windows, and the chance level |
 | `efficiency` | detected part of the shared switches, from the simulated twin; already divided out |
-| `corr_shared_hz`, `corr_shared_err_hz` | shared rate without a threshold |
+| `corr_shared_hz`, `corr_shared_err_hz` | shared rate without a threshold; NaN when the two rates of a qubit differ by more than 4 times |
 | `order_us`, `order_err_us` | mean time from the switch of A to that of B, 0 for simultaneous ones |
 | `episodes_per_hour`, `episode_share_h`, `_lo`, `_hi`, `_chance` | episodes of A and B; share that the other one has within 10 ms |
-| `pairs_per_hour`, `_lo`, `_hi` | episodes in both at once, chance included: the false rate if both have to agree |
+| `pairs_per_hour`, `_lo`, `_hi` | episodes found in both at once, chance included: the false rate if both have to agree **in this search**. Common bursts that the search misses are not in it |
+| `burst_us`, `burst_seen` | burst lengths 55, 142, 700, 4000 us; part of such common bursts, put into the twin, that is found in A, in B, in both |
+| `burst_switches`, `burst_per_hour_h`, `_lo`, `_hi` | simultaneous switches that one burst leaves; rate of such bursts if they made all the shared switches |
+| `burst_limit_per_hour` | 95 % limit on common bursts of each length, from the pairs or from the shared switches, whichever is expected to be lower |
+| `burst_share_hi` | limit on the share of common episodes for A and for B, for each length: `episode_share_hi` divided by the part that the other qubit sees |
 | `extra_switches`, `extra_switches_err` | additional switches of the other qubit around an episode, as far as they are resolved |
 
-The rates count switches in both directions: for equal rates 0 -> 1 and 1 -> 0 this is that rate.
+**Which rate is quoted.** A qubit has two rates, a for 0 -> 1 and b for 1 -> 0. The step prints both and
+their mean. All other rates here (`rate_hz`, the shared rates) count the switches per second of record, up
+and down together: 2ab/(a + b). For a = b that is a. For 100 and 2000 per second it is 190, while the mean of the two
+rates, which other pages quote, is 1050.
 
 ## Analysis
 
-1. **Switches.** Each record of each qubit is decoded with a two-state hidden Markov model whose blobs and
+1. **Losses of the signal.** Reads at which both signals are far (more than 8 to 45 sigma) from their usual place at
+   the same time are cut before the blobs are looked for. Otherwise the blob finder takes a dropout for the second blob. A
+   record in which more than 25 % of the time is cut, here or in step 3, is left out, and the number of such records is printed.
+2. **Switches.** Each record of each qubit is decoded with a two-state hidden Markov model whose blobs and
    rates are fitted to that record. A misread point is not two switches, because the model weighs it
    against the points around it.
-2. **Glitches.** A drop of an amplifier or of the pump moves the points of both qubits at once, and in
+3. **Glitches.** A drop of an amplifier or of the pump moves the points of both qubits at once, and in
    a decoded record that looks like shared switches. The points of a parity switch stay on the line
    between the two blobs, also when it happens in the middle of a read. Times in which the points
    leave the line, pass beyond the blobs, or sit away from the blob of the decoded state are cut out
    for both qubits (mean over 1, 4, 16 and 64 reads, chi square of both qubits together, 1e-6 per test).
-   Excursions to the other blob that both qubits make and end together within 3 reads are taken back:
-   a parity switch lasts, a glitch of one read returns.
-3. **Coincidences.** f is the share of the switches of A whose nearest switch of B lies within +-w. The
+   Excursions to the other blob that both qubits make and end together are taken back when they last at most 3 reads,
+   or up to 64 reads with points that do not sit on the other blobs: a parity switch lasts, a glitch returns.
+4. **Coincidences.** f is the share of the switches of A whose nearest switch of B lies within +-w. The
    chance level f0 is the same number with A moved by +-0.1, 0.2, ... 3 s inside its record. Moves are
    longer than any burst and shorter than drifts of the rates, so a common drift does not count as
    sharing. The share is h = (f - f0)/(1 - f0). Only switches whose window lies fully in uncut time count,
    in the moved records too. The 95 % interval is exact for few counts and widened by the scatter that the
    moved records show.
-4. **Efficiency.** Two switches between two reads cancel, and short stays are lost in the noise. For
-   every record a twin with the same rates and separations and a known shared rate is simulated and goes
-   through steps 1 to 3. The result is divided by the part that comes back.
-5. **Window.** All windows from one read period to 20 ms are in the file. The quoted one has the
+5. **Efficiency.** Two switches between two reads cancel, and short stays are lost in the noise. For
+   every record a twin with the same rates (both directions) and separations and a known shared rate is simulated
+   and goes through steps 2 to 4. The result is divided by the part that comes back. A second twin holds
+   common bursts of one of the four lengths. (To have enough switches to count, a qubit below 20 per second gets that
+   rate in the first twin.)
+6. **Window.** All windows from one read period to 20 ms are in the file. The quoted one has the
    smallest error expected without sharing. It does not depend on the result.
-6. **Without a threshold.** With the raw reads x of A and y of B, blobs at +-1,
+7. **Without a threshold.** With the raw reads x of A and y of B, blobs at +-1, less their mean at the fitted rates,
    F_A = x(t) x(t + w) is +1 or -1 on average according to whether A has switched an even or odd number of times. Then
-   `<F_A F_B> / (<F_A> <F_B>) = c exp(4 s w)`, with s the shared rate. The slope of the logarithm is
-   fitted. Read noise drops out, common gain noise and glitches that return go into c. The averages are taken in
-   blocks of 0.5 s against drift. This estimate has two to four times the error of the first one and
-   checks it: the step warns when they disagree. The plain cross-correlation of x and y
-   cannot be used. It vanishes also for shared switches, because a switch of A goes up or down
+   `<F_A F_B> / (<F_A> <F_B>) = c exp(4 s w)`, with s the shared rate, when a = b. For unequal rates the
+   curve comes from the four-state chain at the fitted rates. The logarithm is fitted. Read noise drops
+   out, common gain noise and glitches that return go into c. The averages are taken in blocks of 0.5 s
+   against drift. This estimate has two to four times the error of the first one and checks it: the step
+   warns when they disagree. With unequal rates its error grows fast (after 41 s: 1 /s at 200 / 200 and
+   300 / 300, 2.5 at 100 / 300, 8 at 100 / 600, 25 at 100 / 2000), so it is not used when a and b differ by
+   more than 4 times. The plain cross-correlation of x and y cannot be used. It vanishes also for shared switches, because a switch of A goes up or down
    independently of the direction in B.
-7. **Episodes.** 4 to 64 switches in a row that come faster than the rate in the 2 s around them allows
-   (log-likelihood ratio, less than one false cluster per hour). At 200 switches per second, 15 extra
-   switches within 5 ms are found in 85 %, 10 in 39 %, 6 in 6 % of the cases (simulated). Two episodes
+8. **Episodes.** 4 to 64 switches in a row that come faster than the rates around them allow (log-likelihood
+   ratio). The rates are those of the 2 s around, or of 200 switches when that takes longer. Time is counted as
+   a x (time in 0) + b x (time in 1): on this clock the switches of every steady telegraph are a Poisson process, also at unequal rates,
+   where they come in pairs. False clusters from steady switching: at most 0.1 per hour (100 simulated hours
+   each at 0.3 / 0.3, 1 / 1, 1 / 30, 5 / 5, 20 / 20, 5 / 100, 200 / 200, 100 / 1000, 60 / 2000 per second). Two episodes
    coincide when at most 10 ms lie between them. The chance level comes from the same moves in time.
    Here only points off the line or beyond a blob are cut: in a burst that switches too fast for the
-   reads the points lie between the blobs, and the full cut of step 2 would remove just the common bursts.
+   reads the points lie between the blobs, and the full cut of step 3 would remove just the common bursts.
    Episodes of other sizes than those of the detector study may be found, so compare the rate per
    hour with the study first.
-8. **Order.** The mean time difference of the shared switches. The read lag is accounted for: simultaneous
+9. **Order.** The mean time difference of the shared switches. The read lag is accounted for: simultaneous
    switches give 0.
+
+### Which common bursts are seen
+
+The study expects bursts of 55, 142, 700 and 4000 us (1/e). Common bursts of 10 switches in each qubit (Poisson) were put
+into the twin. Each entry: found as an episode in one qubit / in both (percent, 666 bursts), and after the semicolon the 95 % limit
+per hour on such bursts that 10 h without any would give, calculated from the shared switches.
+
+| Switches per second, separation, read | 55 us | 142 us | 700 us | 4 ms |
+|---|---|---|---|---|
+| 1, 5 sigma, 15 us every 41 us | 0 / 0; 1.2 | 7 / 1; 0.8 | 77 / 61; 0.3 | 97 / 94; 0.3 |
+| 20, 5 sigma, 15 us every 41 us | 1 / 0; 15 | 18 / 4; 10 | 65 / 43; 5 | 82 / 66; 5 |
+| 200, 5 sigma, 15 us every 41 us | 0 / 0; 120 | 2 / 0; 81 | 18 / 4; 41 | 12 / 2; 45 |
+| 200, 3.5 sigma, 15 us every 41 us | 0 / 0; 220 | 0 / 0; 130 | 4 / 0; 54 | 6 / 1; 50 |
+| 1, 5 sigma, 5 us every 21 us | 4 / 0; 0.6 | 32 / 11; 0.4 | 91 / 83; 0.2 | 99 / 97; 0.2 |
+| 20, 5 sigma, 5 us every 21 us | 10 / 1; 9 | 51 / 26; 5 | 82 / 68; 3 | 85 / 72; 4 |
+| 200, 5 sigma, 5 us every 21 us | 2 / 0; 65 | 20 / 4; 43 | 43 / 19; 26 | 18 / 2; 42 |
+
+- **Pairs of episodes do not show 55 us bursts at any setting, and 142 us bursts rarely.** Such a burst is over in one to four
+  reads: 10 switches leave two or three that can be decoded, and an episode needs four.
+- **At 200 switches per second the search for pairs is nearly blind for all four lengths.** Few pairs and a small
+  `pairs_per_hour` then say nothing about common bursts of 10 switches. Larger episodes are found: 40 switches in 5 ms nearly always, 20 in 85 %.
+- Short bursts leave another trace. While both qubits switch many times within a few reads, switches meet, and the
+  **shared rate** rises: by about one simultaneous switch for each 55 us burst, more for longer ones. The step turns the shared rate into a
+  rate of bursts for each length (`burst_per_hour`). Switches that are really shared one by one look the same, so this is an upper
+  limit unless the time differences (third panel) show the hump of a burst.
+- "Shown" is printed only for the lengths at which the limit on the share holds after division by the part that the other qubit
+  sees, and only when the limit is a number.
+- The study tolerates about one false pair per hour. **Qubits at 1 switch per second reach that limit for every length in
+  about one night, qubits at 200 per second for none.** There a lower switching rate, or a search in the raw reads as in the study, is needed.
+
+Checked against another generator at a known rate of common bursts (10 switches):
+
+| Switches per second | Bursts per hour put in | 55 us | 142 us | 700 us | 4 ms |
+|---|---|---|---|---|---|
+| 200 and 300, ten runs of 41 s | 1800 | 1710 +- 570 | 2100 +- 490 | 1350 +- 250 | 1920 +- 150 |
+| 5 and 5, one run of 410 s | 263 | 371 [232, 555] | 316 [222, 433] | 260 [211, 316] | 288 [246, 334] |
+
+The 95 % intervals held the true rate in 40 of 40 runs of the first row. Bursts of 8 switches in 55 us, 1800 per hour, next to 1080 independent
+episodes per hour in each qubit (0.3 h): 1800 [780, 2800] per hour, two pairs of episodes found, nothing "shown".
 
 ### What the shared rate means
 
@@ -205,11 +268,10 @@ probability q_A and of B with q_B. Then s = L q_A q_B.
 - For a veto or a tag only the printed share counts: it is the chance that B switches when A does.
 - A hidden state ([hidden_share](hidden_share.md)) lowers q_B: a switch of B into it is not seen, and the
   twin does not know of it.
-- **Shared bursts can raise the shared rate a little** although no two switches in them are made at the same
+- **Shared bursts raise the shared rate** although no two switches in them are made at the same
   moment: while both qubits switch thousands of times per second, switches often meet within a read
   period. In the time differences (third panel) switches of the same moment give a peak one or two reads
-  wide, common bursts a hump as long as the burst. Simulated: ten common bursts of 30 switches in
-  5 ms within 40 s stayed at 1.6 sigma in the shared rate, while the episodes showed 9 of the 10.
+  wide, common bursts a hump as long as the burst. Bursts of 55 us are too short to be told apart in this way.
 - If the episodes are common to all qubits of a chip, asking for more qubits to agree does not help.
   A tag or a remedy at the source is then needed.
 
@@ -222,23 +284,24 @@ shared. The error falls as 1/sqrt(time). Each entry comes from six simulated rec
 
 | Switches per second | Separation | read every 41 us, 15 us window | read every 21 us, 5 us window | as a share of the switches |
 |---|---|---|---|---|
-| 100 | 3 sigma | 0.020 /s | 0.013 /s | 0.020 %, 0.013 % |
-| 100 | 6 sigma | 0.015 /s | 0.011 /s | 0.015 %, 0.011 % |
-| 200 | 3 sigma | 0.039 /s | 0.030 /s | 0.019 %, 0.015 % |
-| 200 | 4 sigma | 0.033 /s | 0.026 /s | 0.016 %, 0.013 % |
-| 200 | 6 sigma | 0.032 /s | 0.024 /s | 0.016 %, 0.012 % |
-| 500 | 3 sigma | 0.10 /s | 0.067 /s | 0.020 %, 0.013 % |
-| 500 | 6 sigma | 0.084 /s | 0.056 /s | 0.017 %, 0.011 % |
+| 100 | 3 sigma | 0.019 /s | 0.013 /s | 0.019 %, 0.013 % |
+| 100 | 6 sigma | 0.017 /s | 0.011 /s | 0.017 %, 0.011 % |
+| 200 | 3 sigma | 0.037 /s | 0.027 /s | 0.018 %, 0.013 % |
+| 200 | 4 sigma | 0.035 /s | 0.026 /s | 0.017 %, 0.013 % |
+| 200 | 6 sigma | 0.032 /s | 0.022 /s | 0.016 %, 0.011 % |
+| 500 | 3 sigma | 0.099 /s | 0.070 /s | 0.020 %, 0.014 % |
+| 500 | 6 sigma | 0.080 /s | 0.064 /s | 0.016 %, 0.013 % |
 
-- Rule: error = sqrt(2 x period x G_A x G_B / time) / efficiency. The efficiency is 0.77 to 0.84 at 3 sigma, 0.88 to
-  0.96 at 4 and 0.94 to 1 at 6.
+- Rule: error = sqrt(2 x period x G_A x G_B / time) / efficiency. The efficiency is 0.77 to 0.85 at 3 sigma, 0.88 to
+  0.95 at 4 and 0.95 to 1 at 6.
 - At equal separation only the period counts. The separation grows as the square root of the window, so
   take the shortest window that keeps 4 sigma.
 - As a share of single switches, 0.6 % is reached at 3 standard errors within one record of 40 s,
   2 % within a few seconds. This does not answer the question of the detector study, which is about episodes.
 - The estimate without a threshold has 2 to 4 times this error.
 
-**Episodes.** The limit comes from counting: no pair among N episodes gives a share below 3.7/N (95 %, two-sided).
+**Episodes.** This table holds for episodes that the other qubit would show in every case. If it
+sees only a part f of them ([table above](#which-common-bursts-are-seen)), the times grow by 1/f. The limit comes from counting: no pair among N episodes gives a share below 3.7/N (95 %, two-sided).
 Chance of getting below the needed value if nothing is shared, calculated from the binomial distribution with the pairs
 by chance included (B has an episode in 30 ms around one of A: 0.11 % at 128 per hour):
 
@@ -250,7 +313,7 @@ by chance included (B has an episode in 30 ms around one of A: 0.11 % at 128 per
 
 - Plan one night for either question. A share of 5 % at 128 per hour shows within the first hour (6 pairs).
 - With quiet qubits use `pairs_per_hour`: less than one false pair per hour is shown after 3.7 h without a
-  pair, whatever the rate of the single qubit.
+  pair, whatever the rate of the single qubit. This too counts only what the search finds.
 - False episodes that come in noisy stretches make more pairs by chance. The moves in time measure that, and the interval
   widens. The time then grows by about the same factor.
 
@@ -259,16 +322,40 @@ by chance included (B has an episode in 30 ms around one of A: 0.11 % at 128 per
 
 | Case | True shared rate | Found, mean of 20 | Scatter / quoted error | Pull: mean, std | Above 3 sigma |
 |---|---|---|---|---|---|
-| events that flip A in 1/2, B in 1/5 | 6 /s | 6.14 | 0.43 / 0.55 | 0.25, 0.77 | 20 of 20 |
-| the same at 3.2 sigma, single events | 6 /s | 5.92 | 0.44 / 0.59 | -0.14, 0.76 | 20 of 20 |
-| few shared events | 1.5 /s | 1.43 | 0.47 / 0.42 | -0.21, 1.15 | 16 of 20 |
+| events that flip A in 1/2, B in 1/5 | 6 /s | 6.18 | 0.44 / 0.56 | 0.32, 0.80 | 20 of 20 |
+| the same rate at 3.2 sigma, single events | 6 /s | 6.01 | 0.43 / 0.60 | 0.00, 0.73 | 20 of 20 |
+| few shared events | 1.5 /s | 1.43 | 0.48 / 0.42 | -0.20, 1.16 | 16 of 20 |
 | independent | 0 | 0.02 | 0.29 / 0.37 | 0.05, 0.79 | 0 of 20 |
-| independent, rates swing by 60 %, 5 glitches per second (signal to 0.4 for 0.3 ms) | 0 | 0.14 | 0.42 / 0.42 | 0.31, 0.98 | 0 of 20 |
-| independent, 5 weak glitches per second (to 0.9 for 0.3 ms; to 0.95 for 1 ms) | 0 | 0.02; 0.02 | 0.30 / 0.37 | 0.06, 0.83 | 0 of 40 |
-| independent, 5 glitches of one read per second (to 0.8; to 0) | 0 | 0.01; 0.01 | 0.32 / 0.37 | 0.04, 0.87 | 0 of 40 |
+| independent, rates swing by 60 %, 5 glitches per second (signal to 0.4 for 0.3 ms) | 0 | 0.13 | 0.42 / 0.42 | 0.29, 0.99 | 0 of 20 |
+| independent, 5 weak glitches per second (to 0.9 for 0.3 ms; to 0.95 for 1 ms) | 0 | 0.02; 0.02 | 0.31 / 0.37 | 0.06, 0.84 | 0 of 40 |
+| independent, 5 glitches of one read per second (to 0.8; to 0) | 0 | 0.01; 0.01 | 0.31 / 0.38 | 0.04, 0.85 | 0 of 40 |
 
-The cases without sharing use the same 20 seeds, so their scatter is not independent. The order of simultaneous switches
-came out as 0 within its error of 2 to 6 us (40 runs of 30 s).
+The cases without sharing use the same 20 seeds, so their scatter is not independent. In the 60 runs with sharing the order of
+simultaneous switches was early by 0.4 of its quoted error on average.
+
+With a second generator (5 sigma, blob midpoints 32 sigma from the origin, ten records of 41 s each; true rate: the events that happened):
+
+| Case | True shared rate | Found | Inside the interval |
+|---|---|---|---|
+| both qubits 100 and 2000 per second | 5.99 /s | 5.80 +- 0.12 | 10 of 10 |
+| both qubits 100 and 600 per second | 5.99 /s | 6.19 +- 0.12 | 10 of 10 |
+| signal to 0.95 for 5 ms, 1 per second | 0 | 0.07 +- 0.07 | 10 of 10 |
+| **signal to 0.9 for 0.3 ms, 5 per second** | 0 | **0.43 +- 0.10** | 8 of 10 |
+
+**The last line is a remaining fault.** There the blobs of both qubits lie one behind the other as seen from the origin, and
+the glitch pushes both points by 3 of the 5 sigma toward the other blobs for 7 reads. 5 % of these glitches are still
+taken for shared switches. With the blobs nearer to the origin (table above) the same glitches do no harm.
+
+**Sharing of episodes** (40 switches in 5 ms, one episode per second in each qubit, ten records of 41 s for each case):
+
+| Common part | Found, mean (scatter of one record) | By chance | Inside the interval |
+|---|---|---|---|
+| 30 % | 28 % (9 %) | 3 % | 20 of 20 |
+| 5 % | 2.3 % (4 %) | 3 % | 19 of 20 |
+| 0 | 2.4 % (3 %) | 3 % | 20 of 20 |
+
+A longer run without common episodes (80 records, 0.9 h) gave 100 pairs, by chance 96 +- 10. Shares below 1 % were not simulated: that
+takes thousands of episodes.
 
 ## Limits of the present firmware
 
@@ -290,6 +377,7 @@ came out as 0 within its error of 2 to 6 us (40 runs of 30 s).
 - How much of the tone of A is still in the window of B: the emulator has no resonators. Estimated: below 1/(2 pi df T),
   0.06 % of the amplitude for 50 MHz and 5 us.
 - What the real glitches look like. A common glitch that puts the points of both qubits exactly on their
-  other blobs cannot be told from a shared switch. If the number of cut pairs is large, look at them in the raw reads.
+  other blobs cannot be told from a shared switch, and some that come near are missed ([checks](#precision-and-run-time-simulated)). If the
+  number of cut pairs is large, look at them in the raw reads.
 - Whether reading one qubit changes the rate of the other. Compare with
   [undriven_single_shot](undriven_single_shot.md) of each one alone.

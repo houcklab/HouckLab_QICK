@@ -2,15 +2,19 @@
 
 The device draws events one after another in continuous time; each flips the parity of A, of B or,
 with a chance of its own for each, of both. It tells the qubits apart by the frequency of the tone
-that is played, and integrates over the windows that are open. All rates are round example numbers.
+that is played, and integrates over the windows that are open. The cases that the program does not
+change go to the analysis directly (reads). All rates are round example numbers.
 """
 
 import copy
 from types import SimpleNamespace
 
+import h5py
 import numpy as np
 import pytest
 
+import qicklab.experiments.two_qubit_parity as experiment
+from qicklab.analysis import two_qubit_parity as tp
 from qicklab.core.fakes import FakeSocCfg
 from qicklab.experiments.two_qubit_parity import TwoQubitParity, TwoQubitParityProgram
 from qicklab.hardware.board import BaseConfig
@@ -103,6 +107,59 @@ def measure(tmp_path, device, seed=1, **params):
     return data["data"], soc
 
 
+TIMING = (15.0, 41.0, 15.6)  # window, period, lag from A to B (us)
+FAR = ((30 + 10j, np.exp(0.3j)), (-20 + 25j, np.exp(1.9j)))  # blob midpoint (sigma), direction
+
+
+def switch_times(rng, span, up, down, kicks=()):
+    """State at 0 and the times (us) at which a parity changes: 0 -> 1 at `up` per second, 1 -> 0 at
+    `down`, and at every one of `kicks`."""
+    t, first = 0.0, int(rng.random() < up / (up + down))
+    state, out, kicks = first, [], [*np.sort(kicks), np.inf]
+    k = 0
+    while True:
+        after = t + rng.exponential(1e6 / (down if state else up))
+        t = min(after, kicks[k])
+        k += kicks[k] < after
+        if t >= span:
+            return first, np.array(out)
+        out.append(t)
+        state = 1 - state
+
+
+def reads(seed, rates, kicks=((), ()), lost=(), n=1_000_000):
+    """One record of complex reads of two qubits, 5 sigma. rates: (0 -> 1, 1 -> 0) of A and of B; kicks:
+    times (us) of more switches of A and of B; lost: (begin, end) (us) without a signal."""
+    rng, out, (window, period, lag) = np.random.default_rng(seed), [], TIMING
+    for q, (center, along) in enumerate(FAR):
+        t = q * lag + period * np.arange(n)
+        first, flips = switch_times(rng, n * period, *rates[q], kicks[q])
+        edges = np.concatenate([[0], flips, [(n + 2) * period]])
+        sign = (2 * first - 1) * (-1.0) ** np.arange(len(edges) - 1)
+        area = np.concatenate([[0], np.cumsum(sign * np.diff(edges))])
+        mean = (np.interp(t + window, edges, area) - np.interp(t, edges, area)) / window
+        z = center + 2.5 * mean * along
+        for begin, end in lost:
+            z[(t > begin) & (t < end)] = 0
+        out.append(z + rng.normal(size=n) + 1j * rng.normal(size=n))
+    return out
+
+
+def printed(d, capsys):
+    """What the step prints about a result."""
+    bursts = getattr(TwoQubitParity, "_report_bursts", None)
+    step = SimpleNamespace(cfg={"partner": 4}, _report_bursts=bursts)
+    capsys.readouterr()
+    TwoQubitParity._report(step, d)
+    return capsys.readouterr().out
+
+
+@pytest.fixture
+def short_twin(monkeypatch):
+    """Half the simulated twin, for tests that do not need the efficiency to a few percent."""
+    monkeypatch.setattr(tp, "_TWIN_READS", 125_000)
+
+
 @pytest.fixture(scope="module")
 def shared(tmp_path_factory):
     """Events at 60 per second that flip A in 1 of 2 and B in 1 of 5: 6 shared switches per second."""
@@ -150,12 +207,14 @@ def test_the_tones_keep_their_phase():
         assert abs(beat - round(beat)) < 1e-12
 
 
+@pytest.mark.usefixtures("short_twin")
 def test_independent_qubits_give_a_limit(tmp_path):
-    d, _ = measure(tmp_path, Pair((200, 300)), seed=3, duration_s=40)
+    d, _ = measure(tmp_path, Pair((200, 300)), seed=3, shots=1_000_000, duration_s=40)
     assert d["ok"] and not d["seen"] and np.isnan(d["order_us"])
     assert 0.3 < d["shared_hi_hz"] < 2.5
 
 
+@pytest.mark.usefixtures("short_twin")
 def test_common_glitches_and_drifting_rates_are_not_shared(tmp_path):
     """Drops of the signal to 0.4 for 0.3 ms, 5 per second, and to 0.8 for one read, 20 per second:
     the small ones push both points most of the way to the other blob. All rates swing by 60 %."""
@@ -173,6 +232,26 @@ def test_a_qubit_near_its_node_is_no_result(tmp_path, capsys):
     assert d["separation"].shape == (1, 2)
 
 
+def test_noise_alone_gives_a_figure_with_empty_panels(tmp_path, monkeypatch, capfd):
+    """Flat noise, as from the fake board of a dry run."""
+
+    class Noise:
+        def shots(self, block, rng):
+            x = rng.uniform(-1, 1, (2, block.n, len(block.readouts)))
+            return 0.01 * (x[0] + 1j * x[1])
+
+    figures = []
+    monkeypatch.setattr(experiment.plt, "close", figures.append)
+    d, _ = measure(tmp_path, Noise(), duration_s=20)
+    monkeypatch.undo()
+    assert not d["ok"] and "left out" in d["reason"]
+    assert len(list(tmp_path.rglob("*.png"))) == 1 and "Traceback" not in capfd.readouterr().err
+    texts = [x.get_text() for ax in figures[0].axes for x in ax.texts]
+    assert sum("no result" in x for x in texts) == 3
+    experiment.plt.close(figures[0])
+
+
+@pytest.mark.usefixtures("short_twin")
 def test_episodes_that_both_qubits_have(tmp_path):
     """Steady switching plus bursts of 30 switches in 5 ms, 30 in each qubit, 10 of them in both."""
     rng = np.random.default_rng(0)
@@ -195,16 +274,129 @@ def test_short_records_and_wrong_partners_are_refused(tmp_path):
         measure(tmp_path, Pair((200, 300)), ro_chs=(0,))
 
 
-def test_ctrl_c_keeps_the_records(tmp_path, monkeypatch):
-    calls = []
-    append = TwoQubitParity._append
+@pytest.mark.usefixtures("short_twin")
+@pytest.mark.parametrize("how", ["lost connection", "Ctrl-C between I and Q"])
+def test_an_interrupted_run_is_analyzed(tmp_path, monkeypatch, how):
+    """Both come in the second record; the first one is analyzed and the file is complete."""
+    take, write, calls = experiment.acquire_with_retry, h5py.Dataset.__setitem__, []
 
-    def stop_after_one(self, z):
-        append(self, z)
+    def acquire(*args, **kwargs):
         calls.append(1)
-        if len(calls) == 2:
+        if len(calls) == 2 and how == "lost connection":
+            raise ConnectionError("gone")
+        return take(*args, **kwargs)
+
+    def setitem(self, args, value):
+        write(self, args, value)
+        if self.name == "/shots_i" and how != "lost connection":
+            monkeypatch.setattr(h5py.Dataset, "__setitem__", write)
             raise KeyboardInterrupt
 
-    monkeypatch.setattr(TwoQubitParity, "_append", stop_after_one)
-    d, _ = measure(tmp_path, Pair((200, 300)), shots=310_000, duration_s=1000)
-    assert d["separation"].shape == (2, 2) and d["ok"]
+    monkeypatch.setattr(experiment, "acquire_with_retry", acquire)
+    monkeypatch.setattr(h5py.Dataset, "__setitem__", setitem)
+    run = dict(shots=310_000, duration_s=1000)
+    if how == "lost connection":
+        with pytest.raises(ConnectionError):  # after the analysis, so that the session knows
+            measure(tmp_path, Pair((200, 300)), **run)
+    else:
+        measure(tmp_path, Pair((200, 300)), **run)
+    (path,) = tmp_path.rglob("*.h5")
+    with h5py.File(path) as f:
+        assert len(f["shots_i"]) == len(f["shots_q"]) == len(f["t_s"]) == 1
+        assert f["ok"][()] and f["separation"].shape == (1, 2) and "shared_h_hz" in f
+    assert list(tmp_path.rglob("*.png"))
+
+
+def test_short_common_bursts_are_not_called_rare(capsys):
+    """18000 common bursts per hour of 10 switches in 55 us: hardly one is found as an episode, and the
+    step says so. The shared switches tell how many there are."""
+    rng = np.random.default_rng(1)
+    begin = rng.uniform(0, 41e6, rng.poisson(5 * 41))
+    kicks = [np.repeat(begin, rng.poisson(10, len(begin))) for _ in "AB"]
+    kicks = [k + rng.exponential(55, len(k)) for k in kicks]
+    d = tp.analyze([reads(1, ((200, 200), (300, 300)), kicks)], *TIMING)
+    assert d["burst_us"].tolist() == [55, 142, 700, 4000] and d["burst_seen"].shape == (4, 3)
+    assert d["burst_seen"][0, 2] < 0.05
+    assert not np.any(d["burst_share_hi"][0] < 0.02)
+    assert d["seen"] and d["burst_limit_per_hour"][0] > 18000
+    assert d["burst_per_hour_lo"][0] < 18000 < d["burst_per_hour_hi"][0]
+    text = printed(d, capsys)
+    assert "55 us: found in A" in text and "nearly blind" in text and "not shown for any" in text
+
+
+def test_a_limit_that_is_nan_shows_nothing(shared, capsys):
+    nan = {"episode_share_hi": np.full(2, np.nan), "burst_share_hi": np.full((4, 2), np.nan)}
+    text = printed(shared[0] | {"episode_valid": np.ones(2)} | nan, capsys)
+    assert "not shown" in text and ": shown" not in text
+    d = {key: np.full(4, np.nan) for key in ("burst_limit_per_hour", "burst_per_hour_h")}
+    d |= {"burst_us": np.array(tp.BURSTS_US), "burst_seen": np.ones((4, 3)), "seen": False}
+    d |= {"burst_per_hour_lo": np.zeros(4), "burst_per_hour_hi": np.zeros(4)}
+    limits = np.array([[np.nan, 0.001], [0.03, 0.001], [0.01, 0.01], [0.001, 0.002]])
+    TwoQubitParity._report_bursts(d | {"burst_share_hi": limits})
+    text = capsys.readouterr().out
+    assert "shown for bursts of 4 ms; not shown for 55 us, 142 us, 700 us" in text
+    assert "shown for bursts of 700 us, 4 ms; not shown for 55 us, 142 us" in text
+
+
+@pytest.mark.usefixtures("short_twin")
+def test_losses_of_the_signal_go_before_the_blobs_are_found():
+    """2 ms every second, midpoints 32 sigma from the origin; then a record without a signal for a third
+    of the time, which is left out, and one with a single loss of 60 ms."""
+    rates = ((200, 200), (300, 300))
+    lost = [(s * 1e6, s * 1e6 + 2e3) for s in range(21)]
+    d = tp.analyze([reads(1, rates, lost=lost, n=500_000)], *TIMING)
+    assert d["ok"] and not d["seen"]
+    assert d["separation"] == pytest.approx(np.full((1, 2), 5.0), abs=0.15)
+    assert 0.002 < d["cut_share"][0] < 0.004
+    half = 300_000
+    bad = reads(2, rates, lost=[(4e6, 8.1e6)], n=half)
+    good = reads(3, rates, lost=[(5e6, 5.06e6)], n=half)
+    d = tp.analyze([bad, good], *TIMING)
+    assert d["ok"] and d["used"].tolist() == [False, True]
+    assert "1 of 2 records left out: more than 25 % of the time cut out" in d["warnings"]
+    assert d["separation"] == pytest.approx(np.full((2, 2), 5.0), abs=0.15)
+
+
+def test_quiet_qubits_that_always_switch_together_are_no_loss():
+    """One switch in the record, in both, with blobs 12 sigma apart: the far reads are the same ones."""
+    rng, n = np.random.default_rng(5), 500_000
+    sign = np.where(np.arange(n) > 300_000, 1, -1)
+    z = [c + 6 * sign * along + rng.normal(size=n) + 1j * rng.normal(size=n) for c, along in FAR]
+    assert not tp.lost_reads(z).any()
+    noise = rng.normal(size=n) + 1j * rng.normal(size=n)
+    z = [np.where(np.arange(n) % 25_000 < 49, noise, x) for x in z]
+    assert 0.001 < tp.lost_reads(z).mean() < 0.004
+
+
+def test_unequal_rates(capsys):
+    """100 per second up, 2000 down, and 6 shared ones."""
+    records, rng = [], np.random.default_rng(3)
+    for seed in (1, 2):
+        both = rng.uniform(0, 41e6, rng.poisson(6 * 41))
+        records.append(reads(seed, ((100, 2000), (2000, 100)), (both, both)))
+    d = tp.analyze(records, *TIMING)
+    assert d["seen"] and abs(d["shared_h_hz"] - 6.0) < 3.5 * d["shared_noise_hz"] + 0.3
+    # the check without a threshold cannot say anything here, and does not blame bursts
+    assert np.isnan(d["corr_shared_hz"]) and "burst" not in d["warnings"]
+    assert np.sort(d["mean_gains_hz"], axis=1) == pytest.approx(
+        np.array([[106, 2006]] * 2), rel=0.1
+    )
+    text = printed(d, capsys)
+    assert "per second one way" in text and "switches per second of record" in text
+    assert "without a threshold: not used" in text
+
+
+def test_steady_switching_gives_no_episodes():
+    """Two hours each: at 60 and 2000 per second switches come in pairs, at 5 per second 2 s hold too
+    few of them for a rate. Then one real cluster."""
+    rng = np.random.default_rng(4)
+    for up, down in ((60, 2000), (5, 5)):
+        found = 0
+        for _ in range(176):
+            t = np.cumsum(rng.exponential((1e6 / up, 1e6 / down), (50 * up, 2)).ravel())
+            t = t[t < 41e6]
+            found += len(tp.find_episodes(t, 41e6)[0])
+        assert found <= 2, (up, down)
+        burst = 20e6 + rng.uniform(0, 5e3, 40)
+        begin, end = tp.find_episodes(np.sort(np.append(t, burst)), 41e6)
+        assert len(begin) == 1 and abs(begin[0] - 20e6) < 1e4 and end[0] < 20.015e6

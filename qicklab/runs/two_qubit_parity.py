@@ -9,7 +9,8 @@ def run_two_qubit_parity(ctx, TQ_params):
     """Undriven reads of the session's readout qubit and of `partner` in turn, for duration_s.
 
     The charge bias stays where it is: one bias has to give both qubits two blobs. Returns the data
-    dict. Keys: docs/experiments/two_qubit_parity.md
+    dict. Keys: docs/experiments/two_qubit_parity.md. An error after the first record is raised only
+    when the records before it are analyzed and saved.
     """
     partner, ro_chs = TQ_params["partner"], [int(ch) for ch in TQ_params["ro_chs"]]
     others = [q for q in ctx.Qubit_Parameters if q != str(ctx.Qubit_Readout)]
@@ -50,4 +51,6 @@ def run_two_qubit_parity(ctx, TQ_params):
     )
     data = inst.acquire()
     finish(TwoQubitParity, inst, data, plotDisp=TQ_params["plot_disp"])
+    if isinstance(inst.stopped_by, Exception):  # not Ctrl-C
+        raise inst.stopped_by
     return data
