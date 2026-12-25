@@ -278,7 +278,7 @@ class LineResponse(ExperimentClass):
                 values = [p[part_key] for p in res["places"]]
                 d[f"{key}_limit_{part_key}"] = np.array(values)
             if key != "reference":
-                good, _ = lr.verdict(res["r_most"], r["level"])
+                good, _ = lr.verdict(res["r_most"], r["level"], any(map(lr.too_long, res["parts"])))
                 d[f"{key}_good"] = np.nan if good is None else good
         ax.axhline(-55, color="gray", ls="--")
         ax.axvspan(*lr.SETTLED, color="0.93", zorder=0)
@@ -346,8 +346,8 @@ def _print_parts(res, gate):
         cost = f"error {p['r']:.2g} +- {p['r_err']:.1g}"
         if p["kind"] == "leak":
             cost = "never reaches a qubit"
-        elif p["lag_ns"] > 0.99 * lr.LONGEST_NS:
-            cost += "; LONGER than this step can resolve"
+        elif lr.too_long(p):
+            cost = "LONGER than this step can resolve, size and time constant are wrong"
         print(f"  {words[p['kind']]} {p['lag_ns']:.2f} +- {p['lag_err']:.2f} ns: {size}: {cost}")
     if not res["parts"]:
         print("  no tail or echo found")
@@ -374,13 +374,14 @@ def _print_verdict(r):
     for key, name in (("chain", "chain"), ("loop", "whole loop")):
         if r[key] is None:
             continue
-        most = r[key]["r_most"]
+        most, slow = r[key]["r_most"], any(map(lr.too_long, r[key]["parts"]))
         print(
-            f"  {name}: {lr.verdict(most, level)[1]} (tails and echoes below {most:.1g} per pulse)"
+            f"  {name}: {lr.verdict(most, level, slow)[1]}"
+            + ("" if slow else f" (tails and echoes below {most:.1g} per pulse)")
         )
     print(
-        f"  covers tails and echoes up to {lr.LATEST_ECHO_NS:.0f} ns, size and phase at this gain; "
-        "not later echoes, heating in long sequences, or the line inside the refrigerator"
+        f"  covers tails and echoes up to {lr.LATEST_ECHO_NS:.0f} ns, size and phase at this gain; not "
+        "later echoes, tails of microseconds, heating in long sequences, or the line inside the refrigerator"
     )
     source = r["chain"] or r["loop"]
     tails, echoes = lr.predistortion(source["parts"])

@@ -360,6 +360,24 @@ def test_an_amplifier_in_the_chain_only_is_not_booked_on_the_adc(
     assert d["chain_good"] == 1  # beyond the 0.1 dB of the three-parameter pulse
 
 
+def test_a_tail_too_long_for_the_pulse_gets_no_verdict(files, soccfg, tmp_path, capsys):
+    """3 us, 2 %: it once came out as 200 ns of a tenth of that size, and as good enough."""
+    (_, reference, _), _ = files
+    exp, d, _ = measure(
+        tmp_path, soccfg, LineBench(tail=(3000.0, 0.02 + 0.0j), loss=0.25), seed=8, save=True
+    )
+    r = lr.analyze(d, reference)
+    slow = [p for p in r["chain"]["parts"] if lr.too_long(p)]
+    assert len(slow) == 1 and r["chain"]["r_most"] < 1e-5
+    good, text = lr.verdict(r["chain"]["r_most"], r["level"], True)
+    assert good is None and "longer than 200 ns" in text
+    assert all(t < 190 for t, _ in lr.predistortion(r["chain"]["parts"])[0])
+    exp.display()
+    out = capsys.readouterr().out
+    assert "LONGER than this step can resolve" in out and "whole loop: NO VERDICT" in out
+    assert np.isnan(d["loop_good"])
+
+
 def test_verdict_sentences():
     level = {"play_compression_db": 0.01, "play_phase_deg": 0.0, "play_gain": 3e4}
     level["adc_credible"] = True

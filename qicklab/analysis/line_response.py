@@ -72,6 +72,12 @@ def amp_db(x):
     return 2 * db(np.abs(x))
 
 
+def too_long(part):
+    """A tail at the end of the range of the fit: longer than the pulse can build up, so both its time
+    constant and its size are wrong."""
+    return part["kind"] == "tail" and part["lag_ns"] > 0.99 * LONGEST_NS
+
+
 def raised_cosine(n):
     """Raised-cosine pulse at n sample midpoints, peak 1."""
     return (1 - np.cos(2 * np.pi * (np.arange(n) + 0.5) / n)) / 2
@@ -108,12 +114,13 @@ def predistortion(parts):
     """Envelope correction: ([(T ns, area), ...], [(D ns, size), ...]).
 
     Add area exp(-s/T)/T convolved with the envelope for each tail, and a copy of the given size
-    delayed by D for each echo. Exact for one real tail, products of two parts are left out.
+    delayed by D for each echo. Exact for one real tail, products of two parts are left out. A tail
+    that is too long for this step has no correction here.
     """
     tails = [
         (float(p["lag_ns"] / np.abs(1 + p["eps"])), complex(-p["eps"] / (1 + p["eps"])))
         for p in parts
-        if p["kind"] == "tail"
+        if p["kind"] == "tail" and not too_long(p)
     ]
     echoes = [(float(p["lag_ns"]), complex(-p["eps"])) for p in parts if p["kind"] == "echo"]
     return tails, echoes
@@ -590,11 +597,12 @@ def analyze_level(series, play_gain=None):
     return res
 
 
-def verdict(r_most, level):
+def verdict(r_most, level, slow_tail=False):
     """(good, sentence): tails and echoes (95 % limit of their error) and the level at play_gain.
 
     good: 2 as it is, 1 with a condition, 0 not, None if the level part cannot tell, or if the two
-    files only agree with an ADC that compresses more than ADCs do.
+    files only agree with an ADC that compresses more than ADCs do. slow_tail: a part is `too_long`, and
+    r_most, which takes it as it was fitted, can be far too small.
     """
     if not level["adc_credible"]:
         return None, (
@@ -605,6 +613,12 @@ def verdict(r_most, level):
         )
     if r_most >= 1e-5:
         return 0, "NOT GOOD ENOUGH: predistort, or remove the cause of the tail or echo"
+    if slow_tail:
+        return None, (
+            f"NO VERDICT: there is a tail longer than {LONGEST_NS:.0f} ns. The 130 ns pulse builds up only a "
+            "part of it, so its size and its cost are not known, and the parts found beside it are not "
+            "certain. Look at the step response with a pulse of 2 us or more on an oscilloscope"
+        )
     at = (
         f"{level['play_compression_db']:+.2f} dB and {level['play_phase_deg']:+.2f} deg at gain "
         f"{level['play_gain']:.0f}"

@@ -87,7 +87,7 @@ PLAN = [R.line_response(out_ch=1, reference="<folder>/LineResponse_..._data.h5")
 4. Read the verdict at the end of the printout. It is given for the chain (against the reference) and for the whole
    loop (this file alone). It counts tails and echoes, and size and phase at `out_gain`, and says what it does
    not cover. If compression or phase shift at that gain are outside the limits it says NOT GOOD ENOUGH with the gain
-   that would do, or NO VERDICT as long as output and ADC are not told apart.
+   that would do, or NO VERDICT as long as output and ADC are not told apart. A tail longer than 200 ns gives NO VERDICT too, see [limits](#firmware-limits).
 5. **With an amplifier in the chain** take three files: the reference, the chain, and the chain once more with 6 to
    10 dB more behind the amplifier. Tails and echoes: chain against reference. Compression: the two chain files against
    each other. An amplifier that is in one of two files only looks like compression in the ADC, or hides the
@@ -148,7 +148,7 @@ Raw data: `records` (block of phases, run, pulse, sample; complex64) with `phase
 | `level_usable_gain` | highest gain within the limits, for the three-parameter pulse and the two-cosine pulse; 0: none |
 | `level_out_adc_credible` | 0: the two files ask for more compression in the ADC than an ADC has, no verdict |
 | `level_out_play_*` | the same at `out_gain`; `_suits`: within the limits of the two pulses (1 or 0) |
-| `chain_good`, `loop_good` | verdict: 2 as it is, 1 with a condition (1e-5 only, or two-cosine pulse only), 0 not, NaN none |
+| `chain_good`, `loop_good` | verdict: 2 as it is, 1 with a condition (1e-5 only, or two-cosine pulse only), 0 not, NaN none (output and ADC not told apart, or a tail too long) |
 | `out_gain`, `out_ch`, `out_nqz`, `out_mhz`, `gate_ns` | settings a later run compares with this one |
 
 The printout gives the correction in the form of `find_tail` in the one-qubit study: a list of (T in ns, complex area)
@@ -178,7 +178,9 @@ for envelope -> envelope + (area/T) exp(-s/T) convolved with it. **Two things to
    This needs neither a reference nor the filter coefficients, and it sees converters and baluns. Compression that
    follows the envelope at once keeps the symmetry and drops out. The method assumes that the filter is symmetric, which
    the public coefficients of the readout are. It cannot tell an echo from a signal that arrives early, and it
-   cannot see a change that is symmetric in time.
+   cannot see a change that is symmetric in time. **A part shorter than about 5 ns in a single file may be the converter, its balun or the ADC input,**
+   not a fault of the cable: a causal low-pass of 180 MHz in both files looked like an echo at 3 ns of -24 dB in each of them (simulated), while the chain against the
+   reference came out right.
 4. **Parts** are added while one is significant (chi-square above 30) and larger than -70 dB, three at most. Time
    constants from 3 to 100 ns and delays from 3 to 150 ns are searched, and the fit may move them (1 to 200 ns). A leak
    arrives before the pulse: crosstalk from the output to the ADC on the board, which costs no gate error.
@@ -241,8 +243,11 @@ records, both parts came back every time. The deviations divided by the quoted e
 ## Firmware limits
 
 - One window of the decimated buffer holds 1024 samples, shared by the seven pulses: 146 samples (475 ns) each. A tail
-  longer than 200 ns is reported as 200 ns with a warning, its size is then wrong. Echoes later than 150 ns (15 m of
-  cable) are not searched. Both need a longer pulse and one window per run.
+  longer than 200 ns is reported as 200 ns, with a wrong size: a 130 ns pulse builds up only 4 % of a 3 us tail. The step then gives no
+  verdict and no correction for it. In a second, independent simulation a tail of 3 us and 2 % came out as 200 ns and 0.2 %, which would cost 4e-7 per gate where
+  the study's table gives 3e-5 for the real one. **A slow tail that is weak enough is not seen at all:** 3 us below about 0.7 %, 1 us below 0.25 %. For slow
+  tails look at the step response with a pulse of 2 us or more, on an oscilloscope. Echoes later than 150 ns (15 m of
+  cable) are not searched. Both would need a longer pulse and one window per run.
 - The filter allows 125 MHz on each side. Shorter pulses than about 15 ns have content outside. Repeat the run at
   two carriers, 150 MHz apart, or use an oscilloscope.
 - The envelope is limited to half the amplitude of the converter.
@@ -250,7 +255,7 @@ records, both parts came back every time. The deviations divided by the quoted e
 ## What only hardware can confirm
 
 - The response itself, and that converter and readout filters are symmetric in time. Check: the reference by itself
-  shows no parts.
+  shows no parts, or only one below 5 ns that is the same in every file.
 - The real compression of DAC and ADC. The published harmonics suggest 0.01 dB for each, far below the limits. An
   amplifier or a mixer in the chain would dominate.
 - That the response does not change between the two runs. Check: repeat the reference at the end.
