@@ -4,7 +4,47 @@ For the experimenter who decides on the merge of `task/audit-20261221-rfsoc` int
 measurements. Written while the refrigerator was warm. Nothing here has touched hardware: every number for a new
 measurement is simulated, on an emulator of the board's processor.
 
-State of this page: final for this task, 2026-12-25, code at `7babdafb`. Not merged and not pushed.
+State of this page: **merge on hold, 2026-12-25.** The tables below were written for code `7babdafb`. A second audit (seven fresh agents, model Fable) then
+found faults in it; the code is now at `646d577a`. Read section 0 first: where it disagrees with a table below, section 0 is right. Not merged and not pushed.
+
+## 0. After the second audit
+
+**Before the merge, two runs are missing on `646d577a`:** the golden (both drivers) and the full test suite. `6669d848` changes an existing step
+(`undriven_readout_optimize`), so the golden of `ae46be0a` does not cover it. The tests of every changed step passed one by one. The audit found no reason against the
+fast-forward itself. If both runs pass, the verdict of section 1 (safe to merge) stands.
+
+Fixed, one commit each. "Auditor" numbers were reproduced here before the fix:
+
+| Commit | What was wrong | Now |
+|---|---|---|
+| `6669d848` | charge park: a slow excited state was still taken for parity at long T1 | follows the slow signal that changes with the bias: 5 of 288 simulated sweeps poor, 131 to 148 with the older rules. Replaces the 72-sweep table in section 1. Not run on recorded sweeps |
+| `3f36b5a3`, `ec3407d3`, `e0f90782` | drift: 1/f noise taken for a random walk; jitter of a meter left out | both counted; give `read_log` the zero of the meter |
+| `6557c745`, `383058f6` | output noise and drift against old limits | height noise judged to 10 MHz; the limits of gates-2q at 3ff9c9d: 0.018 % fast, 0.028 % slow |
+| `77b5bead` | RB: an error that differs from shot to shot looked smaller and coherent | averaged over shots; errors about a sixth larger |
+| `a045f442` | recovery: a 5 % disturbance gave a false recovery in 7 of 18 | 0 of 40 |
+| `3f9693c9` | two qubits: common switches 150 us apart were called glitches | reported as `later_hz` |
+| `da34d0e8` | hidden share: a hidden parity with a rate of its own was called a level; failed checks passed silently | verdict `third` with both readings; a warning |
+| `4c331959` | `ef_calibration` said ok on a 1-2 line split by parity; at 30 MHz the anharmonicity was 15 MHz off | fails below 70 % moved, warns below 85 % |
+| `b2d105f0` | level populations refused right data when level 3 reads like 0 or 1 | 0 of 31 refused |
+| `b6bc574c` | line response called a chain with a 3 us tail good | no verdict |
+| `646d577a` and the one before | photon step against a fixed 180 per s; noise with another corner taken for photons; wrong sign of 2chi with one tone frequency | against 7e-4 photons; refused; refused |
+
+**Out of date below:**
+
+- Section 1: "No commit of this branch touches tests/regression" holds only for `8bfab626..646d577a`; six audit commits do (9c4382e9, 819d8db7, 7fc38999, a4529943, 6c1591c3, 991a2339).
+- Section 1.1: `R.modified_ramsey_control` and `run_modified_ramsey` keep their limit of 1.0 while the ratio scale fell to 0.70, so they accept 1.4 times more detuning than before.
+- Row 1: the next coherence mask carries both variables and does not wait. 2chi comes first (it sets the coupler), then the photon number decides about the wiring at 7e-4.
+- Row 3: marks 0.018 % (fast) and 0.028 % (slow), 0.005 % and 0.017 % for pairs 240 MHz apart; the study asks to resolve 0.003 %. White noise below -147 dBc/Hz. A loop sees only noise that multiplies the level.
+- Row 6: **the repeat at half the readout power is required for both readouts.** 0.15 to 0.25 % of excitation per window passes every test and moves p1 = 0.2 % out of its interval.
+- Row 8: `third` is a new verdict; the false-alarm rate holds for white noise only, look for 60 Hz lines first.
+- Row 9: the limit holds for recovery times between one read and the read span; a "pulse" verdict can also be a population of level 1.
+- Row 10: "0.02 % in 1 h" is one standard error; seen needs 0.06 %.
+- Bench sheet: measure the delay of a long cable (100 m is about 0.39 us, not 0.5). A part below 5 ns in the first line-response file can be the converter: that is no fault of the loop.
+- Cooldown sheet, day 2 row 1: the guess of the anharmonicity must be within 30 MHz, not 40. Day 3 row 7 writes about 11.5 GB.
+- `output_noise.md` still quotes the older flux numbers in places (4.5 nPhi0 per root Hz, 150 dB Hz; now 6 and 147) and a height limit for the full band instead of 10 MHz.
+
+**Still weak:** everything new is simulated only. The errors of kappa and 2chi in `photon_dephasing` are up to 1.3 times too small. The photon number takes kappa and 2chi as exact. A floor of the
+population series can be a wrong thermometer. The fixes of this section were checked by their author and by the auditors' simulators, not by another fresh reader.
 
 ## 1. Can the audit branch be merged?
 
