@@ -241,6 +241,30 @@ def test_a_readout_that_excites_the_qubit(capsys):
     assert r["ok"] and "NOT TESTED: 2 lies on" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("place, seed", [(3, 1), (-3, 0)], ids=["on 1", "on 0"])
+def test_level_3_may_read_like_0_or_1(place, seed):
+    """2 has a cloud of its own, 3 and 4 have not. The fit once kept 3 on the cloud of 2, and right data
+    were refused."""
+    seq, ratios = sequences(), (0.02, 0.1, 0.1, 0.0)
+    clouds, rng = (*SEPARATE[:3], place, place), np.random.default_rng(seed)
+    r = lp.analyze_levels(record(seq, 20000, ladder_rates(ratios), rng, clouds), seq, T1, F01, F12)
+    assert r["ok"], r["reason"]
+    for key, truth in zip(("p1", "p2"), ladder_populations(ratios)[1:3], strict=True):
+        near(r, key, truth, k=0)
+    assert r["p3_over_p2"] == pytest.approx(0.1, abs=0.03)
+
+
+def test_imperfect_pulses_are_named_as_a_cause():
+    """What two wrong pulses leave in superposition interferes in [ab] wait [ba]."""
+    seq = sequences()
+    excess = np.where((seq.prep == "ab") & (seq.after == "ba"), 0.02, 0.0)[:, None] * [0, 1.0, 0]
+    err = np.full(excess.shape, 1e-3)
+    assert (
+        "imperfect pi pulses" in lp._causes(seq, excess, err, False, [T1], 1.0, (0.026, 0.024))[0]
+    )
+    assert "imperfect" not in lp._causes(seq, excess, err, False, [T1], 1.0, (0.001, 0.002))[0]
+
+
 @pytest.mark.parametrize("clouds", [SEPARATE, COVERED], ids=["separate", "covered"])
 def test_a_channel_beside_the_ladder_is_measured_or_limited(clouds, capsys):
     """0 -> 2 directly: p2/p1 is four times the ratio of the rates."""

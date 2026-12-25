@@ -43,6 +43,7 @@ SHAPE_CHI2 = 1.5  # the same, for a warning
 # Probability of the coarse test below which the numbers are not a result. The chi^2 law is too thin
 # in the far tail: right data fell below 1e-3 in 6 and below 2e-4 in 2 of 1400 simulated records.
 MISFIT_P = 2e-4
+PULSE_LEFT = 0.004  # share a pi pulse leaves behind from which the interference can show
 APART = 2.0  # cloud widths from which a cloud is counted on its own in the coarse test
 READING_MK = (1.0, 1000.0)  # range of a thermometer reading: catches kelvin typed for millikelvin
 READING_ERR = 0.02  # relative calibration error allowed for the thermometer
@@ -416,7 +417,7 @@ def _name(seq, k):
     return f"{burst}[{seq.prep[k] or 'no pulse'}]{wait}{after}"
 
 
-def _causes(seq, excess, err, moved, t1, chi2):
+def _causes(seq, excess, err, moved, t1, chi2, pulses):
     """(what may have made the shots miss the model, the sequences that miss it most)."""
     off = np.abs(excess) / np.maximum(err, 1e-5)
     worst = np.argsort(-off.max(axis=1))[:4]
@@ -433,6 +434,12 @@ def _causes(seq, excess, err, moved, t1, chi2):
         causes.append("pulses that the burst changed in another way than their error")
     if chi2 > SHAPE_CHI2:
         causes.append("the clouds are not Gaussian or not of one width")
+    both = [seq.prep[k] == "ab" and seq.after[k] == "ba" for k in worst[:2]]
+    if any(both) and max(pulses) > PULSE_LEFT:
+        causes.append(
+            f"imperfect pi pulses (they leave {100 * pulses[0]:.1f} and {100 * pulses[1]:.1f} % behind; what "
+            "stays in superposition interferes after the wait): calibrate both amplitudes to 1 or 2 %"
+        )
     if not causes:
         causes = ["a readout that excites the qubit, T1 that moves within seconds, or a 1-2 pulse that "
                   "fits one charge parity only"]  # fmt: skip
@@ -484,7 +491,16 @@ def analyze_levels(iq, seq, t1_us, f01_mhz, f12_mhz, tone_p1=0.0):
     model = LevelModel(seq, iq, width, t1_us)
     starts = [model.start(p1) for p1 in (0.01, 0.05, 0.2)]
     x, grad, F, dev, converged = model.fit(min(starts, key=model.deviance))
-    at, grid, clouds = model.at, model.grid, model.clouds(x)
+    at, grid = model.at, model.grid
+    if converged and (x[at["x3"]] < 1e-6 or model.misfit(x, F)[-1] < MISFIT_P):
+        # level 3 started on the cloud of 2. If it reads like 0 or 1 the fit does not find the way there
+        for place in (0, 1):
+            y = x.copy()
+            y[[at["c6"], at["c7"], at["x3"]]] = *model.clouds(x)[place], 0.2
+            trial = model.fit(y)
+            if trial[-1] and trial[-2] < dev:
+                x, grad, F, dev, converged = trial
+    clouds = model.clouds(x)
     chol = np.array([[x[at["l0"]], 0], [x[at["l1"]], x[at["l2"]]]])
     apart = np.linalg.solve(chol, (clouds[:, None] - clouds).reshape(-1, 2).T).T
     apart = np.linalg.norm(apart, axis=1).reshape(LEVELS, LEVELS)
@@ -619,7 +635,9 @@ def analyze_levels(iq, seq, t1_us, f01_mhz, f12_mhz, tone_p1=0.0):
             "and gamma_01 come out too high; take shorter runs"
         )
     excess, err, total, mean, chance = model.misfit(x, F)
-    causes, text = _causes(seq, excess, err, moved, t1, chi2)
+    causes, text = _causes(
+        seq, excess, err, moved, t1, chi2, (out["pi_error"][0], out["ef_error"][0])
+    )
     out.update(t1_blocks_us=t1, t1_scatter=scatter, misfit_share=excess, misfit_share_err=err)
     out.update(misfit_chi2=total, misfit_chi2_mean=mean, misfit_p=chance, misfit_worst=text)
     out["warnings"] = "; ".join(warn)

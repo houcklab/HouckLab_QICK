@@ -89,13 +89,14 @@ R.level_populations(ef="<file>_gates.json", t1_us=100, burst_freq=3100.0,
 4. **Heat or the tone itself?** A tone excites the qubit without heating anything: noise moves it between the states that the tone
    dresses. The step prints this p1 for white dephasing with T_phi = T1 (22 MHz Rabi frequency, 150 MHz away, 20 us: 0.2 %) and
    takes it off before it says that populations rise; a shorter T_phi gives more. **Repeat at a second `burst_freq`,** twice as far away:
-   heat stays, the part of the tone falls to a quarter.
+   heat stays, the part of the tone falls to a quarter. With T_phi a fifth of T1 a tone that heated nothing was called heating in 4 of 4 simulated runs.
 5. **Slow heating.** An attenuator heats and cools within 2 to 12 ms. Take three runs with `burst_length` 300, 3000 and 30000 (us):
    a rise that grows with the length is a warm attenuator, one that is the same at all three is excitation by the tone, which is complete after
    a few T1, or something that warms within 0.3 ms. The sequences without a burst in the same run share the slow heating, because the next shot starts before the attenuator is cold:
    compare the equilibrium of these runs with a run without bursts. At 30 ms the six sequences of one gain take 0.18 s per
    shot, so 3000 shots take 9 min.
-6. **The readout can excite the qubit.** Repeat once with half the readout power, and once with a relax delay of 10 T1: the populations must not change.
+6. **The readout can excite the qubit. Always repeat once with half the readout power,** also when the coarse test passed: it sees an excitation
+   only from about 0.5 % per window on (see [below](#does-the-model-hold)). Repeat too with a relax delay of 10 T1. The populations must not change.
    The longer delay alone is no test: an excitation during the readout window itself does not depend on it.
 
 Wiring: nothing beyond a normal qubit measurement.
@@ -146,7 +147,7 @@ their weights differ. No sequence counts as a pure state.
 - **What a sequence leaves behind** after the relax delay is the start of the next one.
 - **Clouds** are Gaussian with one common covariance. A free share of the shots has three times the width. Without
   it, 0.3 % of such shots looked like a p2 of 2e-4 to 5e-4, and 1 % like 1e-3 to 3e-3, with a good chi^2.
-- **Levels 3 and 4**: p3/p2 = p4/p3 is a free number with a weak prior (0 +- 0.5).
+- **Levels 3 and 4**: p3/p2 = p4/p3 is a free number with a weak prior (0 +- 0.5). The fit looks for level 3 near each of the three clouds.
 - **Intervals** follow the likelihood on the allowed side of zero and hold 95 %.
 
 ### Does the model hold?
@@ -163,10 +164,17 @@ saves the numbers with `ok` = 0. The limit (`misfit_p` below 2e-4) was set with 
 | 1 % of 0-1 excitation in the readout window, p1 = 0.99 % | p1 = 1.27 % | 1.22 % | 6 of 6 | **0 of 6** |
 | 1-2 pulse tuned on one of two parity branches 5 MHz apart (three records of 80000 shots) | 2-1 rate 3 % too high | 3 % too high | 3 of 3 | 3 of 3 |
 
+- **A small excitation by the readout passes, with a confident wrong answer.** A second, independent simulation, 79000 shots, 2 separate, true
+  p1 = 0.20 %: with 0.15 % excitation per window p1 came out as 0.235 % on average and the 95 % interval missed the truth in 3 of 6 records, with 0.25 % as
+  0.23 to 0.27 % and in 6 of 6. None was refused. At 0.5 % 3 of 4 were. So a p1 below 1 % needs the second run at half the readout power.
 - **With 2 on top of 1 (or 0) the test cannot see a readout that excites the qubit.** The printout says so every time. Compare two readout powers.
-- It passes what does no harm: pulses 5 and 15 % too weak, a 1-2 line split by 4 MHz with the pulse in the middle, a readout phase that drifts
+- **Pi pulses that are 5 to 10 % off are refused when the superposition of 0 and 2 outlives the first wait** (T_phi near T1 or longer: 14 of 20 records in the
+  same simulation; below 0.3 T1 0 of 16). The parts left behind by the two pulses interfere in [ab] wait [ba]. p1, p2 and
+  gamma_12 were right in all but one. The printout names the pulses. With 2 % too weak 0 of 14 records were refused.
+- It passes what does no harm: pulses 5 and 15 % too weak with fast dephasing (T_phi 0.6 T1), a 1-2 line split by 4 MHz with the pulse in the middle, a readout phase that drifts
   by 4 degrees (origin 20 cloud widths away), a gain that jumps by 3 % (three records of 80000 shots each).
 - Levels 3 and 4 are only roughly modeled. At p2 = 5 % and ten minutes the test begins to see it: about 1 in 10 records with an empty level 4 was refused, 0 of 8 with a full ladder.
+  Their decay is taken as 1.5 and 2 times the 2-1 rate. If level 3 is well filled (p3/p2 = p2/p1 = 0.35) and decays 10 % more slowly than that, p2 comes out 7 % too high, two errors at ten minutes.
 - T1 is also fitted in ten blocks of the record. A T1 that moves within seconds shows only in the coarse test.
 
 Temperatures: T = h f / (k ln(p_lower / p_upper)), with h/k = 48.0 mK per GHz. The two transitions are stated
@@ -179,8 +187,10 @@ difference was seen in 9 of 15 runs with 2 separate and never with 2 on top of 1
 n_q / (1 + n_q), n_q = n + floor. From three different temperatures on, a second fit
 n_q = share n + floor tests the thermometer: a share that is not 1 means the qubit does not follow it. 0-1 uses
 p1/p0, 1-2 uses the ratio of the rates. Readings are taken as good to 2 %, independent of each other. **No floor is given** when the share is more
-than 3 errors from 1 or chi^2 has a probability below 1 in 1000: a qubit 5 mK warmer than the thermometer everywhere looked like a floor of 0.04
-photons at 1.2 GHz. With two temperatures nothing tests the thermometer. Readings below 1 mK or above 1 K are refused (kelvin typed for millikelvin).
+than 3 errors from 1 or chi^2 has a probability below 1 in 1000. **This catches a wrong thermometer only when the data are good enough:** a qubit 5 mK
+warmer than the thermometer everywhere (1.2 GHz, 15 to 90 mK) got a floor of 0.04 photons in about 20 % of simulated series with errors of 1 % per ratio, and in nearly all
+at 1.3 GHz, 20 to 100 mK and 2 %. Take the floor as an upper limit until a second thermometer or a slower cooldown agrees. `floor_mk` has no error of its own: use `floor` and `floor_err`.
+With two temperatures nothing tests the thermometer. Readings below 1 mK or above 1 K are refused (kelvin typed for millikelvin).
 
 ## Precision against run time
 
@@ -231,12 +241,12 @@ seven quantities tested, and means below 0.7.
   waits or bursts are cheap in program memory (14 sequences take 428 of 8192 words, each burst gain 367 more at any length).
 - **Burst length:** no firmware limit; tested to 30 ms on the emulator. The burst cannot be on
   another generator than the qubit pulses in this version.
-- **Pulses are not coherent in the model.** The 90 degree phase removes most of the effect. With pulses 8 to 10 % too weak and 2
+- **Pulses are not coherent in the model.** The 90 degree phase removes most of the effect within one transition, not the interference of the two transitions. With pulses 8 to 10 % too weak and 2
   separate, p1 and the 2-1 rate still came out 1 % too high (relative). For long runs calibrate both pulses to 1 % or
   better: `pi_error` and `ef_error` then show only decay.
 - **Relax delay:** at 3 T1 the model still corrects for the leftovers, but relies on them being decay at the fitted
   rates. 5 T1 is safer.
-- **Readout that excites the qubit** is covered only by the common factor on the rates. The coarse test finds it when 2 has a cloud of its
+- **Readout that excites the qubit** is covered only by the common factor on the rates. The coarse test finds it from about 0.5 % per window on when 2 has a cloud of its
   own, not otherwise: 1 % of excitation in the window adds 0.002 to 0.003 to p1. If the populations depend on the readout power, lower it.
 - **Readout contrast:** clouds of 0 and 1 closer than one width give no result. The simulations went down to 2.4 widths.
 - **T1 that jumps during the run** adds to p1, whatever p1 is: with 100 us in one half and 62 us in the other + 0.002 (+ 0.0005 if 2 lies on
