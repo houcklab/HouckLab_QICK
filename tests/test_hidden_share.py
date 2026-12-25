@@ -99,6 +99,12 @@ def reads(q, blobs=BLOBS, spoil=None, seed=1, blocks=8, n=15_000):
     return z.real, z.imag
 
 
+@pytest.fixture
+def no_burst(monkeypatch):
+    """The burst cost takes 4 to 6 s and is not needed here."""
+    monkeypatch.setattr(hp, "burst_cost", lambda *args: np.nan)
+
+
 def fitted(*args, **kwargs):
     return hp.analyze_hidden_share(*reads(*args, **kwargs), 15.0, 71.0)
 
@@ -126,6 +132,16 @@ def test_the_hidden_state_comes_back(hidden):
     assert r["hidden_shift_sigma"] == pytest.approx(0.6, abs=0.1)
     assert np.allclose(r["blobs_i"] + 1j * r["blobs_q"], BLOBS, atol=0.15 * abs(TURN))
     assert r["burst_cost"][0] > r["burst_cost"][-1] > 1
+
+
+def test_a_share_that_reaches_zero_is_not_printed_as_hidden_switches(hidden, capsys):
+    """An excited level of B whose point lies nearer to A: entered from B only."""
+    r = {key: value[0, 0] for key, value in hidden[0].items() if np.ndim(value) >= 2}
+    HiddenShare._report(15.0, 1500, r)
+    assert "HIDDEN state" in capsys.readouterr().out
+    HiddenShare._report(15.0, 1500, r | dict(fh=0.008, fh_lo=0.0, fh_hi=0.026))
+    text = capsys.readouterr().out
+    assert "NO hidden parity switches" in text and "HIDDEN state" not in text
 
 
 def test_the_reads_and_the_axes_are_the_played_ones(hidden):
@@ -206,7 +222,12 @@ def test_a_failed_check_leaves_no_share(spoil, why, capsys):
     r = fitted(NO_HIDDEN, spoil=spoil)
     assert r["verdict"] == "unclear" and why in r["reason"] and np.isfinite(r["lr"])
     assert np.isnan([r["fh"], r["fh_lo"], *r["fh_limit"], *r["burst_cost"]]).all()
-    assert abs(r["rate_ab_hz"] - 230) < 4 * r["rate_ab_err_hz"]
+    # slow noise: the refused chain gains 20 times the threshold and has other rates. Which of the two
+    # chains is right the fit cannot know, so the rates (right ones here) are not given as a result
+    assert np.isnan(r["rate_ab_hz"]) == (r["lr"] > hp.RATES_LR) == (spoil is slow_noise)
+    assert r["two_state_hz"] == pytest.approx([230, 230], rel=0.13)
+    if spoil is moving_apart:
+        assert abs(r["rate_ab_hz"] - 230) < 4 * r["rate_ab_err_hz"]
     HiddenShare._report(15.0, 1500, r)
     text = capsys.readouterr().out
     assert "UNCLEAR" in text and why in text and "/s out of A" in text and "/s out of B" in text
@@ -220,6 +241,88 @@ def test_the_size_of_a_drift():
     two, _ = hp.maximize(hp._start(rec), rec, hp.TWO_STATE)
     p, size = hp.check_model(two, rec, len(hp.TWO_STATE))["drift"]
     assert p < 1e-3 and size == pytest.approx(0.14, abs=0.05)
+
+
+UNEQUAL = dict(g_ab=2000.0, g_ba=50.0, k_hb=400.0)
+
+
+def test_a_hidden_state_at_unequal_rates_is_found(no_burst):
+    """The search once stopped at a lower maximum here and said "level" or "none"."""
+    r = fitted(generator(**UNEQUAL, fh=0.5, k_bh=1e-6), seed=2)
+    assert r["verdict"] == "hidden" and r["lr"] > 200, r["reason"]
+    assert r["fh_lo"] - 0.05 < 0.5 < r["fh_hi"] + 0.05 and r["fh_hi"] - r["fh_lo"] < 0.3
+    assert abs(r["rate_ab_hz"] - 2000) < 3.5 * r["rate_ab_err_hz"]
+
+
+def test_unequal_rates_alone_are_no_hidden_state(no_burst):
+    r = fitted(generator(**UNEQUAL, fh=1e-9, k_bh=1e-6), seed=2)
+    assert r["verdict"] == "none", r["reason"]
+    rates = sorted((r[f"rate_{k}_hz"], r[f"rate_{k}_err_hz"]) for k in ("ab", "ba"))  # in no order
+    assert abs(rates[0][0] - 50) < 3.5 * rates[0][1] and abs(rates[1][0] - 2000) < 3.5 * rates[1][1]
+
+
+def drift(z, state, rng):
+    """All blobs move by 0.1 sigma rms in I and in Q from block to block."""
+    return z + 0.1 * abs(TURN) * (rng.normal() + 1j * rng.normal())
+
+
+def test_a_drift_between_blocks_is_taken_out(no_burst):
+    r = fitted(generator(**CHAIN), spoil=drift, seed=4)
+    assert r["verdict"] == "hidden", r["reason"]
+    half = 0.5 * (r["fh_hi"] - r["fh_lo"]) / 1.96
+    assert abs(r["fh"] - 0.757) < 3.5 * half and half < 0.06
+    assert r["block_motion_sigma"] == pytest.approx(0.14, abs=0.07) and r["block_stretch"] < 0.02
+
+
+def test_a_drift_makes_no_hidden_state(no_burst):
+    r = fitted(NO_HIDDEN, spoil=drift, seed=4)
+    assert r["verdict"] == "none" and r["fh_limit"][1] < 0.15, r["reason"]
+
+
+def test_a_drift_within_the_blocks_is_refused():
+    def ramp(z, state, rng):
+        return z + 0.6 * abs(TURN) * np.linspace(-1, 1, z.size)
+
+    r = fitted(NO_HIDDEN, spoil=ramp)
+    assert r["verdict"] == "unclear" and "within a block" in r["reason"]
+
+
+def test_wrong_rates_are_not_given(capsys):
+    """Refused for the changing distance; without H the fit gives 570 and 170 per second for 230."""
+    r = fitted(generator(**CHAIN), spoil=moving_apart)
+    assert r["verdict"] == "unclear" and "distance" in r["reason"] and r["lr"] > hp.RATES_LR
+    assert np.isnan([r["fh"], r["rate_ab_hz"], r["rate_ba_hz"]]).all()
+    HiddenShare._report(15.0, 1500, r)
+    assert "no switching rates" in capsys.readouterr().out
+
+
+def test_restarts_that_disagree_give_no_verdict(monkeypatch):
+    search = hp.fit_three_states
+    monkeypatch.setattr(hp, "fit_three_states", lambda *args: (*search(*args)[:2], False))
+    r = fitted(generator(**CHAIN), blocks=2)
+    assert r["verdict"] == "unclear" and "disagree" in r["reason"] and np.isnan(r["fh"])
+
+
+def test_a_limit_is_not_below_a_share_that_the_record_allows():
+    """50 and 2000 switches per second: half of the switches go to H, and this record cannot tell."""
+    q = generator(50.0, 0.5, 2000.0, 1e-6, 400.0)
+    rec = hp.Record(*reads(q, [BLOBS[0], BLOBS[1], 0.5 * TURN + 0.01], seed=3), 15.0, 71.0)
+    two, lnl = hp.maximize(hp._start(rec), rec, hp.TWO_STATE)
+    cov = hp.covariance(two, rec, hp.TWO_STATE)
+    limits = [hp.share_limit(rec, two, lnl, cov, shift) for shift in hp.LIMIT_SHIFTS]
+    assert limits[0] >= limits[1] >= limits[2] and limits[1] > 0.5
+
+
+def test_a_level_that_the_fit_puts_next_to_the_other_blob():
+    """Populated at 100 per second, T1 150 us: the best chain with the parity rate for its exit names
+    the blob of the level B, so H is a state near B and no hidden one."""
+    q = np.array([[0, 230.0, 100.0], [230.0, 0, 0], [1 / 150e-6, 230.0, 0]])
+    blobs = [BLOBS[0], BLOBS[1], (1.0 + 1.5j) * TURN + 0.01]
+    r = fitted(q - np.diag(q.sum(1)), blobs, seed=1)
+    assert r["verdict"] == "level" and np.isnan(r["fh"]), r["reason"]
+    assert r["hidden_shift_sigma"] == pytest.approx(1.8, abs=0.4)
+    assert abs(r["rate_ab_hz"] - 230) < 3.5 * r["rate_ab_err_hz"]
+    assert r["dwell_us"] == pytest.approx(1e6 / (1 / 150e-6 + 230), rel=0.3)
 
 
 def test_the_gradient_is_the_derivative_of_the_likelihood():

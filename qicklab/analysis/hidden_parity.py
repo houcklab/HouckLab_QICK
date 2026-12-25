@@ -14,6 +14,9 @@ Rates are per second, times in us.
 Formulas, assumptions and simulated precision: docs/experiments/hidden_share.md.
 """
 
+import copy
+from itertools import permutations
+
 import numpy as np
 from scipy import optimize
 from scipy.linalg import expm
@@ -39,6 +42,7 @@ N_PAR = len(PARAMETERS)
 _FH, _KBH, _KHB, _EXIT, _HU, _HV, _WIDE = 1, 3, 4, 5, 10, 11, 15
 _COMMON = (0, 2, 6, 7, 8, 9, 12, 13, 14, _WIDE)
 TWO_STATE = _COMMON  # no H
+_PLACES = (6, 7, 8, 9)  # positions of A and B
 THREE_STATE = tuple(sorted((*_COMMON, _FH, _KBH, _KHB, _HU, _HV)))  # H loses its parity as B does
 FREE_EXIT = tuple(range(N_PAR))  # H goes to A at a rate of its own
 _NO_FH, _NO_LEAK = -30.0, -14.0  # values of logit fH and ln k_bh that switch H off
@@ -48,14 +52,28 @@ _NO_FH, _NO_LEAK = -30.0, -14.0  # values of logit fH and ln k_bh that switch H 
 # without one (docs/experiments/hidden_share.md#false-alarms).
 LR_HIDDEN = 25.0
 LR_EXIT = 10.8  # one more rate, H to A: the 0.1 % point of chi square with one degree of freedom
-P_MODEL = 1e-3  # a check of check_model below this probability: the model is not used
+# Starts of the search for H: rate out of A over the rate out of its blob, fH, share of the exchange
+# in the rate out of B. All of them keep the rates out of the blobs that the chain without H finds.
+STARTS = ((1.5, 0.5, 0.1), (1.5, 0.5, 0.6), (4.0, 0.5, 0.1))
+START_SHIFT = 0.6  # noise sigma from A to H at the start
+RESTART_GAIN = 5.0  # 2 ln L that a restart may gain on the maximum found before
+RATES_LR = 10 * LR_HIDDEN  # beyond this the switching rates of a chain without H are not given
+# A check of check_model fails when its probability is below P_MODEL and the misfit could matter. For
+# a chain with a third state: when chi square of the misfit is more than MISFIT times the 2 ln L that
+# the third state gains, for then the same cause may have made that state. For a chain without one:
+# when the misfit is larger than the size given here.
+P_MODEL = 1e-3
+MISFIT = 0.1
 CHECKS = {
-    "shape": ("the I/Q cloud has a shape the blobs do not give", "of the reads misplaced"),
-    "memory": ("the reads remember more than the chain allows", "correlation between reads"),
-    "drift": ("the blobs move from block to block", "sigma rms"),
+    "shape": ("the I/Q cloud has a shape the blobs do not give", "of the reads misplaced", 0.0),
+    "memory": ("the reads remember more than the chain allows", "correlation between reads", 0.0),
+    "drift": ("the blobs move within a block", "sigma rms", 0.03),
 }
+PIECES = 5  # parts of a block between which a drift within the block is looked for
+STRETCH_MAX = 0.03  # rms change of the blob distance between blocks: the offset charge has moved
+STRETCH_READS = 1000  # reads that both blobs of a block need before their distance is used
 LIMIT_SHIFTS = (0.25, 0.5, 1.0)  # noise sigma between H and its blob, for the limits on fH
-LIMIT_DWELL = 10.0  # periods: dwell time in H assumed for those limits
+LIMIT_DWELLS = (5.0, 50.0)  # periods: dwell times in H for those limits; the weaker limit is given
 BURSTS_US = (55.0, 142.0, 700.0, 4000.0)  # burst lengths of the detector study
 BURST_EVIDENCE = 0.5  # nats that one sensor adds to a search over many sensors
 
@@ -81,6 +99,13 @@ class Record:
         self.center, self.to_sigma, labels = _whitening(flat)
         z = (flat - self.center) @ self.to_sigma.T
         self.start_blobs = np.array([np.median(z[~labels], axis=0), np.median(z[labels], axis=0)])
+        self.free_blocks = 1  # blocks whose blob positions were fitted: 1 for one common position
+        self._sort_into_cells(z.reshape(-1, length, 2))
+
+    def _sort_into_cells(self, z):
+        """z: (segments, reads, 2) in noise sigma."""
+        self.z = z
+        length, z = z.shape[1], z.reshape(-1, 2)
         lo = self.start_blobs.min(0) - MARGIN
         shape = np.ceil((self.start_blobs.max(0) + MARGIN - lo) / CELL).astype(int)
         index = np.floor((z - lo) / CELL).astype(int)
@@ -99,12 +124,21 @@ class Record:
         keep = max(1, int(n_reads // length))
         if keep >= n_seg:
             return self
-        pick = np.linspace(0, n_seg - 1, keep).round().astype(int)
-        new = object.__new__(Record)
-        new.__dict__.update(self.__dict__)
-        new.cells, new.block = self.cells[:, pick], self.block[pick]
+        return self.segments(np.linspace(0, n_seg - 1, keep).round().astype(int))
+
+    def segments(self, pick):
+        """The same record with the picked segments only."""
+        new = copy.copy(self)
+        new.z, new.cells, new.block = self.z[pick], self.cells[:, pick], self.block[pick]
         new.n_reads = new.cells.size
         new.time_s = new.n_reads * new.period_us * 1e-6
+        return new
+
+    def moved(self, z, free_blocks):
+        """The same record with other positions of the reads."""
+        new = copy.copy(self)
+        new.free_blocks = free_blocks
+        new._sort_into_cells(z)
         return new
 
     def to_iq(self, z):
@@ -308,8 +342,9 @@ def _scales(theta, rec):
     return 1 / np.sqrt(np.maximum([*counts, *[rec.n_reads] * 4], 1.0))
 
 
-def maximize(theta, rec, free, max_iter=200):
-    """(theta, ln L) at the maximum over theta[free], the other parameters held."""
+def maximize(theta, rec, free, max_iter=200, tol=0.0):
+    """(theta, ln L) at the maximum over theta[free], the other parameters held. tol: gain in ln L
+    per step at which the search may stop."""
     theta = np.array(theta, float)
     free = list(free)
     scale = _scales(theta, rec)[free]
@@ -327,10 +362,41 @@ def maximize(theta, rec, free, max_iter=200):
         jac=True,
         method="L-BFGS-B",
         bounds=(bounds - x0[:, None]) / scale[:, None],
-        options={"maxiter": max_iter, "maxcor": 20, "ftol": 0.0, "gtol": 0.1},
+        # ftol is relative, and a read has a ln L of about -6
+        options={"maxiter": max_iter, "maxcor": 20, "ftol": tol / (6 * rec.n_reads), "gtol": 0.1},
     )
     theta[free] = x0 + scale * res.x
     return theta, -float(res.fun)
+
+
+def _climb(theta, rec, free, cov, enough=-np.inf, max_iter=15):
+    """maximize() from a start near the maximum with a known covariance: Newton steps, with the
+    curvature corrected on the way (BFGS). Stops when less than 0.02 is left to gain in ln L, or when
+    ln L will not reach `enough`. When the steps get stuck, maximize() takes over."""
+    theta, free = np.array(theta, float), list(free)
+    low, high = np.array(_bounds(rec))[free].T
+    inverse = cov[np.ix_(free, free)]
+    x = theta[free] = np.clip(theta[free], low, high)
+    lnl, grad = log_likelihood(theta, rec, free)
+    for _ in range(max_iter):
+        step = inverse @ grad
+        gain = 0.5 * grad @ step
+        if gain < 0.02 or lnl + 3 * gain < enough:
+            return theta, lnl
+        for part in (1.0, 0.25, 0.05):
+            trial = np.array(theta)
+            trial[free] = np.clip(x + part * step, low, high)
+            lnl_trial, grad_trial = log_likelihood(trial, rec, free)
+            if lnl_trial > lnl:
+                break
+        else:
+            break
+        s, y = trial[free] - x, grad - grad_trial
+        if s @ y > 0:
+            left = np.eye(len(free)) - np.outer(s, y) / (s @ y)
+            inverse = left @ inverse @ left.T + np.outer(s, s) / (s @ y)
+        theta, x, lnl, grad = trial, trial[free], lnl_trial, grad_trial
+    return maximize(theta, rec, free, tol=0.03)
 
 
 def _start(rec):
@@ -340,11 +406,87 @@ def _start(rec):
 
 
 def _swap_blobs(theta):
+    """A chain without H with the names of A and B exchanged."""
     out = np.array(theta)
     out[[0, 2]], out[6:10] = theta[[2, 0]], theta[[8, 9, 6, 7]]
     out[12:14] += theta[_WIDE]
     out[_WIDE] = -theta[_WIDE]
     return out
+
+
+def _renamed(theta, order):
+    """The same chain with other names: the states order (0 A, 1 B, 2 H) are now called A, B, H. It
+    needs a free exit from H."""
+    order = list(order)
+    q = np.log(np.maximum(rate_matrix(theta)[np.ix_(order, order)], 1e-9))
+    a, b, h = _blobs(theta)[order]
+    ln_width = np.array([0, theta[_WIDE], 0])[order]
+    out = np.array(theta)
+    out[[0, 2, _KBH, _KHB]] = np.logaddexp(q[0, 1], q[0, 2]), q[1, 0], q[1, 2], q[2, 1]
+    out[_FH], out[_EXIT] = q[0, 2] - q[0, 1], q[2, 0] - q[1, 0]
+    out[6:12] = *a, *b, *(h - a)
+    out[12:14] += ln_width[0]
+    out[_WIDE] = ln_width[1] - ln_width[0]
+    return out
+
+
+def _as_level(theta):
+    """The chain with the names of a level: the two states that lie closest together are A and H, A
+    the one with more reads. All six rates are free, so ln L does not know the names."""
+    blobs, reads = _blobs(theta), steady_state(rate_matrix(theta))
+    i, j = min(((0, 1), (0, 2), (1, 2)), key=lambda k: np.hypot(*(blobs[k[0]] - blobs[k[1]])))
+    if reads[i] < reads[j]:
+        i, j = j, i
+    return _renamed(theta, (i, 3 - i - j, j))
+
+
+def _as_in(other, theta):
+    """The chain with the names under which its blobs lie closest to those of `other`."""
+    names = [_renamed(theta, order) for order in permutations(range(3))]
+    return min(names, key=lambda x: np.sum((_blobs(x) - _blobs(other)) ** 2))
+
+
+def _h_near_a(theta):
+    a, b, h = _blobs(theta)
+    return np.hypot(*(h - a)) < np.hypot(*(h - b))
+
+
+def align(rec, theta):
+    """(record, motion, stretch): every block shifted, turned and scaled so that its blobs lie on
+    those of theta.
+
+    A drift of phase, gain or offset moves the blobs from block to block. The positions of A and B are
+    fitted to every block, the other parameters held; H moves with A. This costs fH no precision to
+    first order: a common shift of all blocks is left free in the later fit. motion: rms
+    displacement of a blob in noise sigma. stretch: rms relative change of the distance A to B, which
+    a drift of the offset charge gives. Both without the statistical part.
+    """
+    numbers = np.unique(rec.block)
+    if len(numbers) < 2:
+        return rec, 0.0, 0.0
+    plane = np.array([1, 1j])
+    z = rec.z @ plane
+    a, b = theta[6:8] @ plane, theta[8:10] @ plane
+    out, shifts, weights, ratios, errors = np.empty_like(z), [], [], [], []
+    for number in numbers:
+        pick = rec.block == number
+        fit = maximize(theta, rec.segments(pick), _PLACES, tol=0.01)[0]
+        shift = np.array([fit[6:8] @ plane - a, fit[8:10] @ plane - b])
+        n_b = np.sum(np.abs(z[pick] - b) < np.abs(z[pick] - a))
+        n = np.array([z[pick].size - n_b, n_b])
+        if n.min() >= STRETCH_READS:
+            ratio = 1 + (shift[1] - shift[0]) / (b - a)
+            out[pick] = a + (z[pick] - a - shift[0]) / ratio
+            ratios.append(abs(ratio))
+            errors.append(np.sum(1 / n) / abs(b - a) ** 2)
+        else:  # one blob was hardly visited: its distance to the other one is not known
+            out[pick] = z[pick] - n @ shift / n.sum()
+        shifts.extend(shift[n > 0])
+        weights.extend(n[n > 0])
+    motion2 = (np.array(weights) @ np.abs(shifts) ** 2 - 2 * len(weights)) / np.sum(weights)
+    stretch2 = np.mean((np.array(ratios) - 1) ** 2 - errors) if ratios else 0.0
+    new = rec.moved(np.stack([out.real, out.imag], axis=-1), len(numbers))
+    return new, float(np.sqrt(max(motion2, 0))), float(np.sqrt(max(stretch2, 0)))
 
 
 def _slow_axis(rec, side):
@@ -358,24 +500,68 @@ def _slow_axis(rec, side):
     return np.linalg.eigh(both + both.T)[1][:, 1]
 
 
-def fit_three_states(rec, two):
-    """(theta, ln L) of the best chain with a hidden state, from the best chain without one.
+def _hidden_start(two, side, shift, start):
+    """The chain `two` with a hidden state next to its blob A (side 0) or B (1), one of STARTS.
 
-    Either blob can have the hidden state next to it, on either side: four short searches on a part
-    of the record, the best two carried on, the better one refined on all of it.
+    With h the share of H in the reads of blob A, a and b the rates out of the two blobs, x the ratio
+    g_ab / a and y = k_bh / b, these rates are kept by g_ba = b (1 - y),
+    h = a (x - 1 + y) / (x a + b (1 - y)) and h k_hb = a - (1 - h) x a (1 - fH). The mean position of
+    the blob is kept as well.
     """
-    part = rec.subset(SEARCH_READS // 3)
-    trials = []
+    x, fh, y = start
+    theta = _swap_blobs(two) if side else np.array(two)
+    a, b = np.exp(theta[[0, 2]])
+    h = a * (x - 1 + y) / (x * a + b * (1 - y))
+    fh = max(fh, 1 - 0.8 / ((1 - h) * x))  # or k_hb would be negative
+    k_hb = a * (1 - (1 - h) * x * (1 - fh)) / h
+    theta[[0, 2, _KBH, _KHB]] = np.log([x * a, b * (1 - y), b * y, k_hb])
+    theta[_FH] = logit(fh)
+    theta[6:8] -= h * shift
+    theta[[_HU, _HV]] = shift
+    return theta
+
+
+def fit_three_states(part, two):
+    """(near, far, settled): the best chains (theta, ln L) with a hidden state, from the chain
+    without one; near: H lies nearer to A than to B, far: nearer to B. Either can be None.
+
+    Either blob can have the hidden state next to it, on either side: short searches from all STARTS
+    for the four cases, the better two cases carried on from their best start. Then the rates of the
+    best chain are replaced by those of the other starts and the search is repeated. settled: False
+    when even a second round of restarts found a better maximum.
+    """
+    cases = []
     for side in (0, 1):
-        axis = _slow_axis(part, side)
+        shift = START_SHIFT * _slow_axis(part, side)
         for sign in (1.0, -1.0):
-            theta = _swap_blobs(two) if side else np.array(two)
-            theta[[_FH, _KBH, _KHB]] = 0.0, theta[0], theta[2]
-            theta[[_HU, _HV]] = sign * axis
-            trials.append(maximize(theta, part, THREE_STATE, max_iter=10))
-    trials.sort(key=lambda trial: -trial[1])
-    trials = [maximize(theta, part, THREE_STATE) for theta, _ in trials[:2]]
-    return maximize(max(trials, key=lambda trial: trial[1])[0], rec, THREE_STATE)
+            tries = [
+                (
+                    *maximize(_hidden_start(two, side, sign * shift, x), part, THREE_STATE, 5),
+                    side,
+                    k,
+                )
+                for k, x in enumerate(STARTS)
+            ]
+            cases.append(max(tries, key=lambda t: t[1]))
+    cases.sort(key=lambda t: -t[1])
+    cases = [(*maximize(t[0], part, THREE_STATE, tol=0.03), *t[2:]) for t in cases[:2]]
+    for _ in range(2):
+        theta, lnl, side, kind = max(cases, key=lambda t: t[1])
+        again = []
+        for k, x in enumerate(STARTS):
+            if k != kind:
+                start = _hidden_start(two, side, theta[[_HU, _HV]], x)
+                again.append((*maximize(start, part, THREE_STATE, tol=0.03), side, k))
+        cases += again
+        settled = 2 * (max(t[1] for t in again) - lnl) < RESTART_GAIN
+        if settled:
+            break
+    best = [None, None]
+    for theta, lnl, *_ in cases:
+        far = int(not _h_near_a(theta))
+        if best[far] is None or lnl > best[far][1]:
+            best[far] = theta, lnl
+    return *best, settled
 
 
 def covariance(theta, rec, free):
@@ -403,39 +589,99 @@ def covariance(theta, rec, free):
     return cov
 
 
-def _share_at_fall(theta, lnl, rec, free, step, fall):
+def _held(cov, p):
+    """The covariance when parameter p is held."""
+    return cov - np.outer(cov[p], cov[p]) / cov[p, p] if cov[p, p] else cov
+
+
+def _share_at_fall(theta, lnl, rec, free, cov, step, fall):
     """fH on one side of its best value (sign of step) at which ln L, maximized over the other free
-    parameters, has dropped by `fall`; 0 or 1 when it does not drop that far."""
-    rest = [p for p in free if p != _FH]
-    best = float(expit(theta[_FH]))
-    trial = np.array(theta)
-    for _ in range(8):
-        share = float(np.clip(best + step, 1e-4, 1 - 1e-4))
-        trial[_FH] = logit(share)
-        trial, lnl_trial = maximize(trial, rec, rest)
-        drop = max(lnl - lnl_trial, 1e-3)
-        if share != best + step and drop < fall:
-            return round(share)
-        if abs(drop - fall) < 0.1 * fall:
+    parameters, has dropped by `fall`; 0 or 1 when it does not drop that far. step: first guess."""
+    rest, held = [p for p in free if p != _FH], _held(cov, _FH)
+    slope = cov[_FH] / cov[_FH, _FH] if cov[_FH, _FH] else np.eye(N_PAR)[_FH]
+    best, edge = float(expit(theta[_FH])), 1 - 1e-4 if step > 0 else 1e-4
+    share = best + (np.sign(step) * min(abs(step), 0.5 * abs(edge - best)))
+    inside, near, outside = (best, 0.0), theta, None  # (fH, root of the drop: 1 at the limit)
+    for _ in range(12):
+        trial = near + slope * (logit(share) - near[_FH])
+        trial, lnl_trial = _climb(trial, rec, rest, held)
+        root = np.sqrt(max(lnl - lnl_trial, 0) / fall)
+        if abs(root - 1) < 0.05:
             break
+        if root > 1:
+            outside = share, root
+        elif share == edge:
+            return round(share)
+        else:
+            inside, near = (share, root), trial
         # the root of the drop is nearly linear in fH
-        step = (share - best) * float(np.clip(np.sqrt(fall / drop), 0.2, 5.0))
-    return float(np.clip(best + step, 0, 1))
+        if outside:
+            weight = (1 - inside[1]) / (outside[1] - inside[1])
+            share = inside[0] + (outside[0] - inside[0]) * weight
+        else:
+            share = best + (share - best) * min(1.05 / max(root, 0.1), 3.0)
+            share = min(share, edge) if step > 0 else max(share, edge)
+    return float(share)
 
 
-def share_limit(rec, two, shift, dwell_us):
+def _limit_start(two, share, k_hb, shift):
+    """The chain `two` with a share of its switches out of A into an H without exchange from B,
+    with the rates out of the blobs and the position of blob A kept as far as possible."""
+    theta = np.array(two)
+    a, b = np.exp(theta[[0, 2]])
+    # a visit to blob A lasts 1 / g_ab, then with fH one dwell in H, which leads back to A or to B
+    in_a = (1 - share * b / (k_hb + b)) / a - share / (k_hb + b)
+    g_ab = 1 / max(in_a, 0.1 / a)
+    h = g_ab * share / (k_hb + b + g_ab * share)
+    theta[[0, _FH, _KHB]] = np.log(g_ab), logit(share), np.log(k_hb)
+    theta[6] -= h * shift
+    theta[_HU] = shift
+    return theta
+
+
+def share_limit(rec, two, lnl_two, cov, shift):
     """95 % upper limit on fH for a hidden state `shift` noise sigma from its blob toward the other
-    one, with the dwell time dwell_us and no exchange with visible B; the weaker of the limits for
-    the two blobs. two: the best chain without a hidden state."""
+    one and no exchange with visible B: the weakest one for H next to either blob and for the dwell
+    times LIMIT_DWELLS (at most the dwell time in B, which H cannot exceed).
+
+    two, lnl_two, cov: the chain without a hidden state. ln L is maximized over the other parameters
+    at values of fH from the top down, so that a second maximum at a large fH is not missed; the limit
+    is the largest fH at which it lies less than 1.35 below its highest value.
+    """
+    fall = 0.5 * chi2.ppf(0.90, 1)
+    swap = np.array([_swap_blobs(row) for row in np.eye(N_PAR)]).T
     limits = []
-    free = tuple(sorted((*_COMMON, _FH)))
     for side in (0, 1):
-        theta = _swap_blobs(two) if side else np.array(two)
-        leave = max(1e6 / dwell_us - np.exp(theta[2]), 1.0)
-        theta[[_FH, _KHB]] = logit(0.01), np.log(leave)
-        theta[_HU] = shift * np.sign(theta[8] - theta[6])
-        theta, lnl = maximize(theta, rec, free)
-        limits.append(_share_at_fall(theta, lnl, rec, free, 0.03, 0.5 * chi2.ppf(0.90, 1)))
+        base = _swap_blobs(two) if side else two
+        spread = swap @ cov @ swap.T if side else cov
+        toward = shift * np.sign(base[8] - base[6])
+        leave = {max(1e6 / (d * rec.period_us) - np.exp(base[2]), 1.0) for d in LIMIT_DWELLS}
+        for k_hb in leave:
+            points = {0.0: lnl_two}
+
+            def ln_l(share):
+                start = _limit_start(base, share, k_hb, toward)
+                enough = max(points.values()) - 10 * fall
+                points[share] = _climb(start, rec, _COMMON, spread, enough)[1]
+                return points[share]
+
+            for share in (0.98, 0.7, 0.4, 0.2):
+                ln_l(share)
+            # between the largest fH that is allowed and the next one that is not
+            for _ in range(8):
+                top = max(points.values())
+                drop = {x: np.sqrt(top - y) for x, y in points.items()}
+                root = np.sqrt(fall)
+                low = max(x for x in points if drop[x] <= root)
+                above = [x for x in points if x > low]
+                if not above:
+                    break
+                high = min(above)
+                share = low + (high - low) * (root - drop[low]) / (drop[high] - drop[low])
+                if high - low < 0.15 * high or abs(drop[high] - root) < 0.1 * root:
+                    break
+                ln_l(float(np.clip(share, low + 0.1 * (high - low), high - 0.1 * (high - low))))
+            limits.append(share if above else 1.0)
     return max(limits)
 
 
@@ -443,13 +689,14 @@ def check_model(theta, rec, n_free):
     """Tests of a fitted chain on the one-step predictions it makes for its own record.
 
     Every read is compared with what the reads before it predict, so under the right model the
-    deviations have mean zero and no memory. Returns {name: (p value, size of the misfit)}:
+    deviations have mean zero and no memory. Returns {name: (p value, size of the misfit)} and under
+    "excess" {name: chi square beyond its expectation}:
     shape: chi square of the counts per cell (a further blob, wrong noise); size: share of reads in
     the wrong cell beyond the statistical part.
     memory: correlation of the deviation with the ones 1 to 128 reads before (a further time scale);
     size: the largest correlation.
-    drift: mean deviation per block, of both blobs together and of their distance; size: rms motion
-    of a blob in noise sigma beyond the statistical part.
+    drift: mean deviation in each of PIECES parts of every block, of both blobs together and of their
+    distance; size: rms motion of a blob in noise sigma beyond the statistical part.
     """
     table, start = _step_table(theta, rec)
     f9 = table.reshape(-1, 9)
@@ -460,9 +707,13 @@ def check_model(theta, rec, n_free):
     lags = 2 ** np.arange(8)
     lags = lags[lags < len(rec.cells) // 2]
     products, squares = np.zeros((2, len(lags))), np.zeros((2, len(lags)))
-    blocks = np.unique(rec.block, return_inverse=True)[1]
-    n_blocks = blocks.max() + 1
-    sums, powers, leverage = np.zeros((4, n_blocks)), np.zeros((4, n_blocks)), np.zeros(n_blocks)
+    _, block, size = np.unique(rec.block, return_inverse=True, return_counts=True)
+    place = np.arange(len(block)) - np.searchsorted(block, block)
+    names, pieces = np.unique(block * PIECES + place * PIECES // size[block], return_inverse=True)
+    n_pieces = len(names)
+    # the blob positions were fitted to every block (align) or to the whole record
+    owner = names // PIECES if rec.free_blocks > 1 else np.zeros(n_pieces, int)
+    sums, powers, leverage = np.zeros((4, n_pieces)), np.zeros((4, n_pieces)), np.zeros(n_pieces)
     xy = np.vstack([rec.xy, [0, 0]])
     for s in range(0, rec.cells.shape[1], _CHUNK):
         cells = rec.cells[:, s : s + _CHUNK]
@@ -477,11 +728,11 @@ def check_model(theta, rec, n_free):
             squares[:, n] += (pair**2).sum((1, 2))
         # blobs that move apart: the sign of the deviation follows the blob of the reads before
         side = (before[:, 1] - before[:, 0] - before[:, 2]) * inside
-        block = blocks[s : s + _CHUNK]
-        leverage += np.bincount(block, (side**2).sum(0), minlength=n_blocks)
+        piece = pieces[s : s + _CHUNK]
+        leverage += np.bincount(piece, (side**2).sum(0), minlength=n_pieces)
         for k, series in enumerate((*r, *(r * side))):
-            sums[k] += np.bincount(block, series.sum(0), minlength=n_blocks)
-            powers[k] += np.bincount(block, (series**2).sum(0), minlength=n_blocks)
+            sums[k] += np.bincount(piece, series.sum(0), minlength=n_pieces)
+            powers[k] += np.bincount(piece, (series**2).sum(0), minlength=n_pieces)
 
     big = expected >= 10
     seen = np.append(seen[big], seen[~big].sum())
@@ -491,9 +742,15 @@ def check_model(theta, rec, n_free):
     chi_shape = np.sum((seen - expected)[use] ** 2 / expected[use])
     dof = max(use.sum() - 1 - n_free, 1)
     z2_memory = np.sum(products**2 / squares)
+    fitted = np.array([np.bincount(owner, x) for x in sums]) / [
+        np.bincount(owner, x) for x in powers
+    ]
+    sums = sums - powers * fitted[:, owner]
+    share = powers / np.array([np.bincount(owner, x) for x in powers])[:, owner]
+    dof_drift = 4 * (n_pieces - rec.free_blocks)
     z2_drift = np.sum(sums**2 / powers)
-    weight = np.stack([np.full(n_blocks, rec.n_reads / n_blocks)] * 2 + [leverage] * 2)
-    excess = np.sum(np.mean((sums**2 - powers) / weight**2, axis=1))
+    weight = np.stack([np.bincount(pieces) * len(rec.cells)] * 2 + [leverage] * 2)
+    excess = np.sum(np.mean((sums**2 - powers * (1 - share)) / weight**2, axis=1))
     return {
         "shape": (chi2.sf(chi_shape, dof), np.sqrt(max(chi_shape - dof, 0) / n_inside)),
         "memory": (
@@ -501,9 +758,14 @@ def check_model(theta, rec, n_free):
             np.abs(products / rec.n_reads).max(),
         ),
         "drift": (
-            chi2.sf(z2_drift, 4 * n_blocks - 4) if n_blocks > 1 else 1.0,
+            chi2.sf(z2_drift, dof_drift) if dof_drift > 0 else 1.0,
             np.sqrt(max(excess, 0.0)),
         ),
+        "excess": {
+            "shape": chi_shape - dof,
+            "memory": z2_memory - products.size,
+            "drift": z2_drift - dof_drift,
+        },
     }
 
 
@@ -609,21 +871,51 @@ def _without_zeros(theta, rec, free):
     return tuple(p for p in free if events.get(p, 1.0) >= 1.0)
 
 
-def _choose(rec, two, lnl_two, out):
-    """(verdict, theta, ln L, free, covariance) of the chain that the likelihood asks for: "none",
-    "hidden", "level", or "unclear" with the two-state chain when the third state is not fixed."""
-    theta, lnl = fit_three_states(rec, two)
-    out["lr"] = 2 * (lnl - lnl_two)
-    plain = (two, lnl_two, TWO_STATE, covariance(two, rec, TWO_STATE))
-    if out["lr"] < LR_HIDDEN:
-        return "none", *plain
-    loose, lnl_loose = maximize(theta, rec, FREE_EXIT)
-    out["exit_lr"], out["exit_ratio"] = 2 * (lnl_loose - lnl), float(np.exp(loose[_EXIT]))
-    verdict, free = "hidden", THREE_STATE
-    if out["exit_lr"] > LR_EXIT:
-        verdict, theta, lnl, free = "level", loose, lnl_loose, FREE_EXIT
+def _refine(theta, rec, free):
+    """(theta, ln L, free, covariance) at the maximum on the whole record, from one on a part of it.
+    free loses the paths that were never taken; the covariance is None when the record does not fix
+    the rest."""
     free = _without_zeros(theta, rec, free)
     cov = covariance(theta, rec, free)
+    if cov is not None:
+        return *_climb(theta, rec, free, cov), free, cov
+    theta, lnl = maximize(theta, rec, free, tol=0.01)
+    free = _without_zeros(theta, rec, free)
+    return theta, lnl, free, covariance(theta, rec, free)
+
+
+def _choose(rec, two, lnl_two, out):
+    """(verdict, theta, ln L, free, covariance) of the chain that the likelihood asks for: "none",
+    "hidden", "level", or "unclear" when the third state is not fixed (theta None for the last)."""
+    part = rec.subset(SEARCH_READS // 3)
+    near, far, settled = fit_three_states(part, two)
+    best = max((t for t in (near, far) if t), key=lambda t: t[1])
+    out["lr"] = 2 * (best[1] - log_likelihood(two, part, ())[0]) * rec.n_reads / part.n_reads
+    if out["lr"] < 20 * LR_HIDDEN:  # the gain on a part is too rough to decide
+        out["lr"] = 2 * (maximize(best[0], rec, THREE_STATE, tol=0.03)[1] - lnl_two)
+    if out["lr"] < LR_HIDDEN:
+        return "none", two, lnl_two, TWO_STATE, covariance(two, rec, TWO_STATE)
+    if not settled:
+        out["reason"] = "a third state fits better, but restarts of the search disagree on it"
+        return "unclear", None, lnl_two, (), None
+
+    # the same with an exit from H to A at a rate of its own
+    starts = [near[0]] if near else []
+    if far:
+        starts.append(_renamed(far[0], (1, 0, 2)))
+    loose = max((maximize(x, part, FREE_EXIT, tol=0.03) for x in starts), key=lambda t: t[1])[0]
+    loose, lnl_loose, free, cov = _refine(_as_level(loose), rec, FREE_EXIT)
+    tied, lnl_tied = None, lnl_two
+    if near:
+        tied, lnl_tied, free_tied, cov_tied = _refine(near[0], rec, THREE_STATE)
+    out["lr"] = 2 * (max(lnl_loose, lnl_tied) - lnl_two)
+    out["exit_lr"] = 2 * (lnl_loose - lnl_tied)
+    if tied is not None and out["exit_lr"] <= LR_EXIT and _h_near_a(tied):
+        verdict, theta, lnl, free, cov = "hidden", tied, lnl_tied, free_tied, cov_tied
+        out["exit_ratio"] = float(np.exp(_as_in(tied, loose)[_EXIT]))
+    else:
+        verdict, theta, lnl = "level", loose, lnl_loose
+        out["exit_ratio"] = float(np.exp(loose[_EXIT]))
     dwell_us = -1e6 / rate_matrix(theta)[2, 2]
     if cov is None:
         out["reason"] = "a third state fits better, but the record does not fix its place and rates"
@@ -633,7 +925,7 @@ def _choose(rec, two, lnl_two, out):
             "odd reads, as noise with tails gives them"
         )
     if out["reason"]:
-        return "unclear", *plain
+        return "unclear", None, lnl_two, (), None
     return verdict, theta, lnl, free, cov
 
 
@@ -642,58 +934,74 @@ def analyze_hidden_share(i, q, read_us, period_us):
 
     i, q: (blocks, reads). Returns a flat dict. verdict: "hidden" (fH with its 95 % interval),
     "none" (fh_limit, one 95 % limit for each of LIMIT_SHIFTS), "level" (a third state that leaves to
-    A at another rate than the parity switches: no hidden parity), "unclear" (a check of the model
-    fails, or the record does not fix the third state: `reason`; the numbers are those of the chain
-    without a third state) or "failed" (no fit at all: `reason`).
+    A, the blob it lies nearer to, at another rate than the parity switches: no hidden parity),
+    "unclear" (a check of the model fails, or the record does not fix the third state: `reason`; the
+    numbers are those of the chain without a third state, and no switching rates are given when a
+    third state fits far better) or "failed" (no fit at all: `reason`). two_state_hz: the rates out
+    of both blobs in the chain without a third state, wrong when there is one. block_motion_sigma,
+    block_stretch: the motion of the blobs between blocks that was taken out first (align).
     """
     nan = np.nan
     names = ("fh", "fh_lo", "fh_hi", "exchange_hz", "exchange_err_hz", "dwell_us", "dwell_err_us",
              "rate_ab_hz", "rate_ab_err_hz", "rate_ba_hz", "rate_ba_err_hz", "separation_sigma",
-             "width_ratio", "hidden_shift_sigma", "exit_ratio", "exit_lr", "lr")  # fmt: skip
+             "width_ratio", "hidden_shift_sigma", "exit_ratio", "exit_lr", "lr",
+             "block_motion_sigma", "block_stretch")  # fmt: skip
     out = {"verdict": "failed", "reason": "", **dict.fromkeys(names, nan)}
     for name in CHECKS:
         out[f"check_{name}_p"] = out[f"check_{name}_size"] = nan
     out["fh_limit"] = np.full(len(LIMIT_SHIFTS), nan)
-    out["burst_cost"] = np.full(len(BURSTS_US), nan)
+    out["burst_cost"], out["two_state_hz"] = np.full(len(BURSTS_US), nan), np.full(2, nan)
     out["blobs_i"], out["blobs_q"] = np.full(3, nan), np.full(3, nan)
     try:
-        rec = Record(i, q, read_us, period_us)
+        raw = Record(i, q, read_us, period_us)
     except (ValueError, np.linalg.LinAlgError) as err:
         out["reason"] = str(err)
         return out
-    two, lnl_two = maximize(_start(rec), rec, TWO_STATE)
-    verdict, theta, lnl, free, cov = _choose(rec, two, lnl_two, out)
+    two, _ = maximize(_start(raw), raw, TWO_STATE)
+    plain, motion, stretch = align(raw, two)
+    two, lnl_two = maximize(two, plain, TWO_STATE)
+    out["two_state_hz"] = np.exp(two[[0, 2]])
+    verdict, theta, lnl, free, cov = _choose(plain, two, lnl_two, out)
+    rec, third = plain, verdict in ("hidden", "level")
+    if third:  # the share of H in a block shifts its blob: once more with H
+        rec, motion, stretch = align(raw, theta)
+        theta, lnl = _climb(theta, rec, free, cov)
+    out.update(block_motion_sigma=motion, block_stretch=stretch)
 
     failed = []
-    for name, (p, size) in check_model(theta, rec, len(free)).items():
+    if stretch > STRETCH_MAX:
+        failed.append(
+            f"the blob distance changes by {100 * stretch:.2g} % rms from block to block: the offset "
+            "charge has moved"
+        )
+    n_free = len(TWO_STATE if theta is None else free)
+    checks = check_model(two if theta is None else theta, rec, n_free)
+    for name, (says, unit, least) in CHECKS.items():
+        p, size = checks[name]
         out[f"check_{name}_p"], out[f"check_{name}_size"] = float(p), float(size)
-        if p < P_MODEL:
-            says, unit = CHECKS[name]
+        matters = checks["excess"][name] > MISFIT * out["lr"] if third else size > least
+        if p < P_MODEL and matters:
             failed.append(f"{says} (p = {p:.1g}, {size:.2g} {unit})")
     if failed:
         out["reason"] = "; ".join([out["reason"]] * bool(out["reason"]) + failed)
-        if verdict in ("hidden", "level"):
-            theta, lnl, free, cov = two, lnl_two, TWO_STATE, covariance(two, rec, TWO_STATE)
-        verdict = "unclear"
+        theta, verdict = None if third else theta, "unclear"
+    if theta is None:
+        rec, theta, lnl, free = plain, two, lnl_two, TWO_STATE
+        cov = covariance(theta, rec, free)
     if cov is None:
         out["reason"] = "; ".join(["the switching rates are not fixed by this record", *failed])
         return out
     out["verdict"] = verdict
 
-    # the search stops a fraction of a standard error short along flat directions: one Newton step
-    step = np.zeros(N_PAR)
-    step[list(free)] = cov[np.ix_(free, free)] @ log_likelihood(theta, rec, free)[1]
-    lnl_step = log_likelihood(theta + step, rec, ())[0]
-    if lnl_step > lnl:
-        theta, lnl = theta + step, lnl_step
     se = np.sqrt(np.clip(np.diag(cov), 0, None))
     rate = np.exp(theta[:5])
     slope = np.eye(N_PAR)[0]
     if verdict == "level":  # what goes to the third state keeps its parity
         rate[0] *= 1 - expit(theta[_FH])
         slope[_FH] = -expit(theta[_FH])
-    out.update(rate_ab_hz=rate[0], rate_ab_err_hz=rate[0] * float(np.sqrt(slope @ cov @ slope)))
-    out.update(rate_ba_hz=rate[2], rate_ba_err_hz=rate[2] * se[2])
+    if verdict != "unclear" or out["lr"] < RATES_LR:
+        out.update(rate_ab_hz=rate[0], rate_ab_err_hz=rate[0] * float(np.sqrt(slope @ cov @ slope)))
+        out.update(rate_ba_hz=rate[2], rate_ba_err_hz=rate[2] * se[2])
     sigma, wide = np.exp(theta[12:14]), np.exp(theta[_WIDE])
     out["width_ratio"] = float(wide)
     out["separation_sigma"] = float(
@@ -715,14 +1023,14 @@ def analyze_hidden_share(i, q, read_us, period_us):
     out["blobs_i"], out["blobs_q"] = blobs[:, 0], blobs[:, 1]
     if verdict == "none":
         out["fh_limit"] = np.array(
-            [share_limit(rec, theta, shift, LIMIT_DWELL * period_us) for shift in LIMIT_SHIFTS]
+            [share_limit(rec, theta, lnl, cov, shift) for shift in LIMIT_SHIFTS]
         )
     if verdict == "hidden":
         out["fh"] = share = float(expit(theta[_FH]))
         step = 1.96 * share * (1 - share) * se[_FH] or 0.01
         fall = 0.5 * chi2.ppf(0.95, 1)
-        out["fh_lo"] = _share_at_fall(theta, lnl, rec, free, -step, fall)
-        out["fh_hi"] = _share_at_fall(theta, lnl, rec, free, step, fall)
+        out["fh_lo"] = _share_at_fall(theta, lnl, rec, free, cov, -step, fall)
+        out["fh_hi"] = _share_at_fall(theta, lnl, rec, free, cov, step, fall)
     if verdict in ("none", "hidden"):
         out["burst_cost"] = np.array([burst_cost(theta, rec, t) for t in BURSTS_US])
     return out

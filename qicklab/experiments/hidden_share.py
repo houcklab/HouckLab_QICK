@@ -14,7 +14,7 @@ import numpy as np
 
 from qicklab.analysis.hidden_parity import (
     BURSTS_US,
-    LIMIT_DWELL,
+    LIMIT_DWELLS,
     LIMIT_SHIFTS,
     LR_HIDDEN,
     analyze_hidden_share,
@@ -116,25 +116,45 @@ class HiddenShare(ExperimentClass):
         times = r["exit_ratio"]
         how = f"{times:.2g} times faster" if times > 1 else f"{1 / times:.2g} times more slowly"
         limits = zip(r["fh_limit"], LIMIT_SHIFTS)
+        share = f"fH {r['fh']:.3f} [{r['fh_lo']:.3f}, {r['fh_hi']:.3f}]"
+        flow = (
+            f"visible B to hidden {r['exchange_hz']:.0f} +/- {r['exchange_err_hz']:.0f} /s, dwell in "
+            f"H {r['dwell_us']:.0f} +/- {r['dwell_err_us']:.0f} us"
+        )
+        found = f"HIDDEN state: a share {share} of the switches out of A; {flow}"
+        if r["fh_lo"] < 5e-4:  # printed as 0.000
+            found = (
+                f"a third state next to A, but NO hidden parity switches: the share {share} reaches 0. "
+                f"It is entered from B, its own parity; {flow}. An excited level of B that lies near A "
+                "looks like this"
+            )
         text = {
-            "hidden": f"HIDDEN state: a share fH {r['fh']:.3f} [{r['fh_lo']:.3f}, {r['fh_hi']:.3f}] "
-            f"of the switches out of A; visible B to hidden {r['exchange_hz']:.0f} +/- "
-            f"{r['exchange_err_hz']:.0f} /s, dwell in H {r['dwell_us']:.0f} +/- "
-            f"{r['dwell_err_us']:.0f} us",
-            "none": f"no hidden state seen; 95 % limits on fH for an H that lives {LIMIT_DWELL:g} "
-            "read periods: "
+            "hidden": found,
+            "none": "no hidden state seen; 95 % limits on fH for an H that lives "
+            f"{LIMIT_DWELLS[0]:g} read periods or longer: "
             + ", ".join(f"{f:.2g} at {x:g} sigma from its blob" for f, x in limits),
             "level": f"a third state that leaves to A {how} than the parity switches (2 ln L "
             f"+{r['exit_lr']:.0f}), dwell {r['dwell_us']:.0f} us: a LEVEL, not a hidden parity. No fH",
             "unclear": f"UNCLEAR, no fH: {r['reason']}. A third state gains {r['lr']:.0f} in 2 ln L "
             f"({LR_HIDDEN:g} needed). Below: the fit without one",
         }[r["verdict"]]
+        rates = (
+            "no switching rates: the fit without a third state gives {:.0f} /s out of A and {:.0f} /s "
+            "out of B, wrong if the third state is real"
+        ).format(*r["two_state_hz"])
+        if np.isfinite(r["rate_ab_hz"]):
+            rates = (
+                f"parity switches {r['rate_ab_hz']:.0f} +/- {r['rate_ab_err_hz']:.0f} /s out of A, "
+                f"{r['rate_ba_hz']:.0f} +/- {r['rate_ba_err_hz']:.0f} /s out of B"
+            )
         print(head + text)
         print(
             f"{indent}separation {r['separation_sigma']:.1f} sigma, blob B {r['width_ratio']:.2f} "
-            f"times as wide as A; parity switches {r['rate_ab_hz']:.0f} +/- "
-            f"{r['rate_ab_err_hz']:.0f} /s out of A, {r['rate_ba_hz']:.0f} +/- "
-            f"{r['rate_ba_err_hz']:.0f} /s out of B"
+            f"times as wide as A; {rates}"
+        )
+        print(
+            f"{indent}taken out: blob motion of {r['block_motion_sigma']:.2g} sigma rms from block to "
+            f"block, distance change of {100 * r['block_stretch']:.2g} % rms"
         )
         if np.isfinite(r["burst_cost"]).any():
             cost = ", ".join(f"{c:.2g} at {t:g} us" for c, t in zip(r["burst_cost"], BURSTS_US))
