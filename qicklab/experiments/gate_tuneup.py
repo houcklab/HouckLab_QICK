@@ -17,6 +17,7 @@ from qicklab.analysis import gate_tuneup as fits
 from qicklab.analysis.clifford_rb import (
     GATES_PER_CLIFFORD,
     calibrate_readout,
+    carried_over,
     circuit_set,
     state_probabilities,
 )
@@ -37,6 +38,8 @@ LOSS = np.array([fits.LOSS_EPS, fits.LOSS_ZETA])
 N_TUNE, N_CHECK = 32, 16
 PASSES = 2  # through all sequences of a round, so that a drift hits every setting alike
 TUNE_SEED, CHECK_SEED = 1, 2  # different circuits: the benchmark never saw the tuning
+WARN_T1, REFUSE_T1 = 5, 2  # relax_delay in T1: below, a warning / no verdict
+SMALL = 0.005  # rad: a change of angle or phase that costs less than 5e-6 per gate
 
 
 def trains_up_to(longest):
@@ -99,8 +102,20 @@ class GateTuneup(ExperimentClass):
                 f"the readout does not tell |0> from the state after two pulses (contrast "
                 f"{contrast:.3f} +- {noise:.3f}): no drive, wrong frequency, or no readout"
             )
+        if "played" in info:
+            raw["played"] = info["played"]
+            self._carried += carried_over(iq, info["played"], readout)
+            left, left_err = self._left_over()
+            if left - 2 * left_err > np.exp(-REFUSE_T1):
+                raise TuneupFailed(f"no verdict: shots follow each other after about {-np.log(left):.1f} T1, "
+                                   "take a relax_delay of 5 T1 or more")  # fmt: skip
         p, err = state_probabilities(raw["iq"], readout)
         return p, np.hypot(err, 1 / shots)  # no error is zero
+
+    def _left_over(self):
+        """Fraction of the state that survives relax_delay, and its error, from all rounds so far."""
+        a, b, e = self._carried
+        return (a / b, np.sqrt(e) / b) if b > 0 else (np.nan, np.nan)
 
     # trains -----------------------------------------------------------------------------------
     def _train_round(self, label, gate, trains, others=(), scan=(), lengths=()):
@@ -211,14 +226,19 @@ class GateTuneup(ExperimentClass):
     # the protocol -----------------------------------------------------------------------------
     def acquire(self, progress=False):
         self._plays, self._history, self.wall_us = [], [], 0.0
+        self._carried, self._expected = np.zeros(3), None
         self.start = self.gate = Gate(**self.cfg["start_gate"])
         self.gate_err = dict.fromkeys(("freq_mhz", "gain", "drag", "vz_deg"), np.nan)
         self.status, self.reason, self.checks = "failed", "", {}
-        self.error = self.error_err = np.nan
+        self.error = self.error_err = self.offset_mhz = self.offset_mhz_err = np.nan
         try:
             self._tune()
         except TuneupFailed as err:
             self.gate, self.status, self.reason = self.start, "failed", str(err)
+        left, left_err = self._left_over()
+        if self.status != "failed" and left - 2 * left_err > np.exp(-WARN_T1):
+            text = f"relax_delay is only about {-np.log(left):.1f} T1, errors are read high"
+            self.reason = "; ".join(filter(None, (self.reason, text)))
         print(f"[gate_tuneup] {self.status}{': ' + self.reason if self.reason else ''}")
         self.data = {"config": self.cfg, "data": self._record()}
         return self.data
@@ -278,6 +298,8 @@ class GateTuneup(ExperimentClass):
                 continue
             self._history[-1].update(error=loss / 2, error_err=loss_err / 2)
             gate = self._moved(gate, fit["step"] * spans)
+            # what trains of the new center should measure, if nothing drifts
+            self._expected = self._history[-1], fit["step"] * spans
             self.slope = self.slope + 2 * self.bend * (fit["step"] * spans)[2]  # at the new center
             self._set_errors(gate, fit, spans)
             print(f"[gate_tuneup] surface {r + 1}: {m} Cliffords, error {loss / 2:.2e}"
@@ -331,6 +353,7 @@ class GateTuneup(ExperimentClass):
             )
         fit = fits.fit_trains(trains, *self._pairs(p[n:], err[n:]))
         tuned = self.checks["tuned"]
+        drifted = ", ".join(self._drift(fit, tuned))
         self._keep("check", self.gate, trains_eps=fit["eps"][0], trains_eps_err=fit["eps_err"][0],
                    trains_zeta=fit["zeta"][0], trains_zeta_err=fit["zeta_err"][0], trains_phi=fit["phi"],
                    trains_phi_err=fit["phi_err"], error=tuned["error"], error_err=tuned["error_err"])  # fmt: skip
@@ -340,6 +363,8 @@ class GateTuneup(ExperimentClass):
         if not converged:
             self.status = "not converged"
             self.reason = f"the parameters still moved after {self.cfg['tune_rounds']} rounds"
+        if drifted:
+            self.status, self.reason = "not converged", f"the check disagrees: {drifted}"
 
         def worse(than):
             """Tuned minus other error in units of its uncertainty, circuit by circuit."""
@@ -355,6 +380,7 @@ class GateTuneup(ExperimentClass):
             if worse(label) > 2:
                 self.status, used = "not converged", label
                 self.reason = f"the tuning made the gate worse: the setting '{label}' is returned"
+                self.reason += f"; {drifted}" if drifted else ""
         if self.status == "tuned" and max(moved) < 2 and worse("start") > -2:
             self.status, used = "unchanged", "start"
             self.reason = (
@@ -362,6 +388,39 @@ class GateTuneup(ExperimentClass):
             )
         self.gate = candidates[used]
         self.error, self.error_err = self.checks[used]["error"], self.checks[used]["error_err"]
+
+    def _drift(self, fit, tuned):
+        """What the check finds different from the rounds before it by more than 3 standard errors.
+
+        Angle and phase error are compared with the last surface round, not with zero: a tail of the
+        line shifts what trains read, and the optimum for random circuits is then beside their zero.
+        """
+        slot = 2 * np.pi * self._slot_us(self.gate)
+        self.offset_mhz, self.offset_mhz_err = fit["phi"] / slot, fit["phi_err"] / slot
+        print(f"[gate_tuneup] check: angle error {fit['eps'][0]:+.4f}({fit['eps_err'][0]:.4f}), phase error "
+              f"{fit['zeta'][0]:+.4f}({fit['zeta_err'][0]:.4f}) rad per pulse, drive frequency off by "
+              f"{self.offset_mhz:+.4f}({self.offset_mhz_err:.4f}) MHz, chi2 {fit['chi2']:.1f}")  # fmt: skip
+        if not fit["ok"]:
+            return [fit["reason"]]
+        found = []
+        err = np.hypot(self.offset_mhz_err, self.gate_err["freq_mhz"])
+        if abs(self.offset_mhz) > 3 * err:
+            found.append(f"the drive is {self.offset_mhz:+.3f} +- {err:.3f} MHz off the qubit")
+        if self._expected is None:  # no surface round had a contrast to compare with
+            return found
+        last, step = self._expected
+        for j, (key, name) in enumerate((("eps", "angle"), ("zeta", "phase"))):
+            change = fit[key][0] - last[f"trains_{key}"] - step[j]
+            err = np.hypot(fit[f"{key}_err"][0], last[f"trains_{key}_err"])
+            if abs(change) > 3 * np.hypot(err, SMALL):
+                found.append(
+                    f"the {name} error of the pulse moved by {change:+.4f} +- {err:.4f} rad"
+                )
+        rise = tuned["error"] - last["error"]
+        err = np.hypot(tuned["error_err"], last["error_err"])
+        if rise > 3 * err:
+            found.append(f"the error per gate is {rise:.1e} +- {err:.1e} above the last round")
+        return found
 
     # record -----------------------------------------------------------------------------------
     def _keep(self, label, gate, **values):
@@ -371,7 +430,9 @@ class GateTuneup(ExperimentClass):
         """Everything as arrays and strings for the h5 file."""
         out = {"gate_json": json.dumps(asdict(self.gate)), "status": self.status,
                "reason": self.reason, "start_gate_json": json.dumps(asdict(self.start)),
-               "slot_ns": 1e3 * self._slot_us(self.gate), "wall_s": self.wall_us * 1e-6}  # fmt: skip
+               "slot_ns": 1e3 * self._slot_us(self.gate), "wall_s": self.wall_us * 1e-6,
+               "check_offset_mhz": self.offset_mhz, "check_offset_mhz_err": self.offset_mhz_err}  # fmt: skip
+        out["left_over"], out["left_over_err"] = self._left_over()
         out.update({f"gate_{k}_err": v for k, v in self.gate_err.items()})
         for key in ("trains_eps", "trains_zeta", "trains_phi", "error"):
             for k in (key, key + "_err"):
@@ -438,7 +499,24 @@ class EFCalibration(ExperimentClass):
     cfg: ge_gate (dict of a Gate, a calibrated pi/2 pulse; two of them make the pi pulse), ef_gate
     (dict of a Gate: length, first gain and guess of the frequency), ef_span_mhz, ef_points, shots.
     After acquire(): `ef` (Gate of the EF pi pulse, None if the calibration failed), `anharm_mhz`.
+    f01 comes from trains with idles, played after the sweeps.
     """
+
+    def _f01(self):
+        """(qubit frequency, error) in MHz from trains of the pi/2 pulse and idles; NaN if they fail."""
+        ge, trains = Gate(**self.cfg["ge_gate"]), trains_up_to(8)
+        names = [[], ["X", "X"]] + [s for _, kind, k in trains for s in fits.train_names(kind, k)]
+        iq, _ = play_sequences(self.soc, self.soccfg, self.cfg, [(ge, s) for s in names],
+                               int(self.cfg["shots"]), passes=PASSES)  # fmt: skip
+        readout = calibrate_readout(*iq[:2])
+        if not readout.assign[0, 0] - readout.assign[0, 1] > 0.2:
+            return np.nan, np.nan
+        p, err = state_probabilities(np.array(iq[2:]), readout)
+        fit = fits.fit_trains(trains, *GateTuneup._pairs(p, np.hypot(err, 1 / self.cfg["shots"])))
+        if not fit["ok"]:
+            return np.nan, np.nan
+        turn = 2 * np.pi * ge.slot_cycles / self.soccfg["gens"][self.cfg["qubit_ch"]]["f_fabric"]
+        return ge.freq_mhz - fit["phi"] / turn, fit["phi_err"] / turn
 
     def _sweep(self, gates):
         """Mean IQ after pi, EF pulse for each EF gate, with |0> and |1> of the same programs."""
@@ -467,13 +545,23 @@ class EFCalibration(ExperimentClass):
             d.update(gains=gains, rabi_iq=rabi_iq, ef_ok=rabi["ok"], ef_reason=rabi["reason"])
             d.update({f"rabi_{k}": v for k, v in rabi.items() if k not in ("ok", "reason")})
             if rabi["ok"]:
-                self.anharm_mhz = line["f"] - f_ge
+                f01, f01_err = self._f01()
+                d.update(f01_mhz=f01, f01_mhz_err=f01_err)
+                self.anharm_mhz = line["f"] - (f01 if np.isfinite(f01) else f_ge)
                 self.ef = replace(at, gain=round(rabi["gain"]))
                 d["ef_json"] = json.dumps(asdict(self.ef))
-        d["anharm_mhz"], d["anharm_mhz_err"] = self.anharm_mhz, line["f_err"]
+        d["anharm_mhz"], d["anharm_mhz_err"] = self.anharm_mhz, np.nan
         if d["ef_ok"]:
+            d["anharm_mhz_err"] = np.hypot(line["f_err"], f01_err)
+            against = (
+                f"+- {d['anharm_mhz_err']:.2f} MHz against f01 = {f01:.3f} +- {f01_err:.3f} MHz"
+            )
+            if not np.isfinite(f01):
+                against = (
+                    f"MHz against the given f01 = {f_ge:.3f} MHz, which was not measured: no error"
+                )
             print(f"[ef_calibration] f12 = {line['f']:.3f} +- {line['f_err']:.3f} MHz, anharmonicity "
-                  f"{self.anharm_mhz:.2f} MHz, pi gain {self.ef.gain} +- {rabi['gain_err']:.0f}")  # fmt: skip
+                  f"{self.anharm_mhz:.2f} {against}, pi gain {self.ef.gain} +- {rabi['gain_err']:.0f}")  # fmt: skip
         else:
             print(f"[ef_calibration] failed: {d['ef_reason']}")
         self.data = {"config": cfg, "data": d}

@@ -215,6 +215,14 @@ def test_packing_mixes_lengths_and_repeats_the_calibration():
     out, info = play_sequences(soc, soc.soccfg, base_cfg(), sequences, 7, passes=2, every=(0, 1))
     n = len(info["programs"])
     assert [len(z) for z in out] == [7 * n] * 2 + [7] * (len(lengths) - 2)
+    # the order of play accounts for every shot
+    order, count = list(info["played"]), np.zeros(len(lengths), int)
+    while order:
+        shots, k = order[:2]
+        assert sorted(order[2 : 2 + k]) in [sorted(p) for p in info["programs"]]
+        count[order[2 : 2 + k]] += shots
+        order = order[2 + k :]
+    assert count.tolist() == [len(z) for z in out]
 
 
 def test_names_are_saved_as_text():

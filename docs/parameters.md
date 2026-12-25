@@ -321,7 +321,7 @@ Recipe: `R.clifford_rb(...)` (`qicklab.runs.recipes`, `help(R.clifford_rb)`): re
 | `detuning_mhz` | `0.0` | MHz | shift of the tone during the pulse only |  |
 | `vz_deg` | `0.0` | deg | phase added after every pulse |  |
 | `anharm_mhz` | `None` | MHz | f12 - f01, negative for a transmon | None: drag must be 0 and state 2 is not prepared |
-| `lengths` | `None` | 1 | numbers of Cliffords | None: six lengths from the coherence limit of t1_us and t2_us |
+| `lengths` | `None` | 1 | numbers of Cliffords | None: 5, 15 and six lengths from the coherence limit of t1_us and t2_us |
 | `circuits` | `30` | 1 | circuits per length, an even number: pairs that end in 0 and in 1 |  |
 | `purity_circuits` | `8` | 1 | random circuits per length for purity RB (0: none) |  |
 | `shots` | `500` | shots | shots per circuit |  |

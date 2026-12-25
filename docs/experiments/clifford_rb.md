@@ -18,7 +18,7 @@ Recipe: `R.clifford_rb(...)` (`qicklab.runs.recipes`, `help(R.clifford_rb)`): re
 | `detuning_mhz` | `0.0` | MHz | shift of the tone during the pulse only |  |
 | `vz_deg` | `0.0` | deg | phase added after every pulse |  |
 | `anharm_mhz` | `None` | MHz | f12 - f01, negative for a transmon | None: drag must be 0 and state 2 is not prepared |
-| `lengths` | `None` | 1 | numbers of Cliffords | None: six lengths from the coherence limit of t1_us and t2_us |
+| `lengths` | `None` | 1 | numbers of Cliffords | None: 5, 15 and six lengths from the coherence limit of t1_us and t2_us |
 | `circuits` | `30` | 1 | circuits per length, an even number: pairs that end in 0 and in 1 |  |
 | `purity_circuits` | `8` | 1 | random circuits per length for purity RB (0: none) |  |
 | `shots` | `500` | shots | shots per circuit |  |
@@ -44,7 +44,9 @@ its own signature:
 | Limit | Seen as | Remedy |
 |---|---|---|
 | T1, white dephasing | incoherent error equal to the coherence limit, growing with the slot | shorter slot, better coherence |
-| pulse calibration, line tails, slow detuning | coherent error; see the note on idle time | tune-up at every idle time, pre-distortion |
+| slow frequency noise, charge-parity splitting | incoherent error above the limit from T1 and echo, coherent error near zero | quieter or less charge-sensitive qubit, shorter slot. A better pulse does not help |
+| thermal population p of state 1 | leakage of p x slot/T1, added to the coherence limit | colder qubit, shorter slot |
+| pulse calibration, line tails, constant detuning | coherent error; see the note on idle time | tune-up at every idle time, pre-distortion |
 | spectral width of the pulse | leakage, rising steeply for short pulses | derivative part, longer pulse |
 
 **Idle time helps only a gate that is tuned at that idle time.** A tail of the line turns the qubit by a fixed small phase after
@@ -92,12 +94,22 @@ PLAN = [R.clifford_rb(gate_cycles=10, idle_cycles=4, gain=14000, drag=0.5, vz_de
 
 1. Tune the gate first. Without `gates` and `gain` the amplitude comes from the area of the qubit's Gaussian pi/2 pulse,
    good to a few percent at best. That is a start for the tune-up, not a gate worth benchmarking.
-2. Set `t1_us` and `t2_us` to the last measured values. They choose the circuit lengths and the idle times. Set
-   `relax_delay` to at least 5 T1.
-3. Give `anharm_mhz` (or a tune-up file with an `ef` pulse). Without it state 2 is not prepared, see
-   [Analysis](#analysis).
-4. Look at the notes line. It says whether 2 is told from 1 and which fit was not resolved.
-5. Compare the total error with the limit from T1 and echo measured in the same run, not with older values.
+2. Set `t1_us` and `t2_us` to the last measured values. They choose the circuit lengths and the idle times. The default
+   lengths are 5 and 15 Cliffords and six lengths made for a gate near the coherence limit. The two short ones
+   keep a gate with an error up to about 1e-2 readable.
+3. Set `relax_delay` to at least 5 T1. What the shot before leaves behind biases the result, simulated for T1 = T2 = 30 us:
+
+   | `relax_delay` / T1 | 5 | 3 | 2 | 1 |
+   |---|---|---|---|---|
+   | total error read too high by | 0.2 % | 2 % | 4 % | 9 % |
+   | limit from T1 and echo read too high by | 3 % | 7 % | 19 % | 51 % |
+
+   The step compares the delay with the T1 it measures. Below 5 T1 it warns, below 2 T1 all `*_ok` flags are False.
+4. Give `anharm_mhz` (or a tune-up file with an `ef` pulse). Without it state 2 is not prepared, there is no leakage
+   number, and the total error is a range, see [Analysis](#analysis).
+5. Look at the notes line. It says whether 2 is told from 0 and 1, which fit was not resolved, and whether the incoherent
+   error is above the coherence limit.
+6. Compare the total error with the limit from T1 and echo measured in the same run, not with older values.
 
 Every setting gives its own record. Settings run one after the other, so a slow drift can separate them:
 repeat the first one at the end.
@@ -120,8 +132,12 @@ attenuation: the step then stops and prints how many dB are missing.
 | `iq_calibration` | shots of the prepared states 0, 1, 2 |
 | `iq_coherence`, `idle_us` | T1 (five idles, then no pulse), echo read along +x, echo read along -x |
 | `error_per_gate`, `incoherent_per_gate`, `coherent_per_gate`, `leakage_per_gate`, each with `_err` | the error budget |
-| `leakage_per_gate_upper95` | one-sided 95 % limit |
+| `leakage_per_gate_upper95` | one-sided 95 % limit, NaN without a prepared state 2 |
+| `conditional` | what the errors assume about state 2, empty if nothing |
+| `error_per_gate_low`, `error_per_gate_high` | range of the total error when it is not known how state 2 is read |
 | `coherence_limit_per_gate`, `t1_us`, `t2e_us`, each with `_err` | the limit and its inputs |
+| `heating_per_percent` | leakage per gate from each 1 % of thermal population, not part of the limit |
+| `relax_us`, `relax_over_t1` | `relax_delay`, and in units of the measured T1 |
 | `rb_ok`, `leakage_ok`, `purity_ok`, `coherence_ok`, `reads_two`, `notes` | what can be used; the rest is NaN |
 
 `CliffordRB.analyze(None, {"data": d})` repeats the analysis from the arrays of a saved file.
@@ -141,38 +157,54 @@ divided by 53/24.
    Their squares, minus the shot noise, decay as (1 - 2 r)^(2m). That is the incoherent error, after a
    correction for leakage.
 5. **Coherent** = total - leakage - incoherent.
-6. **Limit** = (3 - exp(-t/T1) - 2 exp(-t/T2))/6 for the slot t, with the echo time as T2.
+6. **Limit** = (3 - exp(-t/T1) - 2 exp(-t/T2))/6 for the slot t, with the echo time as T2. It leaves out what the thermal
+   population p of state 1 leaks: p t/T1 per gate. At p = 5 % the total error of a perfect gate is 9 % above the limit.
+   The printout gives this leakage per 1 % of p. A note says when the incoherent error is above the limit by 3 standard errors.
 7. **Errors** contain the shot noise and the scatter between circuits. The size of that scatter
    comes from a one-parameter model fitted to all lengths, because ten circuits per length are too few to
    weight a fit.
+8. **`rb_ok`** needs an error known to better than a factor of two, and a contrast above two standard errors at two
+   or more lengths beyond the shortest.
 
-**If 2 cannot be told from 1** (contrast below 0.5, or no 1-2 pulse), what is left is the sum: P(0) of circuits ending in 0
-and in 1 adds up to one minus the leaked population. Total, incoherent and coherent error survive. The leakage error
-bar grows 15 to 20 times when shot noise sets it, and hardly at all for strong leakage from the pulses.
+**If 2 cannot be told from 0 or 1** (contrast below 0.5), what is left is the sum: P(0) of circuits ending in 0
+and in 1 adds up to one minus the leaked population. The prepared state 2 gives the scale, so all four errors survive. The
+leakage error bar grows 15 to 20 times when shot noise sets it, and hardly at all for strong leakage from the pulses. If 2 reads
+like 1, a 1-2 pulse that does nothing looks the same, and the printout says so.
+
+**Without a prepared state 2** the scale is not known. If 2 reads as a mixture of 0 and 1, the sum hides leakage, all of it for an
+even mixture. There is then no leakage number and no limit. The total is a range, from r plus the leakage that
+the sum shows to 2 r, because leakage takes at least half of itself out of the contrast. `error_per_gate` and `incoherent_per_gate`
+assume that no more leaks than the sum shows. In a simulated gate with a leakage of 4.6e-4 and an even mixture,
+the total read 8.0e-4 with a range up to 1.6e-3 (true: 1.04e-3), and the incoherent part 7.6e-4 (true: 5.8e-4). The coherent error does not depend on it.
 
 What to keep in mind:
 
-- Errors that repeat within a circuit (slow detuning, charge parity splitting) are neither purely coherent nor
-  incoherent. In the one-qubit study purity RB called half or more of a parity-splitting error incoherent.
+- Purity RB calls a frequency that is constant in a shot and changes between shots incoherent, although each shot is
+  coherent. The echo removes the same noise, so the limit does not contain it. Simulated at T1 = T2 = 10 us, 23 ns:
+
+  | | Total | Incoherent | Coherent | Limit from T1, echo |
+  |---|---|---|---|---|
+  | slow noise, T2* = 0.7 us | 1.50e-3 | 1.43e-3 | 3e-5 | 1.16e-3 |
+  | charge-parity splitting 0.5 MHz | 1.42e-3 | 1.34e-3 | 3e-5 | 1.16e-3 |
+
 - RB measures the decay, which does not depend on where the frame of the gate is placed. The average infidelity of a single
   gate does. For an uncorrected tail RB gave 1.4e-3 where the infidelity of the pulse sequence was 1.5e-3. The decay calculated
   from the simulated gates is 1.4e-3 too.
-- The echo removes slow noise that the gates feel. The echo limit is then too low, and the difference shows up as
-  coherent error.
 
 ## Precision against run time
 
-Simulated, 23.3 ns slot, only decoherence, 30 circuits at each of 6 lengths, 8 tomography circuits, `relax_delay` = 5 T1.
-Board time without compiling and loading.
+Simulated, 23.3 ns slot, only decoherence, 30 circuits at each of the 8 default lengths, 8 tomography circuits at each of 6
+lengths, `relax_delay` = 5 T1. Median of the quoted errors over 4 to 12 repeats, relative to the error per gate. The mean total
+error was within 1 % of the true one in every row. Board time without compiling and loading.
 
 | Error per gate | T1 = T2 | Shots | Total error | Incoherent error | Leakage limit (95 %) | Limit from T1, echo | Time (standard + purity) |
 |---|---|---|---|---|---|---|---|
-| 1e-3 | 12 us | 500 | 1.2 % | 1.8 % | 2.1e-6 | 4 % | 0.1 + 0.2 min |
-| 1e-4 | 116 us | 500 | 1.2 % | 1.8 % | 2.0e-7 | 4 % | 1 + 1.5 min |
-| 1e-4 | 116 us | 2000 | 0.6 % | 0.9 % | 1.2e-7 | 2 % | 4 + 6 min |
-| 3e-5 | 388 us | 500 | 1.5 % | 2.7 % | 1.1e-7 | 4 % | 3 + 5 min |
-| 1e-5 | 1160 us | 500 | 2.4 % | 5 % | 1.1e-7 | 4 % | 9 + 14 min |
-| 1e-5 | 1160 us | 2000 | 1.2 % | 2.6 % | 5e-8 | 2 % | 35 + 56 min |
+| 1e-3 | 12 us | 500 | 1.4 % | 2.2 % | 1.3e-6 | 4 % | 0.1 + 0.2 min |
+| 1e-4 | 116 us | 500 | 1.1 % | 1.7 % | 1.2e-7 | 4 % | 1.3 + 1.5 min |
+| 1e-4 | 116 us | 2000 | 0.7 % | 1.0 % | 3e-8 | 2 % | 5 + 6 min |
+| 3e-5 | 388 us | 500 | 1.3 % | 3.0 % | 7e-8 | 3 % | 4 + 5 min |
+| 1e-5 | 1160 us | 500 | 2.0 % | 5 % | 6e-8 | 3 % | 12 + 14 min |
+| 1e-5 | 1160 us | 2000 | 1.1 % | 2.3 % | 2e-8 | 2 % | 47 + 56 min |
 
 - **1e-4 +- 10 %** needs well under a minute of shots. The scatter between circuits decides if the error is
   coherent: with half of the error coherent, 20 circuits per length gave 9 %, whatever the number of shots. Leakage caused by
@@ -180,7 +212,7 @@ Board time without compiling and loading.
 - **1e-5** can be measured, although the circuits are 13 times shorter than the protocol wants. It cannot be
   reached with a 23 ns gate unless T1 and T2 are about 1.2 ms. At T1 = T2 = 100 us the limit is 1.2e-4.
 - The comparison with the coherence limit is usually limited by T1 and echo, not by RB.
-- 75 programs per pass for standard RB, 125 with purity, with the defaults and the longest circuits. Compiling takes 0.1 s each. The time to load one is not
+- 141 programs per pass with the defaults and the longest circuits. Compiling takes 0.1 s each. The time to load one is not
   known.
 
 Checked on the emulated processor with a simulated 4-level transmon (`tests/test_clifford_rb.py`), errors per gate,
@@ -188,16 +220,27 @@ one run each:
 
 | Case | Quantity | Measured | Simulator's own value |
 |---|---|---|---|
-| tuned, T1 = 10 us, T2 = 15 us | total | 9.2(2)e-4 | 9.05e-4 |
-| | leakage | below 4.7e-6 | 1.8e-6 |
-| amplitude 5 % too high | incoherent | 9.4(4)e-4 | 9.03e-4 |
-| | coherent | 1.4(3)e-3 | 1.25e-3 |
+| tuned, T1 = 10 us, T2 = 15 us | total | 9.2(3)e-4 | 9.05e-4 |
+| | leakage | below 4.4e-6 | 1.8e-6 |
+| amplitude 5 % too high | incoherent | 9.5(4)e-4 | 9.03e-4 |
+| | coherent | 1.2(2)e-3 | 1.25e-3 |
 | 11.6 ns, no derivative part | leakage | 4.3(6)e-4 | 4.3e-4 |
 | the same, 2 read like 1 | leakage | 4.4(7)e-4 | 4.3e-4 |
 
-Over 24 to 40 repeats the deviations divided by the quoted errors had a standard deviation of 0.4 to 1.4. The errors of the
-incoherent and coherent parts can be two times too large when leakage is strong. The leakage and total errors are then up to
-a third too small.
+Checked with a second, independent simulation, T1 = T2 = 10 us, 60 repeats per case (tuned gate; amplitude 5 % too high; leakage of
+4.6e-4 with 2 told apart, read like 1 or read like 0; 5 % thermal population): the deviations of the total and the leakage divided by
+the quoted errors had a standard deviation of 0.7 to 1.15, those of the incoherent and coherent parts 0.5 to 1.05. The errors of these
+two parts are up to two times too large when leakage is strong. The 95 % leakage limit was below the true value in 0 to 10 % of
+the repeats, 5 % on average. It fails more often for stronger leakage: 12 % of 40 repeats at 2e-3 per gate.
+
+A gate far from the limit, T1 = T2 = 100 us (limit 1.2e-4), default lengths, 12 repeats each:
+
+| Amplitude too high by | True error | Median reading | Quoted error | `rb_ok` |
+|---|---|---|---|---|
+| 0 | 1.2e-4 | 1.2e-4 | 1.3 % | 12 of 12 |
+| 5 % | 1.5e-3 | 1.5e-3 | 19 % | 12 of 12 |
+| 14 % | 1.0e-2 | 1.0e-2 | 25 % | 11 of 12 |
+| 20 % | 2.1e-2 | 1.8e-2 | 27 % | 6 of 12 |
 
 ## Firmware limits
 

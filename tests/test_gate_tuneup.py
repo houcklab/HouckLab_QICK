@@ -15,6 +15,7 @@ import json
 from dataclasses import asdict, replace
 from types import SimpleNamespace
 
+import h5py
 import numpy as np
 import pytest
 
@@ -90,7 +91,7 @@ class FastPlayer:
                 out[i] = x[d.levels * (d.n + 1)].real
         return out / out.sum(1, keepdims=True)
 
-    def play(self, soc, soccfg, cfg, sequences, shots, *, ef=None, passes=1, seed=0, every=()):
+    def play(self, soc, soccfg, cfg, sequences, shots, *, ef=None, every=(), **_):
         n_programs = 1 + sum(len(names) for _, names in sequences) // 7500
         iq, d = [], self.dev
         for i, p in enumerate(self.populations(sequences, ef)):
@@ -99,6 +100,41 @@ class FastPlayer:
             z = d.clouds[np.minimum(level, len(d.clouds) - 1)]
             iq.append(z + self.rng.normal(0, d.noise, (n, 2)) @ np.array([1, 1j]))
         return iq, {"programs": [[]] * n_programs}
+
+
+class SplitPlayer(FastPlayer):
+    """A qubit whose frequency is `split_mhz` apart for the two charge parities, half of the time each."""
+
+    def __init__(self, device, split_mhz, seed=0):
+        super().__init__(Transmon(**device), seed)
+        self.half = [FastPlayer(Transmon(f_ge=FGE + s * split_mhz / 2, **device)) for s in (-1, 1)]
+
+    def populations(self, sequences, ef=None):
+        return sum(p.populations(sequences, ef) for p in self.half) / 2
+
+
+class ChainPlayer(FastPlayer):
+    """Every shot starts from what the shot before it left after `relax` T1 (levels 0 and 1)."""
+
+    def __init__(self, device, relax, seed=0):
+        super().__init__(device, seed)
+        self.keep = np.exp(-relax)
+
+    def play(self, soc, soccfg, cfg, sequences, shots, *, ef=None, **kwargs):
+        d, p1 = self.dev, []
+        thermal, step = d.thermal, d.n + 1
+        for level in (0, 1):
+            d.thermal = np.zeros_like(thermal)
+            d.thermal[level * step] = 1
+            p1.append(self.populations(sequences, ef)[:, 1:].sum(1))
+        d.thermal = thermal
+        order = self.rng.permutation(len(sequences))
+        up, iq = np.zeros(shots, bool), [None] * len(sequences)
+        for i in [*order[-5:], *order]:  # the last ones first, for the state the first one finds
+            up = up & (self.rng.random(shots) < self.keep)
+            up = self.rng.random(shots) < np.where(up, p1[1][i], p1[0][i])
+            iq[i] = d.clouds[up.astype(int)] + self.rng.normal(0, d.noise, (shots, 2)) @ [1, 1j]
+        return iq, {"programs": [order], "played": np.array([shots, len(order), *order])}
 
 
 def pulse_error(dev, gate):
@@ -135,11 +171,11 @@ def best_gate(dev, cycles, drags=np.linspace(0.6, 1.4, 17)):
     return min(found, key=lambda f: f[0])
 
 
-def tune(dev, start, tmp_path, monkeypatch, fast=True, seed=0, ef=None, **cfg):
+def tune(dev, start, tmp_path, monkeypatch, fast=True, seed=0, ef=None, player=None, **cfg):
     soc = SimSoc(dev, seed=seed)
     cfg = base_cfg(start_gate=asdict(start), ef_gate=ef and asdict(ef), shots=200, tune_rounds=5) | cfg  # fmt: skip
     if fast:
-        monkeypatch.setattr(gt, "play_sequences", FastPlayer(dev, seed).play)
+        monkeypatch.setattr(gt, "play_sequences", (player or FastPlayer(dev, seed)).play)
     else:  # fewer circuits: the emulator takes about 15 ms for each sequence
         monkeypatch.setattr(gt, "N_TUNE", 16)
         monkeypatch.setattr(gt, "N_CHECK", 8)
@@ -377,6 +413,43 @@ def test_three_times_the_gain_is_found_and_corrected(tmp_path, monkeypatch):
     assert x.gate.gain == pytest.approx(area_gain(14), rel=0.02)
 
 
+@pytest.mark.parametrize("jump_mhz", [0.3, -0.3])
+def test_a_frequency_that_moves_before_the_check_is_not_tuned(jump_mhz, tmp_path, monkeypatch):
+    player, check = FastPlayer(Transmon(**DECAY)), gt.GateTuneup._check
+
+    def jump_and_check(self, *args):
+        player.dev, player.words = Transmon(f_ge=FGE + jump_mhz, **DECAY), {}
+        check(self, *args)
+
+    monkeypatch.setattr(gt.GateTuneup, "_check", jump_and_check)
+    x = tune(player.dev, start_gate(10, 0.5), tmp_path, monkeypatch, player=player)
+    assert x.status == "not converged" and "MHz off the qubit" in x.reason
+    d = x.data["data"]
+    off = x.gate.freq_mhz - FGE - jump_mhz
+    assert d["check_offset_mhz"] == pytest.approx(off, abs=5 * d["check_offset_mhz_err"])
+
+
+def test_a_parity_splitting_is_named(tmp_path, monkeypatch):
+    player = SplitPlayer(DECAY, 1.2)
+    x = tune(player.dev, start_gate(10), tmp_path, monkeypatch, player=player)
+    assert x.status == "failed" and "charge parity" in x.reason
+
+
+@pytest.mark.parametrize("relax", [5.5, 3.0, 1.5])
+def test_a_short_relax_delay_is_seen_in_the_shots(relax, tmp_path, monkeypatch):
+    dev = Transmon(**DECAY)
+    x = tune(dev, start_gate(10, 0.3), tmp_path, monkeypatch, player=ChainPlayer(dev, relax))
+    d = x.data["data"]
+    # a short delay also spoils the readout calibration, so much is read as even more
+    left, err = np.exp(-relax), 4 * d["left_over_err"]
+    assert 0.9 * left - err < d["left_over"] < (1.2 if relax > 2 else 2) * left + err
+    if relax < 2:
+        assert x.status == "failed" and "no verdict" in x.reason and x.gate == x.start
+    else:
+        assert x.status == "tuned", x.reason
+        assert ("relax_delay is only" in x.reason) == (relax < 5)
+
+
 @pytest.mark.parametrize(
     "device, start",
     [
@@ -416,9 +489,13 @@ TUNE_PARAMS = {"gate_cycles": 10, "idle_cycles": 0, "anharm_mhz": None, "ef": No
 
 
 def test_ef_calibration_through_the_compiled_program(tmp_path):
-    dev = Transmon(anharm=-188.0, t1_us=40, tphi_us=60, p_th=0.02, reset=True)
+    """The given qubit frequency is 1.5 MHz too low; the anharmonicity must not take that over."""
+    dev = Transmon(f_ge=FGE + 1.5, anharm=-188.0, t1_us=40, tphi_us=60, p_th=0.02, reset=True)
     r = runs.run_ef_calibration(context(dev, tmp_path), EF_PARAMS)
     assert r["anharm_mhz"] == pytest.approx(-188.0, abs=0.5)
+    with h5py.File(next(tmp_path.rglob("*.h5"))) as f:
+        assert f["f01_mhz"][()] == pytest.approx(FGE + 1.5, abs=4 * f["f01_mhz_err"][()] + 0.02)
+        assert f["anharm_mhz_err"][()] > f["f01_mhz_err"][()] > 0
     p = FastPlayer(dev).populations([(start_gate(10), ["X", "X", "EF"])], Gate(**r["ef"]))
     assert p[0, 2] > 0.93
     saved = json.loads(open(r["file"], encoding="utf-8").read())
@@ -430,6 +507,16 @@ def test_ef_calibration_says_when_there_is_no_line(tmp_path, monkeypatch):
     monkeypatch.setattr(gt, "play_sequences", FastPlayer(dev).play)
     r = runs.run_ef_calibration(context(dev, tmp_path), EF_PARAMS)
     assert r["ef"] is None and np.isnan(r["anharm_mhz"])
+
+
+def test_an_anharmonicity_without_a_measured_f01_has_no_error(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(gt, "play_sequences", FastPlayer(Transmon(anharm=-190.0, **DECAY)).play)
+    monkeypatch.setattr(gt.EFCalibration, "_f01", lambda self: (np.nan, np.nan))
+    r = runs.run_ef_calibration(context(Transmon(), tmp_path), EF_PARAMS)
+    assert r["anharm_mhz"] == pytest.approx(-190.0, abs=1)
+    assert "against the given f01" in capsys.readouterr().out
+    with h5py.File(next(tmp_path.rglob("*.h5"))) as f:
+        assert np.isnan(f["anharm_mhz_err"][()])
 
 
 def test_run_hands_over_gates_that_benchmarking_loads(tmp_path, monkeypatch):

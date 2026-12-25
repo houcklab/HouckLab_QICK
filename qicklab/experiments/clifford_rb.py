@@ -7,6 +7,7 @@ import numpy as np
 
 from qicklab.analysis.clifford_rb import (
     GATES_PER_CLIFFORD,
+    SHORT,
     Circuits,
     analyze_record,
     calibrate_readout,
@@ -46,12 +47,14 @@ class CliffordRB(ExperimentClass):
         longest = max_gates(self.soccfg, gate, calibration, ef)
         # the pulse count of a random circuit scatters by 0.82 per Clifford: 5 sigma of room
         longest = int((longest - 5 * np.sqrt(longest / GATES_PER_CLIFFORD)) / GATES_PER_CLIFFORD)
-        lengths = cfg["rb_lengths"]
+        lengths = purity_lengths = cfg["rb_lengths"]
         if lengths is None:
             limit = coherence_limit(slot_us, cfg["t1_guess_us"], cfg["t2_guess_us"])
-            lengths = choose_lengths(1.5 * limit, longest)
-        lengths = np.asarray(lengths, dtype=int)
-        purity_lengths = np.unique(np.maximum(1, lengths // 2)) if cfg["purity_circuits"] else ()
+            lengths = choose_lengths(1.5 * limit, longest, short=SHORT)
+            purity_lengths = choose_lengths(1.5 * limit, longest)
+        purity_lengths = np.unique(np.maximum(1, np.asarray(purity_lengths, dtype=int) // 2))
+        if not cfg["purity_circuits"]:
+            purity_lengths = ()
         circuits = circuit_set(
             lengths,
             cfg["rb_circuits"],
@@ -83,6 +86,7 @@ class CliffordRB(ExperimentClass):
                 "iq_circuits": np.array(iq[n_cal + n_coh :]),
                 "idle_us": t_us,
                 "slot_us": slot_us,
+                "relax_us": cfg["relax_delay"],
                 "sequence": np.array([encode_sequence(names) for names in circuits.names]),
                 "cliffords": circuits.m,
                 "target": circuits.target,
@@ -106,7 +110,9 @@ class CliffordRB(ExperimentClass):
             "iq_minus": d["iq_coherence"][2 * n + 1 :],
         }
         circuits = Circuits(None, d["cliffords"], d["target"], d["tomography_axis"], d["circuit"])
-        out = analyze_record(d["iq_circuits"], circuits, readout, float(d["slot_us"]), coherence)
+        out = analyze_record(
+            d["iq_circuits"], circuits, readout, float(d["slot_us"]), coherence, d.get("relax_us")
+        )
         out.update(assignment=readout.assign, reads_two=readout.reads_two)
         return out
 
@@ -144,15 +150,22 @@ def report(fit, gate, slot_us):
         if np.isfinite(fit.get(f"{name}_per_gate", np.nan)):
             value, err = fit[f"{name}_per_gate"], fit[f"{name}_per_gate_err"]
             text = f"  {name:10s} {value:9.2e} +- {err:.1e} per gate"
-            if name == "leakage" and value < 2 * err:
+            if name == "leakage":
                 text += f" (below {fit['leakage_per_gate_upper95']:.1e} at 95 %)"
+            if name == "error" and np.isfinite(fit.get("error_per_gate_high", np.nan)):
+                text += (f" ({fit['error_per_gate_low']:.2e} to {fit['error_per_gate_high']:.2e}, "
+                         "depending on how |2> is read)")  # fmt: skip
             lines.append(text)
+    if fit.get("conditional"):
+        lines.append(f"  {fit['conditional']}")
     if fit.get("coherence_ok"):
         lines.append(
             f"  limit      {fit['coherence_limit_per_gate']:9.2e} +- "
             f"{fit['coherence_limit_per_gate_err']:.1e} from T1 = {fit['t1_us']:.3g} us, "
-            f"T2E = {fit['t2e_us']:.3g} us"
+            f"T2E = {fit['t2e_us']:.3g} us,"
         )
+        lines.append(f"             without heating to |2>: {fit['heating_per_percent']:.1e} more, all "
+                     "leakage, for each 1 % of thermal population")  # fmt: skip
     return "\n".join([*lines, f"  {fit['notes']}"])
 
 

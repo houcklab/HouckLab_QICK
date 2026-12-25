@@ -215,7 +215,10 @@ def fit_trains(trains, d, err, scan=None, max_chi2=4.0):
     elif margin < 9:
         reason = "two rotation angles fit the short trains equally well"
     elif chi2 > max_chi2:
-        reason = f"the trains are not rotations of a two-level system (chi2 {chi2:.1f})"
+        reason = (
+            f"the trains are not rotations of a two-level system (chi2 {chi2:.1f}): the frequency moves "
+            "or is split in two (charge parity), or the pulses leak strongly"
+        )
     return {"eps": eps, "eps_err": e[:n], "zeta": zeta, "zeta_err": e[n : 2 * n], "phi": float(phi),
             "phi_err": float(e[2 * n]), "scale": float(scale), "chi2": float(chi2),
             "margin": float(margin), "ok": not reason, "reason": reason}  # fmt: skip

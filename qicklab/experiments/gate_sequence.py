@@ -398,12 +398,13 @@ def play_sequences(
 
     `shots` per sequence are split over `passes` passes through all programs, in a new random
     order each time, so that a drift hits every sequence alike. A sequence listed in `every` is in
-    every program and gets shots * (number of programs). info: programs, their words, passes.
+    every program and gets shots * (number of programs). info: programs, their words, passes, and
+    `played`, the order of play: shots, number of sequences, their indices, for one run after the other.
     """
     rng = np.random.default_rng(seed)
     programs = pack_sequences(soccfg, cfg["qubit_ch"], sequences, ef, rng, every)
     n = [shots // passes + (p < shots % passes) for p in range(passes)]
-    out, words = [[] for _ in sequences], {}
+    out, words, played = [[] for _ in sequences], {}, []
     for n_shots in n:
         if not n_shots:
             continue
@@ -419,5 +420,7 @@ def play_sequences(
             for i, z in zip(programs[k], iq, strict=True):
                 out[i].append(z)
             words[int(k)] = sum(sequence_cost(*sequences[i], ef)[0] for i in programs[k])
-    info = {"programs": programs, "words": [words[k] for k in sorted(words)], "passes": passes}
+            played += [n_shots, len(programs[k]), *programs[k]]
+    info = {"programs": programs, "words": [words[k] for k in sorted(words)], "passes": passes,
+            "played": np.array(played)}  # fmt: skip
     return [np.concatenate(z) for z in out], info

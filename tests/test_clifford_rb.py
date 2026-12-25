@@ -13,6 +13,7 @@ import pytest
 
 from qicklab.analysis import clifford_rb as rb
 from qicklab.core.context import Context
+from qicklab.experiments import clifford_rb as crb
 from qicklab.experiments.clifford_rb import CliffordRB
 from qicklab.experiments.gate_sequence import Gate, GateSequenceProgram
 from qicklab.runs.clifford_rb import rb_gates, run_clifford_rb
@@ -20,6 +21,7 @@ from tests.sim import transmon as sim
 from tests.sim.device import SimSoc
 from tests.sim.transmon import Transmon, gate_errors
 from tests.test_gate_sequence import base_cfg, make_gate
+from tests.test_gate_tuneup import FastPlayer, SplitPlayer
 
 SLOT_US = 10 / 430.08
 STEP = dict(
@@ -94,6 +96,14 @@ def test_a_hidden_level_two_is_noticed():
     assert p == pytest.approx([0.3, 0.7], abs=0.02)
 
 
+def test_a_level_two_that_reads_like_zero_is_noticed():
+    """Half of its shots go to the center of 2 by chance, and those of 1 never do."""
+    rng = np.random.default_rng(0)
+    for _ in range(10):
+        r = rb.calibrate_readout(*(shots_of(p, (-1, 1, -1), 1000, rng) for p in np.eye(3)))
+        assert not r.reads_two and "not told from |0>" in r.note
+
+
 # --- errors of the estimates -----------------------------------------------------------------
 
 
@@ -105,7 +115,8 @@ def test_leakage_that_scatters_like_speckle_is_not_read_low():
         y = rb.leakage_model(m, 1e-3, 1.1e-3, 0.0) * rng.exponential(size=(10, 6))
         y = y + rng.normal(0, 0.005, y.shape)
         mean, shot, seen = y.mean(0), np.full(6, 0.005**2 / 10), y.var(0, ddof=1) / 10
-        found.append(rb.fit_leakage(m, mean, rb._outside_errors(m, mean, shot, seen, decay), decay))
+        se = rb._outside_errors(m, mean, shot, seen, decay, 10)
+        found.append(rb.fit_leakage(m, mean, se, decay))
         naive.append(rb.fit_leakage(m, mean, np.sqrt(np.maximum(shot, seen)), decay))
     assert np.mean([f["L1"] for f in found]) == pytest.approx(1e-3, rel=0.05)
     assert np.mean([f["L1"] for f in naive]) < 0.9e-3
@@ -132,7 +143,7 @@ class SlotPlayer:
         ops.append(np.eye(device.n**2))
         self.pairs = np.array([[b @ a for b in ops] for a in ops]).reshape(-1, *ops[0].shape)
         self.code = {n: i for i, n in enumerate(names)}
-        self.device, self.slot = device, slot
+        self.device, self.slot, self.idle = device, slot, None
 
     def populations(self, circuits):
         n = max(map(len, circuits)) + 1
@@ -145,15 +156,25 @@ class SlotPlayer:
             v = self.pairs[pair] @ v
         return v[:, :: self.device.n + 1, 0].real
 
-    def record(self, lengths, seed, shots=300):
+    def record(self, lengths, seed, shots=300, prepared=3, purity=8, t1_us=None):
         rng = np.random.default_rng(seed)
         clouds, noise = self.device.clouds, self.device.noise
-        cal = [shots_of(p, clouds, 5000, rng, noise) for p in np.eye(3)]
-        c = rb.circuit_set(lengths, 20, np.maximum(1, lengths // 2), 8, seed, paired=True)
-        p = np.clip(self.populations(c.names), 0, 1)
-        p = np.c_[p[:, :2], p[:, 2:].sum(1)]
-        iq = np.array([shots_of(q / q.sum(), clouds, shots, rng, noise) for q in p])
-        return rb.analyze_record(iq, c, rb.calibrate_readout(*cal), self.slot)
+        cal = [shots_of(p, clouds, 5000, rng, noise) for p in np.eye(3)[:prepared]]
+        c = rb.circuit_set(lengths, 20, np.maximum(1, lengths // 2), purity, seed, paired=True)
+
+        def play(p):
+            p = np.clip(np.c_[p[:, :2], p[:, 2:].sum(1)], 0, 1)
+            return np.array([shots_of(q / q.sum(), clouds, shots, rng, noise) for q in p])
+
+        idle = None
+        if t1_us:
+            t, sequences = crb.coherence_sequences(None, self.slot, t1_us)
+            if self.idle is None:
+                self.idle = self.populations([names for _, names in sequences])
+            iq = np.split(play(self.idle), [len(t) + 1, 2 * len(t) + 1])
+            idle = dict(zip(("t_us", "iq_t1", "iq_plus", "iq_minus"), (t, *iq), strict=True))
+        iq = play(self.populations(c.names))
+        return rb.analyze_record(iq, c, rb.calibrate_readout(*cal), self.slot, idle)
 
 
 def test_quoted_errors_are_the_scatter_of_the_estimates():
@@ -167,6 +188,41 @@ def test_quoted_errors_are_the_scatter_of_the_estimates():
         pull = [(f[f"{name}_per_gate"] - truth[key]) / f[f"{name}_per_gate_err"] for f in fits]
         assert 0.5 < np.std(pull, ddof=1) < 1.45, name  # 24 values: 1 +- 0.15, larger with tails
         assert abs(np.mean(pull)) < 0.7, name
+
+
+def test_the_leakage_limit_holds_for_strong_leakage():
+    """9.3 ns without a derivative part: leakage adds with random phases, so that a few circuits hold
+    most of it and the usual set of ten pairs per length misses them."""
+    dev, gate = Transmon(t1_us=10.0, tphi_us=20.0, noise=0.35), make_gate(4, vz_deg=11.0)
+    errors = gate_errors(dev, base_cfg(), gate, rb.CLIFFORDS)
+    truth = np.mean([e["leakage"] for e in errors]) / rb.GATES_PER_CLIFFORD
+    player, m = SlotPlayer(dev, gate), np.array([1, 50, 120, 240, 360, 480])
+    fits = [player.record(m, seed, purity=0, t1_us=10.0) for seed in range(40)]
+    below = np.mean([f["leakage_per_gate_upper95"] < truth for f in fits])
+    pull = [(f["leakage_per_gate"] - truth) / f["leakage_per_gate_err"] for f in fits]
+    print(
+        f"leakage {truth:.2e}, limit below it: {below}, pull {np.mean(pull):.2f} {np.std(pull):.2f}"
+    )
+    assert below < 0.2  # 95 % limit: 2 of 40 on average
+
+
+@pytest.mark.parametrize("two", [1.0, 2.0j, -1.0])
+def test_without_a_reference_for_level_two_there_is_no_leakage_limit(two):
+    """|2> may read as 1, half and half, or as 0: the total is a range that holds the true one."""
+    dev, gate = Transmon(t1_us=10.0, tphi_us=60.0, noise=0.35, clouds=(-1, 1, two)), make_gate(5, vz_deg=9.5)  # fmt: skip
+    errors = gate_errors(dev, base_cfg(), gate, rb.CLIFFORDS)
+    truth = {k: np.mean([e[k] for e in errors]) / rb.GATES_PER_CLIFFORD for k in errors[0]}
+    assert truth["leakage"] > 3e-4
+    fit = SlotPlayer(dev, gate).record(np.array([1, 50, 130, 260, 390, 520]), 0, prepared=2)
+    assert fit["rb_ok"] and not fit["leakage_ok"]
+    assert np.isnan(fit["leakage_per_gate"]) and np.isnan(fit["leakage_per_gate_upper95"])
+    err = fit["error_per_gate_err"]
+    assert (
+        fit["error_per_gate_low"] - 3 * err < truth["total"] < fit["error_per_gate_high"] + 3 * err
+    )
+    text = crb.report(fit, asdict(gate), gate.slot_cycles / 430.08)
+    assert fit["conditional"] and fit["conditional"] in text and "depending on how" in text
+    assert "leakage  " not in text
 
 
 # --- whole runs ------------------------------------------------------------------------------
@@ -238,6 +294,62 @@ def test_leakage_of_a_short_pulse(tmp_path, hidden):
     assert fit["leakage_per_gate"] > (2 if hidden else 4) * fit["leakage_per_gate_err"]
     near(fit, "error", truth["total"])
     assert not fit["purity_ok"] and np.isnan(fit["coherent_per_gate"])
+
+
+# whole records with every gate as one superoperator, for circuits too long for the emulator
+
+
+def quick(player, folder, monkeypatch, scale=1.0, **step):
+    """The record of a 23 ns pulse with the default lengths, `scale` times its best gain."""
+    monkeypatch.setattr(crb, "play_sequences", player.play)
+    ctx = context(player.dev, folder)
+    ctx.pi2_gain = round(ctx.pi2_gain * scale)
+    return run_clifford_rb(ctx, STEP | dict(gate_cycles=10, drag=0.5) | step)[0]["data"]
+
+
+@pytest.mark.parametrize("scale, error", [(1.05, 1.5e-3), (1.1, 5.3e-3), (1.14, 1.03e-2)])
+def test_the_default_lengths_read_a_gate_that_is_far_from_the_limit(
+    tmp_path, monkeypatch, scale, error
+):
+    """At T1 = 100 us the limit is 1.2e-4, and circuits made for it only show scatter."""
+    dev = Transmon(t1_us=100.0, tphi_us=200.0, noise=0.35)
+    fit = quick(FastPlayer(dev), tmp_path, monkeypatch, scale, t1_us=100.0, t2_us=100.0, circuits=30,
+                purity_circuits=0, relax_delay=500)  # fmt: skip
+    assert fit["rb_ok"], fit["notes"]
+    near(fit, "error", error, 3)
+    assert fit["error_per_gate"] == pytest.approx(error, rel=0.5)
+
+
+def test_lengths_that_only_show_scatter_give_no_verdict(tmp_path, monkeypatch):
+    """Sets of circuits whose scatter at long circuits looks like a slow decay, 1.3e-3 per gate."""
+    dev = Transmon(t1_us=100.0, tphi_us=200.0, noise=0.35)
+    for seed in (6, 11):
+        fit = quick(FastPlayer(dev, seed), tmp_path, monkeypatch, 1.1, circuits=30, purity_circuits=0, seed=seed,
+                    lengths=[1, 260, 649, 1299, 1948], relax_delay=500, t1_us=100.0)  # fmt: skip
+        assert not fit["rb_ok"], f"{fit['error_per_gate']:.2e} for a gate with 5.3e-3"
+
+
+def test_a_parity_splitting_is_named_as_incoherent_error(tmp_path, monkeypatch):
+    """1 MHz. The echo removes it, so the incoherent error is above the limit from T1 and echo."""
+    dev = dict(t1_us=10.0, tphi_us=20.0, noise=0.35)
+    more = dict(circuits=30, purity_circuits=10, shots=500)
+    split = quick(SplitPlayer(dev, 1.0), tmp_path, monkeypatch, **more)
+    single = quick(SplitPlayer(dev, 0.0), tmp_path, monkeypatch, **more)
+    assert "parity splitting" in split["notes"] and "better pulse" in split["notes"]
+    assert "parity splitting" not in single["notes"]
+
+
+def test_a_short_relax_delay_is_seen_and_refused(tmp_path, monkeypatch):
+    player = FastPlayer(Transmon(t1_us=10.0, tphi_us=20.0, noise=0.35, p_th=0.05))
+    long, short, none = (quick(player, tmp_path, monkeypatch, relax_delay=x) for x in (60, 32, 18))
+    assert long["rb_ok"] and "relax_delay" not in long["notes"]
+    assert short["rb_ok"] and "relax_delay is only 3." in short["notes"]
+    assert not (none["rb_ok"] or none["purity_ok"] or none["leakage_ok"] or none["coherence_ok"])
+    assert "no verdict" in none["notes"]
+    # the limit leaves out what the thermal population drives to level 2
+    errors = gate_errors(player.dev, base_cfg(), make_gate(10, drag=0.5), rb.CLIFFORDS)
+    leakage = np.mean([e["leakage"] for e in errors]) / rb.GATES_PER_CLIFFORD
+    assert 5 * long["heating_per_percent"] == pytest.approx(leakage, rel=0.15)
 
 
 # --- the record ------------------------------------------------------------------------------

@@ -76,10 +76,12 @@ an `ef` pulse, 2.
    center. The rounds stop when the last step gained less than 12 % of the error, and when `drag` could not gain more
    than that either, both with their uncertainties. Otherwise they stop after `rounds`.
 4. **check.** The start, the setting after the trains and the final one run through 16 other pairs of circuits
-   at each of 5 lengths. These circuits were not used before. Trains measure what is left of the angle and phase error.
+   at each of 5 lengths. These circuits were not used before. Trains measure what is left of the angle, phase and
+   frequency error. The check decides: if one of them, or the error per gate, is more than 3 standard errors away from
+   what the rounds before gave, the gate is "not converged".
 
 `ef_calibration` plays a pi pulse on 0-1 (two pi/2 pulses), then a pulse near the 1-2 frequency. It sweeps
-the frequency of that pulse first, then its gain.
+the frequency of that pulse first, then its gain. Trains of pi/2 pulses and idles then measure f01.
 
 ## How to run
 
@@ -99,17 +101,19 @@ PLAN = [
    and by a few MHz in frequency (tested: 10 %, 2 MHz).
 2. Run `ef_calibration`. Without it give `anharm_mhz`: only the product of `drag` and 1/`anharm_mhz` matters, so a rough
    value is good enough for the pulse. State 2 is then not prepared and there is no leakage number.
-3. Set `relax_delay` to at least 5 T1. The analysis takes every shot to start from equilibrium, and the step gives no warning
-   when the delay is shorter. The state left over from the sequence before then shifts the results, and nothing in the record
-   shows it. The simulated tests always start from equilibrium, so the size of this error is not known.
+3. Set `relax_delay` to at least 5 T1. The analysis takes every shot to start from equilibrium. The step measures from the
+   correlation of successive shots how much of the state is left (`left_over`, exp(-delay/T1)). Below 5 T1 it warns, below
+   2 T1 it stops as failed. Simulated for T1 = 30 us, 3 tune-ups each, before this test was in the step: at 3 T1 the gates
+   were within 0.3 % of the best. At 2 T1 two gates were about 1 % above the best with errors read up to 8 % too high, and one
+   tune-up failed. At 1 T1 none worked.
 4. Read the status at the end. It is saved too.
 
 | Status | Meaning | Setting returned |
 |---|---|---|
 | tuned | the last step gained little and the check agrees | the final one |
 | unchanged | neither the parameters nor the error moved by more than twice their uncertainty | the start |
-| not converged | still moving after `rounds`, or the check found an earlier setting better | the final one, or the better earlier one; the reason says which |
-| failed | no contrast, no unique angle, trains that no two-level system gives, circuits that do not return | the start, not written to the hand-over file |
+| not converged | still moving after `rounds`, or the check found an earlier setting better, a frequency, angle or phase that moved, or a larger error | the final one, or the better earlier one; the reason says which |
+| failed | no contrast, no unique angle, trains that no two-level system gives (a charge-parity splitting of about 1 MHz, a moving frequency), circuits that do not return, `relax_delay` below 2 T1 | the start, not written to the hand-over file |
 
 Each gate time gets its own tune-up from the same start. Tune at the idle time you will use: with a line tail the phase
 correction depends on it.
@@ -134,8 +138,11 @@ them: `{"gates": [...], "ef": {...}, "results": [...]}`. Each gate is a dict of 
 | `gate_freq_mhz_err`, `gate_gain_err`, `gate_drag_err`, `gate_vz_deg_err` | standard errors. Those of gain and phase include that of `drag`, which moves both |
 | `round_label`, `round_<parameter>`, `round_trains_eps`, `round_trains_zeta`, `round_error`, each with `_err` | every round: setting, angle and phase error [rad per pulse], error per gate |
 | `check_start_*`, `check_trains_*`, `check_tuned_*` | the check: `lengths`, `contrast`, `outside`, `error`, `leakage` |
+| `check_offset_mhz` with `_err` | drive frequency minus qubit frequency in the check |
+| `left_over` with `_err` | fraction of the state that survives `relax_delay` |
 | `play<i>_iq`, `play<i>_iq_state0` (1, 2) | complex IQ of every shot of round i |
 | `play<i>_sequences`, `play<i>_gate_index`, `play<i>_gates` | what was played: gates as text (I X x Y y) and the setting of each |
+| `play<i>_played` | the order of play, for each program run: shots, number of sequences, their numbers (the prepared states first) |
 | `wall_s` | board time without compiling and loading |
 
 `leakage` is a size, never negative, and there is no verdict on it: without leakage it is a number comparable to its `_err`.
@@ -145,6 +152,7 @@ The figure shows the error against the round and the decay of the three settings
 | Dataset (`EFCalibration`) | Content |
 |---|---|
 | `ef_json`, `anharm_mhz`, `anharm_mhz_err`, `ef_ok`, `ef_reason` | the 1-2 pulse and the anharmonicity |
+| `f01_mhz`, `f01_mhz_err` | the qubit frequency from trains with idles |
 | `f_mhz`, `line_iq`, `gains`, `rabi_iq` | IQ (point, state 0 / 1 / after the 1-2 pulse, shot) of both sweeps |
 
 ## Analysis
@@ -171,8 +179,9 @@ pulse the leakage is scaled by an unknown factor below 1, so the error is a slig
 number should come from `clifford_rb`.
 
 **1-2 calibration.** A Gaussian line is fitted to the complex signal against frequency, then sin^2(pi g / 2 g_pi) against
-gain. A signal below 6 standard deviations, a line at the edge of the sweep or a sweep that does not reach a pi pulse
-is reported as failed.
+gain. The anharmonicity is the line center minus f01, and its error holds both. If the trains for f01 fail, it is taken against
+the given qubit frequency, without an error, and the printout says so. A signal below 6 standard deviations, a line at the edge
+of the sweep or a sweep that does not reach a pi pulse is reported as failed.
 
 ## Precision against run time
 
@@ -198,6 +207,12 @@ and to `shots`.
 
 The other runs ended as "not converged". T1 = 300 us needs `relax_delay` = 1500 us, so three times the board time shown.
 
+The table was made before the check compared angle, phase, frequency and error with the rounds before it. The nine rows were
+repeated with the present check and a second, independent simulation, 12 tune-ups each. From top to bottom 12, 12, 12, 10, 11,
+11, 4, 12 and 12 ended as tuned. The new comparisons rejected 2 of the 108, both at T1 = 300 us and 50 shots, where the worst
+gate was 1.5 times the best: do not go below 200 shots for a gate that good. With 200 shots or more no gate was more than 5 %
+above the best. The repeat does not resolve less than that at T1 = 300 us, so the medians of the table are not checked by it.
+
 - The quoted uncertainty of the final error should be about a third larger: over 104 tune-ups the deviation in units of it had
   a standard deviation of 1.3 and a mean of -0.35. For frequency and gain this standard deviation was between 0.5 and 1.4,
   depending on the case. The uncertainty of `vz_deg` is generous.
@@ -207,7 +222,9 @@ The other runs ended as "not converged". T1 = 300 us needs `relax_delay` = 1500 
 - A start without derivative part (`drag` = 0) takes 4 to 5 rounds at 9.3 ns (323 s). 29 of 40 runs converged, and no run
   that ended as tuned was more than 20 % above the best. From `drag` = 1 it takes 2 rounds.
 
-`ef_calibration` with its defaults plays 62 points of 3 sequences, about 19 s at `shots` = 200 and `relax_delay` = 500 us.
+`ef_calibration` with its defaults plays 62 points of 3 sequences and 40 sequences for f01, about 23 s at `shots` = 200 and
+`relax_delay` = 500 us. In 3 simulated runs with the given qubit frequency 0, 1 and 2 MHz off, f01 came out within 0.01 MHz and
+f12 0.06 to 0.18 MHz too high, with errors of 0.06 to 0.18 MHz.
 One simulated run (T1 = 40 us, 100 shots, 52 points) gave the anharmonicity as -188.06 +- 0.14 MHz where -188 was true, and
 the pi gain to 0.5 %. The honesty of these two errors was not tested over many runs.
 
@@ -265,6 +282,7 @@ The best is searched on a grid of `drag`, so a tuned gate can come out slightly 
   from `drag` = 0.
 - Whether the line has a tail or reflection longer than a slot. The step tunes around it, `clifford_rb` shows what remains.
 - Drift during a tune-up. The two passes per round protect the comparison of settings, not a frequency that moves between
-  rounds. Compare `round_trains_zeta` of the rounds.
+  rounds. The check finds the latter: with a simulated jump of 0.1 MHz or more before the surface rounds or before the check,
+  or a drift of 5 kHz per program, no gate ended as tuned.
 - Heating by the long trains and circuits.
 - That state 2 gives a readout signal of its own at the readout point in use.
