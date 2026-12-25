@@ -118,7 +118,7 @@ rate, and every number of switches, is the mean of the two directions, (rate 0 t
 | `background_hz`, `background_blob_hz` (+ `_err_hz`) | steady rate, mean and out of each blob (flips by the reads included) |
 | `contrast`, `misread` | correlation of two reads extrapolated to zero distance; share of misread reads that follows from it |
 | `far_z`, `far_ratio` | the far-detuned pulse: significance, ratio to the "on" amplitude |
-| `n_skipped`, `disturbed` | reads left out after the pulse, and what was changed in them |
+| `n_skipped`, `disturbed` | reads left out after the pulse, and what was changed in them: `shift`, `distance`, `noise`, or `one blob` when only one of the two blobs shows it |
 | `shift_sigma`, `distance_ratio`, `noise_ratio` | per read after the "on" pulse: common shift of the blobs, their distance and their width relative to the steady ones |
 | `memory_across`, `memory_seen`, `memory_expected` | parity memory from before the pulse to the first read used and to the last quarter of the reads, relative to the "zero" arm; the latter as expected from the former and the fit |
 | `excess_hz`, `far_excess_hz`, `fit_excess_hz`, `t_mid_us` | excess rate per read interval and the fit, for the plot |
@@ -147,9 +147,12 @@ rate, and every number of switches, is the mean of the two directions, (rate 0 t
 4. **Reads left out.** The two blobs of every read after the pulse are compared with the steady ones:
    common shift, distance, width across the line. A read counts for the blob in which its neighbors
    lie, and the pull of real switching on the distance is taken out. Means over 1, 4 and 16 reads are
-   tested, 0.1 % false alarms per arm. The reads up to the last changed one are left out in all arms,
-   and half as many again: the end of the tail is too small for this test and still made misread
-   blobs that passed for an excess in 5 of 40 runs.
+   tested, 0.1 % false alarms per arm. The errors come from the scatter in the "zero" arm, so they hold also when one
+   blob has few reads; a blob with fewer than 10 reads at one delay does not enter there. The reads up to the last
+   changed one are left out in all arms, and half as many again. The end of the tail is too small for this test
+   and still makes misread blobs that look like an excess. The step therefore turns the measured distance and width
+   of the blobs in the reads that are kept into an additional share of misread reads, takes it out of p, and adds
+   its error. The step warns when reads were left out and an excess lies less than 2 above `z_threshold`.
 5. **Across the pulse.** The parity correlation between the last read before the pulse and the first
    read used, over that of the "zero" arm, is exp(-2 N) for N extra switches in between. This number or
    its limit is given in every run, for the "on" and the "far" pulse.
@@ -227,7 +230,9 @@ Calibration on simulated runs:
 | a = 1.2e4 per second, 1 switch, reads that flip the state in 1 % of the cases | deviations from the truth in quoted errors: standard deviation 1.14 (a) and 1.00 (amplitude) in 200 runs; called recombination in 2 |
 | recombination 17 times stronger than trapping at the start (a = 3e3, r x(0) = 5e4 per second) | recognized in 100 of 100 runs |
 | 1 switch or 0.1 switches per pulse, all during the pulse | counted right (median 0.99 and 0.10) and called significant in 40 of 40 runs; an excess after the pulse in 1 |
-| the pulse brings the blobs up to 30 % closer or widens them by 30 %, for 50 to 100 us, no switches | an excess in 8 of 250 runs, 3 % instead of 1 %; 17 to 91 of the 100 reads left out |
+| 10 and 1000 per second (the rare blob holds 1 % of the reads), 1500 shots, no pulse effect | reads left out in 0 of 400 arms; with 50 / 2000 and 200 / 200 per second, 300 to 2000 shots, in 0 of 1000 |
+| the pulse brings the blobs 10 % closer for 30 us, no switches, 2500 shots, blobs 3, 3.5, 4 sigma apart | an excess, or switches across the pulse, in 1, 2 and 1 of 100 runs each. Without the correction for the rest of the disturbance it was 27, 14 and 6 |
+| the pulse brings the blobs up to 30 % closer or widens them by 30 %, for 50 to 100 us, no switches | an excess in 2 of 160 runs (2000 shots); 32 to 84 of the 100 reads left out in the typical run. When the blobs come 30 % closer for 100 us, too few reads are left for a result in 10 of 40 runs |
 | blobs 20 to 30 % closer for 30 to 50 us on top of a = 5e3 per second, 0.5 switches | median a 5.3e3 and 4.8e3 per second, error 21 and 14 % (7 % without the disturbance); called recombination in 1 of 40 runs |
 
 A tail of the pulse that lasts as long as the recovery costs most of the reads: find out what causes it

@@ -12,7 +12,13 @@ import numpy as np
 import pytest
 from scipy.stats import norm
 
-from qicklab.analysis.parity_recovery import ARMS, _Pairs, analyze_parity_recovery
+from qicklab.analysis.parity_recovery import (
+    ARMS,
+    _Pairs,
+    analyze_parity_recovery,
+    assign_blobs,
+    disturbed_reads,
+)
 from qicklab.core import fakes
 from qicklab.core.limits import FirmwareLimitError, check_program
 from qicklab.experiments.parity_recovery import (
@@ -232,10 +238,10 @@ def test_a_level_1_population_is_not_taken_for_switching(tmp_path):
 
 
 def telegraph(seed, shots=2000, n_reads=80, steady=(200.0, 200.0), excess=(0.0, 0.0), a_hz=1e4,
-              at_once=0.0, contrast=0.0):  # fmt: skip
+              at_once=0.0, contrast=0.0, tail_us=50.0, separation=5.0):  # fmt: skip
     """Reads of a parity with rates of its own for each direction (0 to 1, 1 to 0), straight to the
     analysis. at_once: switches during the pulse; contrast: loss of blob distance right after it,
-    which decays in 50 us; both in the resonant arm only."""
+    which decays in tail_us; both in the resonant arm only."""
     rng, steady, excess = np.random.default_rng(seed), np.array(steady), np.array(excess)
     t = np.append(np.arange(-3, 0) * 5.0 - 20, 0.5 + np.arange(n_reads) * 5.0) + 2.3
     left = np.where(t > 0, np.exp(-a_hz * 1e-6 * t), 1.0)
@@ -250,8 +256,8 @@ def telegraph(seed, shots=2000, n_reads=80, steady=(200.0, 200.0), excess=(0.0, 
                 turns = turns + on * (excess * (left[k - 1] - left[k]) / a_hz + at_once * (k == 3))
                 flip = (turns / turns.sum())[parity.astype(int)] * -np.expm1(-turns.sum())
                 parity = parity ^ (rng.random(shots) < flip)
-            loss = contrast * np.exp(-t[k] / 50) if on and t[k] > 0 else 0.0
-            z[:, k] += 5.0 * (1 - loss) * (parity - 0.5)
+            loss = contrast * np.exp(-t[k] / tail_us) if on and t[k] > 0 else 0.0
+            z[:, k] += separation * (1 - loss) * (parity - 0.5)
         out[arm] = z
     return out, t
 
@@ -277,6 +283,41 @@ def test_blobs_that_come_closer_are_no_switching():
     )
     assert r["n_skipped"] > 10 and r["verdict"] in ("single", "undecided")
     assert abs(r["a_hz"] - 5e3) < 3.5 * r["a_err_hz"]
+
+
+def test_the_rest_of_a_small_disturbance_is_no_excess():
+    """Blobs 3 sigma apart that come 10 % closer for 30 us: what the search for disturbed reads leaves is
+    as large as the errors of the persistence, and passed for an excess in 27 % of the runs. A real
+    excess next to it keeps its recovery rate."""
+    small = dict(contrast=0.1, tail_us=30.0, separation=3.0)
+    runs = [
+        analyze_parity_recovery(*telegraph(300 + seed, shots=2500, n_reads=60, **small), 3)
+        for seed in range(16)
+    ]
+    assert min(r["n_skipped"] for r in runs) > 0
+    assert sum(r["detected"] for r in runs) <= 1
+    r = analyze_parity_recovery(*telegraph(8, shots=5000, excess=(8e3, 8e3), **small), 3)
+    assert r["n_skipped"] > 0 and r["verdict"] in ("single", "undecided")
+    assert abs(r["a_hz"] - 1e4) < 3.5 * r["a_err_hz"] and r["a_err_hz"] < 3e3
+
+
+def test_few_reads_in_the_rare_blob_are_no_disturbance():
+    """10 and 1000 per second: the rare blob holds 15 of 1500 reads at a time, and the scatter of 15
+    reads gives no error. 0.1 % of the arms may lose reads. The same blobs coming closer are found."""
+    for contrast, seeds in ((0.0, range(60)), (0.2, range(2))):
+        lost = []
+        for seed in seeds:
+            iq, _ = telegraph(
+                200 + seed, shots=1500, n_reads=60, steady=(10.0, 1000.0), contrast=contrast
+            )
+            labels, z, _ = assign_blobs(np.stack([iq[arm] for arm in ARMS]), iq["zero"])
+            for arm in (0, 1):
+                lost.append(disturbed_reads(z[arm, :, 2:], z[2, :, 2:], labels[arm, :, 2:],
+                                            labels[2, :, 2:])[0])  # fmt: skip
+        if contrast:
+            assert min(lost[::2]) > 10 and max(lost[1::2]) == 0
+        else:
+            assert np.count_nonzero(lost) == 0
 
 
 def test_an_excess_in_one_direction_is_not_two_recoveries():
