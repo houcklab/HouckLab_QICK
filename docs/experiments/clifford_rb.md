@@ -140,6 +140,8 @@ attenuation: the step then stops and prints how many dB are missing.
 | `leakage_per_gate_upper95` | one-sided 95 % limit, NaN without a prepared state 2 |
 | `conditional` | what the errors assume about state 2, empty if nothing |
 | `error_per_gate_low`, `error_per_gate_high` | range of the total error when it is not known how state 2 is read |
+| `contrast_fit`, `purity_fit` | r per Clifford, contrast at zero, spread of the rates (0: one exponential) |
+| `incoherent_one_rate` | incoherent error and its error from a fit without a spread. It can only read low, so the note "above the limit" is decided with it |
 | `coherence_limit_per_gate`, `t1_us`, `t2e_us`, each with `_err` | the limit and its inputs |
 | `heating_per_percent` | leakage per gate from each 1 % of thermal population, not part of the limit |
 | `relax_us`, `relax_over_t1` | `relax_delay`, and in units of the measured T1 |
@@ -156,13 +158,16 @@ divided by 53/24.
 
 1. **Readout.** Shots go to the nearest of the prepared clouds. The assignment matrix is then inverted.
 2. **Standard RB.** Circuits come in pairs with the same random Cliffords, one ending in 0 and one in 1. Half the difference of their polarizations decays as
-   B (1 - 2 r)^m without an offset. Error per Clifford = r + L1/2.
+   B (1 - 2 r)^m without an offset. Error per Clifford = r + L1/2. If the error differs from shot to shot (slow
+   detuning, a drive on one of two parity lines), the bad shots lose their contrast first and the curve flattens out. The fit then
+   takes a spread of rates, B (1 + s k m)^(-1/s) with k = -ln(1 - 2 r), when that fits better, and r is still the average error. A note
+   says so. When no spread shows, half the difference of the two fits is added to the error.
 3. **Leakage.** The population outside 0 and 1 follows L1 (1 - q^m)/(1 - q) + b q^m with q = 1 - L1 - L2. The data
    rarely fix the return rate L2, so it gets a prior: decay of state 2 at 2/T1, plus L1 for what the pulses
    bring back.
 4. **Purity.** After random circuits without recovery the three Bloch components are measured with both signs.
-   Their squares, minus the shot noise, decay as (1 - 2 r)^(2m). That is the incoherent error, after a
-   correction for leakage.
+   Their squares, minus the shot noise, decay as (1 - 2 r)^(2m), with the same spread if it fits better: with two parities
+   that turn apart the purity levels off at one half. That is the incoherent error, after a correction for leakage.
 5. **Coherent** = total - leakage - incoherent.
 6. **Limit** = (3 - exp(-t/T1) - 2 exp(-t/T2))/6 for the slot t, with the echo time as T2. It leaves out what the thermal
    population p of state 1 leaks: p t/T1 per gate. At p = 5 % the total error of a perfect gate is 9 % above the limit.
@@ -195,6 +200,10 @@ What to keep in mind:
   | slow noise, T2* = 0.7 us | 1.50e-3 | 1.43e-3 | 3e-5 | 1.16e-3 |
   | charge-parity splitting 0.5 MHz | 1.42e-3 | 1.34e-3 | 3e-5 | 1.16e-3 |
 
+- The same with other numbers, a detuning of 0.3 MHz rms at T1 = T2 = 40 us, 21 ns: 4.9e-4 is true and the median of 22 records.
+  17 of the 22 intervals of two errors hold it. A parity splitting of 1 MHz: 9.1e-4 is true, 9.4e-4 +- 1.0e-4 was read, 9.2e-4 +- 2.4e-4 of it incoherent.
+- The error per gate is a third larger than the infidelity of one pulse if the pulse has a wrong angle or phase, because the pulses of a
+  Clifford add their errors. For decoherence the two agree.
 - RB measures the decay, which does not depend on where the frame of the gate is placed. The average infidelity of a single
   gate does. For an uncorrected tail RB gave 1.4e-3 where the infidelity of the pulse sequence was 1.5e-3. The decay calculated
   from the simulated gates is 1.4e-3 too.
@@ -214,6 +223,8 @@ error was within 1 % of the true one in every row. Board time without compiling 
 | 1e-5 | 1160 us | 500 | 2.0 % | 5 % | 6e-8 | 3 % | 47 min |
 | 1e-5 | 1160 us | 2000 | 1.1 % | 2.3 % | 2e-8 | 2 % | 3.1 h |
 
+- The errors in the table are those of a fit with one rate. With the allowance for a spread of rates (Analysis, item 2) the quoted error of
+  a plain decay is a sixth larger for the total and a quarter larger for the incoherent part.
 - About 40 % of the time goes to the prepared states 0, 1 and 2, which every program plays again. The purity circuits take 30 %:
   `purity_circuits=0` leaves them out.
 - **1e-4 +- 10 %** needs well under a minute of shots. The scatter between circuits decides if the error is

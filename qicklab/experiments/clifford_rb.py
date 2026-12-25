@@ -15,6 +15,7 @@ from qicklab.analysis.clifford_rb import (
     choose_lengths,
     circuit_set,
     coherence_limit,
+    decay_model,
     leakage_model,
     left_over,
 )
@@ -204,8 +205,7 @@ def _plot(axes, fit):
     fine = np.linspace(0, x.max(), 200)
     axes[0].errorbar(x, fit["contrast"], fit["contrast_err"], fmt="o", ms=4)
     if "contrast_fit" in fit:
-        r, B = fit["contrast_fit"]
-        axes[0].plot(fine, B * (1 - 2 * r) ** fine, "k-", lw=1)
+        axes[0].plot(fine, decay_model(fine, *fit["contrast_fit"]), "k-", lw=1)
     axes[0].set(xlabel="Cliffords", ylabel="Contrast", title=_title(fit, "error"))
     axes[1].errorbar(x, fit["outside"], fit["outside_err"], fmt="o", ms=4)
     if "leakage_fit" in fit:
@@ -213,9 +213,8 @@ def _plot(axes, fit):
     axes[1].set(xlabel="Cliffords", ylabel="Population outside 0, 1", title=_title(fit, "leakage"))
     if "purity" in fit:
         axes[2].errorbar(fit["purity_lengths"], fit["purity"], fit["purity_err"], fmt="o", ms=4)
-        r, B = fit["purity_fit"]
         fine = np.linspace(0, fit["purity_lengths"].max(), 200)
-        axes[2].plot(fine, B * (1 - 2 * r) ** (2 * fine), "k-", lw=1)
+        axes[2].plot(fine, decay_model(2 * fine, *fit["purity_fit"]), "k-", lw=1)
     axes[2].set(xlabel="Cliffords", ylabel="Purity", title=_title(fit, "incoherent"))
 
 

@@ -290,13 +290,44 @@ def _slope_guess(x, y):
     return float(np.clip(-np.log(max(y[k] / y[0], 0.02)) / (x[k] - x[0]), 1e-7, 0.5))
 
 
+def decay_model(m, r, B, spread=0.0):
+    """B (1 - 2 r)^m, or its average over shots whose decay rates differ.
+
+    spread: variance of the rate over the square of its mean, for a gamma distribution. A detuning that is
+    normal from shot to shot has 2. r is the average error whatever the spread: the slope at m = 0."""
+    if spread < 1e-6:
+        return B * np.abs(1 - 2 * r) ** m
+    return B * np.maximum(1 - spread * np.log1p(-2 * min(r, 0.49)) * m, 1e-9) ** (-1 / spread)
+
+
+SPREAD_GAIN = 2.0  # chi2 that a spread of rates has to gain (Akaike)
+
+
+def _fit_decay_model(m, y, se, r0, B_max):
+    """decay_model with and without a spread: the plain one unless the other fits better, and then half the
+    difference is added to its error, because a spread that does not show yet makes it read low.
+    Returns (r, B, spread, error of r, chi2 per degree of freedom), and (r, error) of the plain fit."""
+    p, cov, chi2 = _fit(lambda x, r, B: decay_model(x, r, B), m, y, se, [r0, y[0]],
+                        [-0.1, 0], [0.49, B_max])  # fmt: skip
+    plain = p[0], np.sqrt(cov[0, 0])
+    best = (*p, 0.0, plain[1], chi2)
+    if len(m) > 3 and p[0] > 0:
+        try:
+            q, cov, bent = _fit(decay_model, m, y, se, [1.3 * p[0], p[1], 1.0],
+                                [0, 0, 0], [0.49, B_max, 20.0])  # fmt: skip
+        except (RuntimeError, ValueError):
+            return best, plain
+        if chi2 * (len(m) - 2) - bent * (len(m) - 3) > SPREAD_GAIN:
+            return (*q, np.sqrt(cov[0, 0]), bent), plain
+        best = (*p, 0.0, np.hypot(plain[1], (q[0] - p[0]) / 2), chi2)
+    return best, plain
+
+
 def fit_contrast(m, z, se):
-    """z = B (1 - 2 r)^m. Returns dict(r, r_err, B, chi2), r per Clifford without leakage."""
-    p, cov, chi2 = _fit(
-        lambda x, r, B: B * np.abs(1 - 2 * r) ** x, m, z, se, [_slope_guess(m, z) / 2, z[0]],
-        [-0.1, 0], [0.5, 1.5],
-    )  # fmt: skip
-    return {"r": p[0], "r_err": np.sqrt(cov[0, 0]), "B": p[1], "chi2": chi2}
+    """Decay of the contrast, see decay_model. Returns dict(r, r_err, B, spread, chi2), r per Clifford
+    without leakage."""
+    (r, B, spread, r_err, chi2), _ = _fit_decay_model(m, z, se, _slope_guess(m, z) / 2, 1.5)
+    return {"r": r, "r_err": r_err, "B": B, "spread": spread, "chi2": chi2}
 
 
 def leakage_model(m, l1, l2, b):
@@ -367,25 +398,25 @@ def fit_purity(m, purity, purity_norm, se, se_norm, leak):
     Population that leaves {0, 1} shrinks the Bloch vector too. When it comes back without phase
     (heating) that loss, L1 / 2, is subtracted; when a pulse brings it back in phase, the purity
     divided by the squared population of {0, 1} is what does not decay. The two are weighted with
-    the share `returned` of the leakage fit (gates1q.protocols.fit_purity).
+    the share `returned` of the leakage fit (gates1q.protocols.fit_purity). The purity of a mixture of
+    two parities that turn apart levels off at one half, so the decay may have a spread (decay_model).
     """
 
     def shrink(y, s):
         k = y > 0.05 * y[0]
-        p, cov, chi2 = _fit(
-            lambda x, r, B: B * np.abs(1 - 2 * r) ** (2 * x), m[k], y[k], s[k],
-            [_slope_guess(m[k], y[k]) / 4, y[0]], [-0.1, 0], [0.5, 2],
-        )  # fmt: skip
-        return p[0], np.sqrt(cov[0, 0]), chi2, p[1]
+        return _fit_decay_model(2 * m[k], y[k], s[k], _slope_guess(m[k], y[k]) / 4, 2)
 
-    a, a_err, chi2, B = shrink(purity, se)
+    (a, B, spread, a_err, chi2), plain = shrink(purity, se)
+    curve = (a, B, spread)
     if leak is None:
-        return {"r": a, "r_err": a_err, "curve": (a, B), "chi2": chi2}
-    b, b_err, chi2_b, _ = shrink(purity_norm, se_norm)
-    curve = (a, B)
+        return {"r": a, "r_err": a_err, "curve": curve, "chi2": chi2, "one_rate": plain}
+    (b, _, _, b_err, chi2_b), plain_b = shrink(purity_norm, se_norm)
     a, c, dc = a - leak["L1"] / 2, leak["returned"], leak["returned_err"]
     err = np.hypot((1 - c) * a_err + c * b_err, dc * (b - a))
-    return {"r": (1 - c) * a + c * b, "r_err": err, "curve": curve, "chi2": max(chi2, chi2_b)}
+    one_rate = [(1 - c) * x + c * y for x, y in zip(plain, plain_b, strict=True)]
+    one_rate[0] -= (1 - c) * leak["L1"] / 2
+    return {"r": (1 - c) * a + c * b, "r_err": err, "curve": curve, "chi2": max(chi2, chi2_b),
+            "one_rate": one_rate}  # fmt: skip
 
 
 def fit_decay(t, y, se):
@@ -542,7 +573,7 @@ def analyze_record(
         # set of circuits that leaks more loses more contrast too: 1 / 2 for that, not 1 / 4
         r, r_err = rb["r"] + l1 / 2, np.hypot(rb["r_err"], l1_err / 2**0.5)
         out.update(error_per_clifford=r, error_per_clifford_err=r_err, error_per_gate=r / n_gates,
-                   error_per_gate_err=r_err / n_gates, contrast_fit=np.array([rb["r"], rb["B"]]),
+                   error_per_gate_err=r_err / n_gates, contrast_fit=np.array([rb["r"], rb["B"], rb["spread"]]),
                    contrast_chi2=rb["chi2"], rb_ok=bool(rb["r_err"] < 0.5 * rb["r"]))  # fmt: skip
         if not two_known:
             # leakage takes half of itself out of the contrast, so r holds at least L1 / 2; reading
@@ -552,6 +583,11 @@ def analyze_record(
                        error_per_gate_high=max(low, 2 * rb["r"]) / n_gates)  # fmt: skip
         if not out["rb_ok"]:
             out["notes"].append("the decay is not resolved: use longer circuits or more shots")
+        elif rb["spread"] > 0:
+            out["notes"].append(
+                "the contrast flattens out: the error seems to differ from shot to shot (slow detuning, "
+                "a drive on one of two parity lines); the total is its average over the shots"
+            )
         if np.sum(z[1:] > 2 * z_err[1:]) < min(2, len(z) - 1):
             # what is left at long circuits is scatter, and a fit takes it for a slow decay
             out["rb_ok"] = False
@@ -607,10 +643,13 @@ def _check_relax_delay(out, relax_us, left, left_err):
 
 def _compare_with_coherence(out, slot_us):
     """What T1 and the echo say about the budget: incoherent error above their limit, and heating."""
+    # a fit with one rate can only read low, so what it has above the limit is real
+    least, least_err = out.get("incoherent_one_rate", (np.nan, np.nan))
     excess = out["incoherent_per_gate"] - out["coherence_limit_per_gate"]
-    err = np.hypot(out["incoherent_per_gate_err"], out["coherence_limit_per_gate_err"])
+    err = np.hypot(least_err, out["coherence_limit_per_gate_err"])
     # a pulse that is far off also spoils the echo, so nothing is said about it
-    if out["coherent_per_gate"] < out["incoherent_per_gate"] and excess > 3 * err:
+    seen = least - out["coherence_limit_per_gate"] > 3 * err
+    if out["coherent_per_gate"] < out["incoherent_per_gate"] and seen:
         out["notes"].append(
             f"incoherent error {excess:.1e} above the limit from T1 and echo: slow frequency noise that the "
             "echo removes, a parity splitting or heating. A better pulse does not remove these"
@@ -660,7 +699,8 @@ def _analyze_purity(sig, circuits, leak, out):
     n = GATES_PER_CLIFFORD
     out.update(purity_lengths=lengths, purity=y, purity_err=se, purity_chi2=fit["chi2"],
                purity_fit=np.array(fit["curve"]), incoherent_per_gate=fit["r"] / n,
-               incoherent_per_gate_err=fit["r_err"] / n, purity_ok=True)  # fmt: skip
+               incoherent_per_gate_err=fit["r_err"] / n, purity_ok=True,
+               incoherent_one_rate=np.array(fit["one_rate"]) / n)  # fmt: skip
     if not (y[0] > 0.1 and fit["r_err"] < 0.5 * abs(fit["r"])):
         out["purity_ok"] = False
         out["notes"].append("the purity decay is not resolved")

@@ -191,6 +191,29 @@ def test_quoted_errors_are_the_scatter_of_the_estimates():
         assert abs(np.mean(pull)) < 0.7, name
 
 
+def test_a_rate_that_differs_between_shots_is_averaged():
+    """The slope at zero is the average error. Half of the shots with 1e-3 and half with 4e-3, or a detuning that is
+    normal from shot to shot: one exponential reads up to 40 % low. One rate: the plain fit, and its error."""
+    rng, m, se = np.random.default_rng(4), np.array([1, 5, 15, 60, 150, 300, 450, 600.0]), 0.004
+    two = (rb.decay_model(m, 1e-3, 1.0) + rb.decay_model(m, 4e-3, 1.0)) / 2
+    x, w = np.polynomial.hermite_e.hermegauss(21)
+    normal = (w / w.sum()) @ [rb.decay_model(m, 2.5e-3 * a**2, 1.0) for a in x]
+    assert rb.decay_model(m, 2.5e-3, 1.0, 2.0) == pytest.approx(normal, abs=0.01)
+    for truth, spread in ((two, True), (normal, True), (rb.decay_model(m, 2.5e-3, 1.0), False)):
+        fits = [
+            rb.fit_contrast(m, truth + se * rng.normal(size=8), np.full(8, se)) for _ in range(60)
+        ]
+        r, err = np.array([(f["r"], f["r_err"]) for f in fits]).T
+        plain = rb._fit_decay_model(m, truth, np.full(8, se), 2e-3, 1.5)[1][0]
+        inside = np.mean(np.abs(r - 2.5e-3) < 2 * err)
+        print(
+            f"r {r.mean():.2e} +- {np.median(err):.1e}, inside 2 errors {inside:.2f}; one rate {plain:.2e}"
+        )
+        assert r.mean() == pytest.approx(2.5e-3, rel=0.12) and inside > 0.8
+        assert (np.mean([f["spread"] > 0 for f in fits]) > 0.9) == spread
+        assert (plain < 0.9 * 2.5e-3) == spread
+
+
 def test_the_leakage_limit_holds_for_strong_leakage():
     """9.3 ns without a derivative part: leakage adds with random phases, so that a few circuits hold
     most of it and the usual set of ten pairs per length misses them."""
@@ -337,6 +360,7 @@ def test_a_parity_splitting_is_named_as_incoherent_error(tmp_path, monkeypatch):
     split = quick(SplitPlayer(dev, 1.0), tmp_path, monkeypatch, **more)
     single = quick(SplitPlayer(dev, 0.0), tmp_path, monkeypatch, **more)
     assert "parity splitting" in split["notes"] and "better pulse" in split["notes"]
+    assert abs(split["coherent_per_gate"]) < 3 * split["coherent_per_gate_err"]
     assert "parity splitting" not in single["notes"]
 
 
