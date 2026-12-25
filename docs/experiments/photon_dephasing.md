@@ -27,8 +27,8 @@ number, all with the qubit as the meter (`PhotonDephasing` in
 **Decision it serves.** A short echo time can come from thermal photons in the readout mode. The
 photon number that explains a given dephasing rate depends on 2chi, so an echo alone cannot say
 whether the photon number or the coupling is the thing to change. In the coherence study (next-qubit,
-commit 191a964, section 5) the photon step of the [noise spectrum](noise_spectrum.md) comes first, as the geometric
-mean of about eight qubits. Above 180 per s, a 2chi below 0.17 MHz asks for fewer photons in the mode, one above it for a weaker coupler. On a chip with a pending
+commit 321f0eb, section 5) 2chi is measured first: it sets the weaker coupler of the next mask (0.6 of the present coupling for 0.10 MHz, 0.45 for 0.30 MHz). With the photon
+step of the [noise spectrum](noise_spectrum.md) it gives the thermal photon number; above 7e-4 the wiring is changed. On a chip with a pending
 blind comparison, run this step only after the comparison is registered or done.
 
 **Run [chi_shift](chi_shift.md) first.** It measures the mode directly, with the qubit in 0 and in
@@ -141,7 +141,8 @@ frequency, which takes up T1, the residual dephasing and pulse errors.
 
 - One tone frequency fixes one combination of kappa and chi, and the power times another. The fit
   therefore holds kappa and the center at the given values; 2chi is then only as good as they are.
-- At the center the ratio (kappa^2/4 - chi^2) / (kappa chi) depends on 2chi/kappa only.
+- At the center the ratio (kappa^2/4 - chi^2) / (kappa chi) depends on 2chi/kappa only, and 2chi and -kappa^2/2chi give the same one. Only the transients differ. When both fit
+  alike the step gives no number: 12 of 40 simulated runs with one frequency and 4000 shots, and the other 28 were right. Three frequencies do not have this problem.
 - Three frequencies fix the parabola in D: its curvature is 1/(kappa chi), its offset gives
   kappa^2/4 - chi^2, its minimum the center. All four parameters are then free.
 - Far from the center (D much larger than kappa) the shift tends to 2chi n and the dephasing
@@ -152,7 +153,7 @@ frequency, which takes up T1, the residual dephasing and pulse errors.
   its square root.
 - **A line that is weaker at both outer tones makes 2chi too small, and chi^2 stays good**, because
   the free kappa takes up the difference. The step therefore warns when the fitted kappa is off the
-  given one by more than 3 sigma and 10 %. Check this before 2chi is held against 0.17 MHz.
+  given one by more than 3 sigma and 10 %. Check this before 2chi is used for the coupler.
 
 | Amplitude at both outer tones | 2chi 0.15 / 0.19 MHz at kappa 0.21 | the same at kappa 0.42 | Fitted kappa for 0.21 / 0.42 |
 |---|---|---|---|

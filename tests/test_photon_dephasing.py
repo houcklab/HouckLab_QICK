@@ -303,12 +303,27 @@ def test_thermal_photons_and_other_white_noise_look_alike(tmp_path):
 def test_what_one_tone_frequency_cannot_give(tmp_path):
     """With one frequency kappa and the center are held; a wrong kappa then gives a wrong chi."""
     dev = DrivenMode(chi2=0.10)
-    good, _ = measure(tmp_path, dev, tone_freqs=[F_G + 0.05], tone_center=F_G + 0.05, shots=2000)
+    good, _ = measure(tmp_path, dev, tone_freqs=[F_G + 0.05], tone_center=F_G + 0.05, shots=16000)
     assert good["ok"] and not good["kappa_fitted"] and good["kappa_mhz"] == 0.2
     assert abs(good["chi2_mhz"] - 0.10) < 3 * good["chi2_mhz_err"]
-    wrong, _ = measure(tmp_path, dev, tone_freqs=[F_G + 0.05], tone_center=F_G + 0.05, shots=2000,
+    wrong, _ = measure(tmp_path, dev, tone_freqs=[F_G + 0.05], tone_center=F_G + 0.05, shots=16000,
                        kappa_mhz=0.3)  # fmt: skip
     assert wrong["chi2_mhz"] > good["chi2_mhz"] + 3 * good["chi2_mhz_err"]
+
+
+def test_one_tone_frequency_may_not_tell_the_sign_of_chi(tmp_path):
+    """At the center 2chi and -kappa^2 / 2chi give the same ratio of shift to dephasing; only the
+    transients differ. The wrong one of the two was once given without a word."""
+    refused = 0
+    for seed in range(4):
+        d, _ = measure(tmp_path / f"{seed}", DrivenMode(chi2=0.10), seed=seed, shots=600,
+                       tone_freqs=[F_G + 0.05], tone_center=F_G + 0.05)  # fmt: skip
+        if d["ok"]:
+            assert abs(d["chi2_mhz"] - 0.10) < 4 * d["chi2_mhz_err"]
+        else:
+            assert "fit alike" in d["reason"] and np.isnan(d["chi2_mhz"])
+            refused += 1
+    assert refused
 
 
 def test_no_number_without_a_signal(tmp_path):

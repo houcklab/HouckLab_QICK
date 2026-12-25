@@ -75,7 +75,8 @@ def _fit_tone(freqs, tau, gains, coh, err, center, kappa, free_kappa):
     """Joint fit of all complex coherences coh[f, g, t] with errors err (per quadrature).
 
     The echo without tone is a free complex number per (f, t), eliminated in closed form. Returns
-    (parameters [center, chi2, kappa, n_res per gain^2], covariance, chi^2, dof, model)."""
+    (parameters [center, chi2, kappa, n_res per gain^2], covariance, chi^2, dof, model, chi2 of the
+    other sign if one fits nearly as well)."""
     top2 = np.max(gains) ** 2
     f, t = freqs[:, None, None], tau[None, None, :]
 
@@ -94,15 +95,17 @@ def _fit_tone(freqs, tau, gains, coh, err, center, kappa, free_kappa):
         r = ((model(p) - coh) / err).ravel()
         return np.concatenate([r.real, r.imag])
 
-    best = None
+    found = []
     for chi2 in (-1.5, -0.5, 0.5, 1.5):
         for n_top in (0.003, 0.03, 0.3):
             p0 = [0.0, chi2, 0.0, np.log(n_top)] if free_kappa else [chi2, np.log(n_top)]
             lo, hi = ([-2, -10, -2, -20], [2, 10, 2, 5]) if free_kappa else ([-10, -20], [10, 5])
             sol = least_squares(residual, p0, bounds=(lo, hi), x_scale="jac", max_nfev=200)
-            if np.isfinite(sol.cost) and (best is None or sol.cost < best.cost):
-                best = sol
+            found += [sol] if np.isfinite(sol.cost) else []
+    best = min(found, key=lambda sol: sol.cost)
     p = best.x
+    near = [s for s in found if 2 * (s.cost - best.cost) < SEEN_SIGMA**2]
+    other = [chi2 for chi2 in (float(unpack(s.x)[1]) for s in near) if chi2 * unpack(p)[1] < 0]
     jac = best.jac
     try:
         cov = np.linalg.inv(jac.T @ jac)
@@ -115,7 +118,7 @@ def _fit_tone(freqs, tau, gains, coh, err, center, kappa, free_kappa):
     else:
         d = np.array([[0, 0], [kappa, 0], [0, 0], [0, values[3]]])
     dof = 2 * coh.size - 2 * freqs.size * tau.size - p.size
-    return values, d @ cov @ d.T, 2 * best.cost, dof, model(p)
+    return values, d @ cov @ d.T, 2 * best.cost, dof, model(p), other
 
 
 def _average(fits):
@@ -220,7 +223,7 @@ def analyze_photon_dephasing(record, center_mhz, kappa_mhz, read_freq_mhz, read_
     ratio = np.abs(coh[:, 1:] - coh[:, :1]) / np.hypot(err[:, 1:], err[:, :1])
     if not np.sum(ratio**2) > 2 * ratio.size + SEEN_SIGMA * np.sqrt(4 * ratio.size):
         return failed("the tone changes nothing: raise tone_gains (and check its frequency)")
-    p, cov, chi2, dof, model = _fit_tone(
+    p, cov, chi2, dof, model, other = _fit_tone(
         freqs, tau, gains, coh, err, center_mhz, kappa_mhz, free_kappa
     )
     out["redchi2"] = chi2 / max(dof, 1)
@@ -232,6 +235,10 @@ def analyze_photon_dephasing(record, center_mhz, kappa_mhz, read_freq_mhz, read_
         return failed(
             "chi2 and the photon number are not separated by these data: add tone frequencies, "
             "or change tone_gains so that the longest echo loses about 1/2 to 2/3"
+        )
+    if other:
+        return failed(
+            f"2chi = {p[1]:.3f} and {other[0]:.3f} MHz fit alike: play three tone frequencies (the default)"
         )
     names = ("center_mhz", "chi2_mhz", "kappa_mhz", "photons_per_gain2")
     for name, value, e in zip(names, p, p_err):
