@@ -399,7 +399,7 @@ def test_meter_log_gives_the_drift_back(tmp_path):
     slope, coef, pulls = 4e-4 / DAY, 2e-5, []
     for seed in range(12):
         path = meter_log(tmp_path / "meter.csv", np.random.default_rng(seed), slope, temp_coef=coef)
-        r = drift.analyze_log(path, unit="V")
+        r = drift.analyze_log(path, unit="V", meter_noise=2e-5)
         fit = r["fit"]
         pulls.append(
             [
@@ -410,7 +410,8 @@ def test_meter_log_gives_the_drift_back(tmp_path):
         assert len(r["t_s"]) == 26 * 60 and r["shot"] == pytest.approx(2e-5 / np.sqrt(6), rel=0.1)
         hour, day = r["changes"]
         assert (hour["after_s"], day["after_s"]) == drift.WINDOWS_S
-        assert 4e-4 < day["most"] < 4.8e-4 and hour["most"] < 1e-4
+        # the largest change is between two single readings, so it counts their scatter
+        assert 4e-4 < day["most"] < 4e-4 + 7 * 2e-5 and hour["most"] < 1.7e-5 + 7 * 2e-5
         assert day["rms_most"] == pytest.approx(4e-4 / np.sqrt(3), rel=0.12)
     print("pulls of slope and temperature: ", np.mean(pulls, 0), np.std(pulls, 0))
     assert np.all(np.abs(np.mean(pulls, 0)) < 0.9) and np.all(np.std(pulls, 0) < 1.6)
@@ -419,13 +420,47 @@ def test_meter_log_gives_the_drift_back(tmp_path):
 
 def test_meter_log_without_drift_and_with_a_daily_swing(tmp_path):
     rng = np.random.default_rng(3)
-    flat = drift.analyze_log(meter_log(tmp_path / "flat.csv", rng))
+    flat = drift.analyze_log(meter_log(tmp_path / "flat.csv", rng), meter_noise=2e-5)
     assert not flat["fit"]["slope_seen"] and max(c["most"] for c in flat["changes"]) < 1e-4
     swing = drift.analyze_log(meter_log(tmp_path / "swing.csv", rng, swing=3e-4))
     assert swing["changes"][1]["most"] > 5.8e-4  # 0.06 % from end to end
     short = drift.analyze_log(meter_log(tmp_path / "short.csv", rng, hours=2))
     assert [c["after_s"] for c in short["changes"]] == [3600.0]
     assert drift.analyze_log(tmp_path / "short.csv", bin_s=1.0)["shot"] == 0  # one reading per bin
+
+
+def test_an_output_that_jitters_between_readings_does_not_pass(tmp_path):
+    """0.05 % of jitter per reading averages out within a minute, but a pulse sees it: 0.071 % rms between
+    two readings. The log cannot tell it from the meter, so it counts unless the meter's noise is given."""
+    rng = np.random.default_rng(7)
+    log = meter_log(tmp_path / "jitter.csv", rng, noise=5e-4)
+    r = drift.analyze_log(log)
+    assert r["scatter"] == pytest.approx(5e-4, rel=0.05)
+    for c in r["changes"]:
+        assert c["rms"] == pytest.approx(5e-4 * np.sqrt(2), rel=0.03) and c["rms_most"] >= c["rms"]
+    assert drift.analyze_log(log, meter_noise=5e-4)["changes"][1]["rms"] < 1.5e-4
+
+
+def test_a_level_on_a_pedestal_needs_its_zero(tmp_path):
+    """One leg of a differential output: 0.35 V on 0.9 V. A drift of 0.1 % of the level reads 3.6 times
+    too small, until the reading at gain 0 is taken off."""
+    path = meter_log(tmp_path / "leg.csv", np.random.default_rng(9), slope=1e-3 / DAY, noise=3e-6)
+    rows = [x.split(",") for x in path.read_text().split("\n")]
+    rows[1:] = [[a, f"{float(v) + 0.9:.9f}", c] for a, v, c in rows[1:]]
+    path.write_text("\n".join(",".join(x) for x in rows))
+    truth = 1e-3 / np.sqrt(3)
+    assert drift.analyze_log(path)["changes"][1]["rms"] < 0.35 * truth
+    assert drift.analyze_log(path, zero=0.9)["changes"][1]["rms"] == pytest.approx(truth, rel=0.1)
+
+
+def test_a_gap_and_an_overload_in_the_log(tmp_path):
+    path = meter_log(tmp_path / "gap.csv", np.random.default_rng(10))
+    lines = path.read_text().split("\n")
+    path.write_text("\n".join(lines[:721] + lines[8281:]))  # 21 of 26 h are missing
+    assert [c["after_s"] for c in drift.analyze_log(path)["changes"]] == [3600.0]
+    path.write_text("\n".join([*lines, "1.9e9,9.9E37,23"]))
+    with pytest.raises(ValueError, match="overload"):
+        drift.analyze_log(path)
 
 
 def test_log_formats(tmp_path):
