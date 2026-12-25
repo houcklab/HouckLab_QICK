@@ -26,6 +26,7 @@ LEAK_NS = np.arange(-40.0, -2.9, 1.5)  # copies that arrive before the pulse
 CIRCLE95 = 2.45  # 95 % of a complex error lie within this many standard errors per quadrature
 Z95 = 1.645
 SAME_LEVEL_DB = 3.0  # two files closer than this in ADC level cannot tell output from ADC
+ADC_MOST_DB = 0.05  # an ADC compresses by about 0.01 dB (DS926): more is something else
 LATEST_ECHO_NS = ECHO_NS[-1]
 MUST_MATCH = {  # a reference run has to agree in these, and why
     "out_mhz": "the chain and the filters are not the same at another carrier",
@@ -574,11 +575,14 @@ def analyze_level(series, play_gain=None):
         "chi2": chi2,
         "adc_compression_db": np.nan,
         "adc_compression_err": np.nan,
+        "adc_credible": True,
     }
     if separated:
         peak = max(np.max(s["adc"]) for s in series) ** 2
         res["adc_compression_db"] = float(-8.686 * c[-1].real * peak)
         res["adc_compression_err"] = float(8.686 * np.sqrt(cov[-1, -1]) * peak)
+        least = abs(res["adc_compression_db"]) - Z95 * res["adc_compression_err"]
+        res["adc_credible"] = least < ADC_MOST_DB
     res["usable_gain"] = {
         name: float(np.max(gain[gain < np.min(gain[~ok[:-1]], initial=np.inf)], initial=0.0))
         for name, ok in suits.items()
@@ -589,8 +593,16 @@ def analyze_level(series, play_gain=None):
 def verdict(r_most, level):
     """(good, sentence): tails and echoes (95 % limit of their error) and the level at play_gain.
 
-    good: 2 as it is, 1 with a condition, 0 not, None if the level part cannot tell.
+    good: 2 as it is, 1 with a condition, 0 not, None if the level part cannot tell, or if the two
+    files only agree with an ADC that compresses more than ADCs do.
     """
+    if not level["adc_credible"]:
+        return None, (
+            f"NO VERDICT: together the two files ask for {level['adc_compression_db']:+.2f} dB of "
+            "compression in the ADC, which has about 0.01 dB. Something compresses in one of them "
+            "only, an amplifier in the chain for instance: take both with the chain in place and "
+            "change the attenuator behind it"
+        )
     if r_most >= 1e-5:
         return 0, "NOT GOOD ENOUGH: predistort, or remove the cause of the tail or echo"
     at = (

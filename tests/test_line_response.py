@@ -335,8 +335,34 @@ def test_verdict_counts_size_and_phase_at_the_gain_played(soccfg, tmp_path, caps
     assert "whole loop: NO VERDICT" in capsys.readouterr().out and np.isnan(d["loop_good"])
 
 
+@pytest.mark.parametrize("chain_loss", [1.0, 0.16])
+def test_an_amplifier_in_the_chain_only_is_not_booked_on_the_adc(
+    soccfg, tmp_path, capsys, chain_loss
+):
+    """0.25 dB of compression in one file, 8 dB above or below the reference in ADC level."""
+    ref = measure(tmp_path / "a", soccfg, LineBench(loss=0.4), seed=40, save=True)[0].fname
+    bench = LineBench(out_cubic=-0.0284, loss=chain_loss)
+    exp, d, _ = measure(tmp_path / "b", soccfg, bench, seed=41, reference=ref)
+    exp.display(exp.data)
+    out = capsys.readouterr().out
+    assert out.count("NO VERDICT: together the two files ask for") == 2 and "GOOD" not in out
+    assert np.isnan(d["chain_good"]) and np.isnan(d["loop_good"])
+
+    # the way out: the chain in both files, only the attenuator behind it changed
+    ref = measure(
+        tmp_path / "c", soccfg, LineBench(out_cubic=-0.0284, loss=0.4), seed=42, save=True
+    )
+    exp, d, _ = measure(tmp_path / "d", soccfg, bench, seed=43, reference=ref[0].fname)
+    exp.display(exp.data)
+    v = exp.results["level"]
+    truth = true_level(-0.0284 * (30000 / 32767) ** 2)[0]
+    assert v["adc_credible"] and near(v["play_compression_db"], truth, v["play_compression_err"])
+    assert d["chain_good"] == 1  # beyond the 0.1 dB of the three-parameter pulse
+
+
 def test_verdict_sentences():
     level = {"play_compression_db": 0.01, "play_phase_deg": 0.0, "play_gain": 3e4}
+    level["adc_credible"] = True
     level |= {"separated": True, "usable_gain": {"a": 0.0, "b": 8000.0}}
     both, cosines, none = ({"play_suits": np.array(s)} for s in ((1, 1), (0, 1), (0, 0)))
     good = [lr.verdict(r, level | s)[0] for s in (both, cosines, none) for r in (1e-7, 3e-6, 1e-4)]

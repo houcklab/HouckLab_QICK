@@ -88,7 +88,11 @@ PLAN = [R.line_response(out_ch=1, reference="<folder>/LineResponse_..._data.h5")
    loop (this file alone). It counts tails and echoes, and size and phase at `out_gain`, and says what it does
    not cover. If compression or phase shift at that gain are outside the limits it says NOT GOOD ENOUGH with the gain
    that would do, or NO VERDICT as long as output and ADC are not told apart.
-5. The reference must be taken with the same carrier, gate length, `out_gain` and Nyquist zone: the program refuses
+5. **With an amplifier in the chain** take three files: the reference, the chain, and the chain once more with 6 to
+   10 dB more behind the amplifier. Tails and echoes: chain against reference. Compression: the two chain files against
+   each other. An amplifier that is in one of two files only looks like compression in the ADC, or hides the
+   other way round. The program expects about 0.01 dB from the ADC (DS926) and gives NO VERDICT above 0.05 dB.
+6. The reference must be taken with the same carrier, gate length, `out_gain` and Nyquist zone: the program refuses
    the file otherwise, before it plays anything. Another output channel gives a note. Files from before these settings
    were stored (`out_gain`, `out_nqz`, `out_ch`) are compared with a note that says what to check by hand.
 
@@ -119,8 +123,8 @@ chain       out_ch --[balun]--[filters, attenuators, cables]----[attenuator B]--
 - An echo of the reference appears in the chain result with the opposite sign. The program prints the parts of the
   reference by itself, so it can be recognized.
 - Full scale of the ADC is 1 dBm into 100 ohm (DS926). Do not exceed it.
-- An amplifier in the chain: its compression counts as output compression. Take the reference for the level part
-  with the amplifier in place as well (the same chain twice with two attenuators behind the amplifier).
+- An amplifier in the chain: its compression counts as output compression, and it needs a third file
+  ([how to run](#how-to-run), item 5).
 - To be checked at the board: which connector and balun belong to `out_ch` and to the readout.
 - Allowed gains are 1 to 32767 (`check_gain`). The study recommends to run within 10 dB of full scale and to attenuate
   afterwards.
@@ -142,6 +146,7 @@ Raw data: `records` (block of phases, run, pulse, sample; complex64) with `phase
 | `level_out_*` | compression (dB), phase (degrees) and errors against gain, at the peak of the pulse |
 | `level_out_separated` | 1: output alone. 0: output and ADC together, an upper limit unless the two cancel |
 | `level_usable_gain` | highest gain within the limits, for the three-parameter pulse and the two-cosine pulse; 0: none |
+| `level_out_adc_credible` | 0: the two files ask for more compression in the ADC than an ADC has, no verdict |
 | `level_out_play_*` | the same at `out_gain`; `_suits`: within the limits of the two pulses (1 or 0) |
 | `chain_good`, `loop_good` | verdict: 2 as it is, 1 with a condition (1e-5 only, or two-cosine pulse only), 0 not, NaN none |
 | `out_gain`, `out_ch`, `out_nqz`, `out_mhz`, `gate_ns` | settings a later run compares with this one |
