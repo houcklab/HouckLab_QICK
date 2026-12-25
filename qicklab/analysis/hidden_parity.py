@@ -871,17 +871,37 @@ def _without_zeros(theta, rec, free):
     return tuple(p for p in free if events.get(p, 1.0) >= 1.0)
 
 
-def _refine(theta, rec, free):
+def _refine(theta, rec, free, enough=-np.inf):
     """(theta, ln L, free, covariance) at the maximum on the whole record, from one on a part of it.
     free loses the paths that were never taken; the covariance is None when the record does not fix
-    the rest."""
+    the rest. The search may stop early when ln L will not reach `enough`."""
     free = _without_zeros(theta, rec, free)
     cov = covariance(theta, rec, free)
     if cov is not None:
-        return *_climb(theta, rec, free, cov), free, cov
+        return *_climb(theta, rec, free, cov, enough), free, cov
     theta, lnl = maximize(theta, rec, free, tol=0.01)
     free = _without_zeros(theta, rec, free)
     return theta, lnl, free, covariance(theta, rec, free)
+
+
+def _both_names(loose, rec, lnl_loose):
+    """The chain in which H loses its parity as B does, for both names of the two states that lie
+    closest together, the better one first: a list of two results of _refine, or of one when both
+    searches end at the same names. loose: the chain with a free exit from H, named by _as_level.
+
+    With A and H exchanged the rule for the exit from H reads g_ab fH = k_bh of the first chain. Both
+    names fit, with two different fH, when as many switches per second enter H from A as from B, or
+    when the record is too short to tell. The second search may stop early (_refine).
+    """
+    fits = []
+    for order, enough in (((0, 1, 2), -np.inf), ((2, 1, 0), lnl_loose - LR_EXIT)):
+        start = _renamed(loose, order)
+        start[_EXIT] = 0.0
+        fits.append(_refine(start, rec, THREE_STATE, enough))
+    (a, _, h), a_second = _blobs(fits[0][0]), _blobs(fits[1][0])[0]
+    if np.hypot(*(a_second - a)) < 0.5 * np.hypot(*(h - a)):
+        return [max(fits, key=lambda t: t[1])]
+    return sorted(fits, key=lambda t: -t[1])
 
 
 def _choose(rec, two, lnl_two, out):
@@ -905,14 +925,21 @@ def _choose(rec, two, lnl_two, out):
         starts.append(_renamed(far[0], (1, 0, 2)))
     loose = max((maximize(x, part, FREE_EXIT, tol=0.03) for x in starts), key=lambda t: t[1])[0]
     loose, lnl_loose, free, cov = _refine(_as_level(loose), rec, FREE_EXIT)
-    tied, lnl_tied = None, lnl_two
-    if near:
-        tied, lnl_tied, free_tied, cov_tied = _refine(near[0], rec, THREE_STATE)
+    tied = _both_names(loose, rec, lnl_loose)
+    lnl_tied = tied[0][1]
     out["lr"] = 2 * (max(lnl_loose, lnl_tied) - lnl_two)
     out["exit_lr"] = 2 * (lnl_loose - lnl_tied)
-    if tied is not None and out["exit_lr"] <= LR_EXIT and _h_near_a(tied):
-        verdict, theta, lnl, free, cov = "hidden", tied, lnl_tied, free_tied, cov_tied
-        out["exit_ratio"] = float(np.exp(_as_in(tied, loose)[_EXIT]))
+    if len(tied) == 2:
+        out["swap_lr"] = 2 * (lnl_loose - tied[1][1])
+    if out["exit_lr"] <= LR_EXIT and _h_near_a(tied[0][0]):
+        verdict, (theta, lnl, free, cov) = "hidden", tied[0]
+        out["exit_ratio"] = float(np.exp(_as_in(theta, loose)[_EXIT]))
+        if out["swap_lr"] <= LR_EXIT:
+            shares = sorted(float(expit(t[0][_FH])) for t in tied)
+            out["reason"] = (
+                "two shares fit alike, fH {:.2f} and {:.2f}: the record does not tell which of the two "
+                "states that lie close together is H"
+            ).format(*shares)
     else:
         verdict, theta, lnl = "level", loose, lnl_loose
         out["exit_ratio"] = float(np.exp(loose[_EXIT]))
@@ -937,14 +964,16 @@ def analyze_hidden_share(i, q, read_us, period_us):
     A, the blob it lies nearer to, at another rate than the parity switches: no hidden parity),
     "unclear" (a check of the model fails, or the record does not fix the third state: `reason`; the
     numbers are those of the chain without a third state, and no switching rates are given when a
-    third state fits far better) or "failed" (no fit at all: `reason`). two_state_hz: the rates out
+    third state fits far better) or "failed" (no fit at all: `reason`). exit_lr, swap_lr: what 2 ln L
+    loses when H must leave to A as B does, with the names of the verdict and with A and H exchanged;
+    when both fit (LR_EXIT) the share is not unique and the verdict is "unclear". two_state_hz: the rates out
     of both blobs in the chain without a third state, wrong when there is one. block_motion_sigma,
     block_stretch: the motion of the blobs between blocks that was taken out first (align).
     """
     nan = np.nan
     names = ("fh", "fh_lo", "fh_hi", "exchange_hz", "exchange_err_hz", "dwell_us", "dwell_err_us",
              "rate_ab_hz", "rate_ab_err_hz", "rate_ba_hz", "rate_ba_err_hz", "separation_sigma",
-             "width_ratio", "hidden_shift_sigma", "exit_ratio", "exit_lr", "lr",
+             "width_ratio", "hidden_shift_sigma", "exit_ratio", "exit_lr", "swap_lr", "lr",
              "block_motion_sigma", "block_stretch")  # fmt: skip
     out = {"verdict": "failed", "reason": "", **dict.fromkeys(names, nan)}
     for name in CHECKS:
@@ -980,7 +1009,9 @@ def analyze_hidden_share(i, q, read_us, period_us):
         p, size = checks[name]
         out[f"check_{name}_p"], out[f"check_{name}_size"] = float(p), float(size)
         matters = checks["excess"][name] > MISFIT * out["lr"] if third else size > least
-        if p < P_MODEL and matters:
+        if (
+            p < P_MODEL and matters and not out["reason"]
+        ):  # else the chain without H, known as wrong
             failed.append(f"{says} (p = {p:.1g}, {size:.2g} {unit})")
     if failed:
         out["reason"] = "; ".join([out["reason"]] * bool(out["reason"]) + failed)

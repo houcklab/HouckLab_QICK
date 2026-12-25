@@ -6,6 +6,7 @@ or made-up numbers only.
 """
 
 import copy
+import re
 from types import SimpleNamespace
 
 import numpy as np
@@ -252,6 +253,31 @@ def test_a_hidden_state_at_unequal_rates_is_found(no_burst):
     assert r["verdict"] == "hidden" and r["lr"] > 200, r["reason"]
     assert r["fh_lo"] - 0.05 < 0.5 < r["fh_hi"] + 0.05 and r["fh_hi"] - r["fh_lo"] < 0.3
     assert abs(r["rate_ab_hz"] - 2000) < 3.5 * r["rate_ab_err_hz"]
+
+
+def test_two_shares_that_fit_alike_give_no_share(no_burst):
+    """As many switches enter H from A (1500 x 0.3) as from B: with the names of A and H exchanged
+    the chain obeys the same rule, with fH = 1500 / (1500 + 300) = 0.83. The step once gave one of them."""
+    r = fitted(generator(1500.0, 0.3, 1500.0, 450.0, 300.0), seed=3)
+    assert r["verdict"] == "unclear" and np.isnan(r["fh"]), r["reason"]
+    assert max(r["exit_lr"], r["swap_lr"]) < hp.LR_EXIT
+    shares = [float(x) for x in re.search(r"fH (0\.\d+) and (0\.\d+)", r["reason"]).groups()]
+    assert shares == pytest.approx([0.3, 0.83], abs=0.1)
+
+
+@pytest.mark.parametrize("order", [(2, 1, 0), (1, 0, 2)])
+def test_the_search_may_end_at_a_wrong_name(order, no_burst, monkeypatch):
+    """The reference chain with other names for its states: the right ones are found from there."""
+    search = hp.fit_three_states
+
+    def renamed(*args):
+        near, far, settled = search(*args)
+        return (hp._renamed(near[0], order), near[1]), far, settled
+
+    monkeypatch.setattr(hp, "fit_three_states", renamed)
+    r = fitted(generator(**CHAIN))
+    assert r["verdict"] == "hidden" and r["fh_lo"] < 0.757 < r["fh_hi"], r["reason"]
+    assert r["swap_lr"] > 2 * hp.LR_EXIT
 
 
 def test_unequal_rates_alone_are_no_hidden_state(no_burst):
