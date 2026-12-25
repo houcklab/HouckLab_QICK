@@ -165,6 +165,7 @@ keeps everything up to the last point. The config is written before the first on
 | `fit_pair` | which quantity and pair each `fit_*` entry belongs to |
 | `fit_ok`, `fit_slope`, `fit_slope_err`, `fit_slope_upper` | 1/s for amplitude, rad/s for phase |
 | `fit_white`, `fit_walk`, `fit_walk_upper` | scatter of a point; random walk after one second |
+| `fit_flicker`, `fit_flicker_upper` | 1/f noise: its spectrum is `flicker`^2 / (2 sin(pi f dt)) per point, dt the time between points |
 | `change_rms_most` | **rms change within 1 h and 24 h (columns) of a calibration that this run allows**: the larger one of `change_rms` and the 95 % limit of slope and walk |
 | `change_rms` | rms change since a calibration at any moment of the run, no model, shot noise removed |
 | `change_most`, `change_seen`, `change_model` | the largest change instead of the rms: the larger one of the next two; between two points, no model; 95 % limit of slope and walk |
@@ -176,12 +177,13 @@ The PNG shows ratio and phase against time and their Allan deviation.
 
 1. y(t) = ln|z_out / z_ref|, averaged over the readouts (1e-4 is 0.01 %), and the phase difference (with the
    sign of the readout: tProc v1 shows the negative one).
-2. Model: y = offset + slope t + k temperature + random walk + white noise. The fit works on
-   the differences of neighboring points, whose covariance is known for both noises, and
-   maximizes the restricted likelihood. The error of the slope thus contains the random walk: a
+2. Model: y = offset + slope t + k temperature + white noise + slow noise. The slow noise is a random walk or 1/f noise,
+   whichever fits better: a walk grows as the root of the time, 1/f noise hardly grows. The fit works on
+   the differences of neighboring points, whose covariance is known for the noises, and
+   maximizes the restricted likelihood. The error of the slope thus contains the slow noise: a
    straight-line fit would call a slow wander a slope. Points are assumed equally spaced. A few lost
    points do no harm.
-3. A slope counts above 2 standard errors and a walk above the 95 % likelihood threshold. Otherwise the
+3. A slope counts above 2 standard errors and a slow noise above the 95 % likelihood threshold. Otherwise the
    printed number is the 95 % limit.
 4. The change within a time T (1 h and 24 h, if the run covers them) after a calibration is the larger one of
    two numbers. **Seen**: the rms difference between any point and the points up to T after it, shot noise

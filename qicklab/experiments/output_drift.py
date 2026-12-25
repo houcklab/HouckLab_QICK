@@ -175,7 +175,8 @@ class OutputDrift(ExperimentClass):
         blank = np.full((n, len(drift.WINDOWS_S)), np.nan)
         for j, r in enumerate(self.results):
             self._print(r)
-            for key in ("ok", "slope", "slope_err", "slope_upper", "white", "walk", "walk_upper"):
+            keys = ("ok", "slope", "slope_err", "slope_upper", "white", "walk", "walk_upper")
+            for key in (*keys, "flicker", "flicker_upper"):
                 d.setdefault(f"fit_{key}", np.full(n, np.nan))[j] = r["fit"][key]
             for k, change in enumerate(r["changes"]):
                 for key in ("fitted", "model", "seen", "rms", "most", "rms_most"):
@@ -241,6 +242,9 @@ class OutputDrift(ExperimentClass):
         hour = 60 * scale
         if fit["walk_seen"]:
             print(f"  random walk {fit['walk'] * hour:.2g} {unit} after one hour")
+        elif fit["flicker_seen"]:
+            only = drift.expected_change(fit | {"slope_seen": False}, 3600)
+            print(f"  1/f noise, {only * scale:.2g} {unit} between two points one hour apart")
         else:
             print(
                 f"  no random walk seen: < {fit['walk_upper'] * hour:.2g} {unit} after one hour (95 %)"
@@ -255,7 +259,7 @@ class OutputDrift(ExperimentClass):
             rms, most, seen = (scale * c[k] for k in ("rms", "rms_most", "seen"))
             print(
                 f"  within {c['after_s'] / 3600:.0f} h of a calibration: {rms:.2g} {unit} rms, AT MOST "
-                f"{most:.2g} {unit} rms (95 % limit of slope and random walk included); largest "
+                f"{most:.2g} {unit} rms (95 % limit of slope and slow noise included); largest "
                 f"change seen {seen:.2g} {unit}"
             )
             if amp and r["level_dbfs"] > drift.CLIPS_DBFS:

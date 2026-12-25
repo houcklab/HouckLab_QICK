@@ -192,9 +192,35 @@ def test_change_rms_of_known_shapes():
     ]
     assert np.sqrt(np.mean(walks)) == pytest.approx(1e-5 * np.sqrt(hour / 2), rel=0.1)
     assert drift.change_rms(t, noise, hour, shot) < 0.4 * shot
-    fit = {"slope_upper": 1e-7, "walk_upper": 1e-5}
+    fit = {"slope_upper": 1e-7, "walk_upper": 1e-5, "flicker_upper": 0.0, "step_s": 10.0}
     both = np.hypot(3.6e-4 / np.sqrt(3), 1e-5 * np.sqrt(hour / 2))
     assert drift.largest_rms(fit, hour) == pytest.approx(both, rel=0.01)
+
+
+def flicker_noise(n, size, rng):
+    """1/f noise with the spectrum size^2 / (2 sin(pi f)) per sample, from a sequence four times longer."""
+    f = np.fft.rfftfreq(4 * n)
+    amp = np.sqrt(4 * n / 2) * np.append(0.0, (2 * np.sin(np.pi * f[1:])) ** -0.5)
+    return size * np.fft.irfft(amp * (rng.normal(size=f.size) + 1j * rng.normal(size=f.size)))[:n]
+
+
+def test_flicker_noise_is_not_taken_for_a_walk():
+    """A day with a point every minute: 1/f noise of size 1e-5 changes by 0.0011 % rms in a minute and by
+    0.0023 % within 24 h. A random walk with the same change in a minute reaches 0.03 %."""
+    rng, t, size = np.random.default_rng(8), np.arange(1500) * 60.0, 1e-5
+    truth = np.sqrt(drift._flicker_square(size, 60.0, DAY, average=True))
+    assert truth == pytest.approx(2.29e-5, rel=0.01)
+    limit, seen, square = [], [], []
+    for _ in range(60):
+        y = flicker_noise(len(t), size, rng)
+        square.append(np.mean((y[60:] - y[:-60]) ** 2))
+        fit = drift.fit_drift(t, y + 3e-6 * rng.normal(size=len(t)))
+        seen.append(fit["flicker_seen"])
+        limit.append(drift.largest_rms(fit, DAY) / truth)
+        assert fit["flicker"] == pytest.approx(size, rel=0.2)
+    assert np.mean(square) == pytest.approx(drift._flicker_square(size, 60.0, 3600.0), rel=0.05)
+    print(f"limit over truth: {np.min(limit):.2f} to {np.max(limit):.2f}")
+    assert all(seen) and np.mean(np.array(limit) > 1) >= 0.9 and np.max(limit) < 3
 
 
 def test_seen_change_needs_no_model():

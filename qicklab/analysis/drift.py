@@ -1,8 +1,9 @@
-"""Slow drift of an output against a reference: slope, random walk, white floor, Allan deviation.
+"""Slow drift of an output against a reference: slope, random walk or 1/f noise, white floor, Allan
+deviation.
 
 Works on a relative quantity y(t): the logarithm of an amplitude ratio (0.01 % is 1e-4) or a
-phase in rad. Model of the points: y = offset + slope t + k temperature + random walk + white
-noise, points equally spaced. docs/experiments/output_drift.md#analysis.
+phase in rad. Model of the points: y = offset + slope t + k temperature + white noise + either a random
+walk or flicker (1/f) noise, points equally spaced. docs/experiments/output_drift.md#analysis.
 """
 
 import datetime
@@ -25,13 +26,16 @@ CLIPS_DBFS = -3.0  # ADC level above which a drift may be hidden
 
 
 def fit_drift(t_s, y, temperature=None):
-    """Maximum-likelihood slope, temperature coefficient, white noise and random walk of y(t).
+    """Maximum-likelihood slope, temperature coefficient, white noise and slow noise of y(t).
 
     Uses the first differences of y: their covariance (white noise: tridiagonal, random walk:
-    diagonal) is diagonal in the sine transform. Returns a dict: ok, error, slope and slope_err
+    diagonal, flicker noise: nearly so) is diagonal in the sine transform. Slow noise is a random walk or
+    flicker noise, whichever fits better. Returns a dict: ok, error, slope and slope_err
     per second, slope_seen (above 2 standard errors), slope_upper (95 % limit on |slope|),
     temp_coef / temp_coef_err per unit of temperature, white (standard deviation of a point),
-    walk (standard deviation of the walk after one second), walk_seen, walk_upper.
+    walk (standard deviation of the walk after one second), walk_seen, walk_upper, and the same for flicker
+    noise: its spectrum is flicker^2 / (2 sin(pi f step_s)) per sample. The one that fits worse is 0;
+    its limit is 0 once the data exclude it.
     """
     t_s, y = np.asarray(t_s, dtype=float), np.asarray(y, dtype=float)
     good = np.isfinite(t_s) & np.isfinite(y)
@@ -40,8 +44,14 @@ def fit_drift(t_s, y, temperature=None):
         columns.append(np.asarray(temperature, dtype=float))
         good &= np.isfinite(columns[1])
     names = ("slope", "slope_err", "slope_upper", "temp_coef", "temp_coef_err", "white", "walk")
-    out = dict.fromkeys((*names, "walk_upper"), np.nan)
-    out |= {"ok": False, "slope_seen": False, "walk_seen": False, "error": ""}
+    out = dict.fromkeys((*names, "walk_upper", "flicker", "flicker_upper", "step_s"), np.nan)
+    out |= {
+        "ok": False,
+        "error": "",
+        "slope_seen": False,
+        "walk_seen": False,
+        "flicker_seen": False,
+    }
     if good.sum() < 10:
         return out | {"error": f"{good.sum()} usable points, at least 10 needed"}
     if temperature is not None and np.ptp(columns[1][good]) == 0:
@@ -56,9 +66,9 @@ def fit_drift(t_s, y, temperature=None):
     d, x = dst(d, type=1, norm="ortho"), dst(x, type=1, norm="ortho", axis=0)
     dof = n - x.shape[1]
 
-    def solve(mix):
-        """mix = share of the walk in the variance of a difference, 0 (white) to 1 (walk)."""
-        var = (1 - mix) * lam + mix
+    def solve(mix, slow):
+        """mix = share of the slow noise in the variance of a difference, 0 (white) to 1 (slow)."""
+        var = (1 - mix) * lam + mix * slow
         cov = np.linalg.inv((x / var[:, None]).T @ x)
         beta = cov @ ((x / var[:, None]).T @ d)
         s2 = np.sum((d - x @ beta) ** 2 / var) / dof
@@ -67,19 +77,30 @@ def fit_drift(t_s, y, temperature=None):
         return nll, beta, cov * s2, s2
 
     grid = np.concatenate([[0.0], np.logspace(-9, -0.5, 171), 1 - np.logspace(-0.2, -4, 39), [1.0]])
-    scan = [solve(m) for m in grid]
-    nll = np.array([r[0] for r in scan])
-    i = int(np.argmin(nll))
-    lo, hi = np.log(max(grid[max(i - 1, 0)], 1e-10)), np.log(grid[min(i + 1, len(grid) - 1)])
-    fine = minimize_scalar(lambda u: solve(np.exp(u))[0], bounds=(lo, hi), method="bounded")
-    best = float(np.exp(fine.x)) if fine.fun < nll[i] else float(grid[i])
-    least, beta, cov, s2 = solve(best)
-    # largest walk within the 95 % likelihood contour, over the mix and the overall variance
-    room = 0.5 * Z95**2 - (np.append(nll, least) - least)
-    var_walk = np.append(grid, best) * np.append([r[3] for r in scan], s2)
-    top = np.max((var_walk * np.exp(2 * np.sqrt(np.maximum(room, 0) / dof)))[room >= 0])
-    walk = np.sqrt(best * s2 / dt)
+    fits = {}
+    for name, slow in (("walk", 1.0), ("flicker", np.sqrt(lam))):
+        scan = [solve(m, slow) for m in grid]
+        nll = np.array([r[0] for r in scan])
+        i = int(np.argmin(nll))
+        lo, hi = np.log(max(grid[max(i - 1, 0)], 1e-10)), np.log(grid[min(i + 1, len(grid) - 1)])
+        fine = minimize_scalar(
+            lambda u, slow=slow: solve(np.exp(u), slow)[0], bounds=(lo, hi), method="bounded"
+        )
+        best = float(np.exp(fine.x)) if fine.fun < nll[i] else float(grid[i])
+        scan.append(solve(best, slow))
+        fits[name] = best, scan[-1], np.append(nll, scan[-1][0]), np.append(grid, best), scan
+    kind = min(fits, key=lambda name: fits[name][1][0])
+    best, (least, beta, cov, s2), nll = fits[kind][:3]
     err = np.sqrt(np.diag(cov))
+    # largest slow noise within the 95 % likelihood contour, over the mix and the overall variance
+    top = {}
+    for name, (_, _, values, mixes, scan) in fits.items():
+        room = 0.5 * Z95**2 - (values - least)
+        var = (
+            mixes * np.array([r[3] for r in scan]) * np.exp(2 * np.sqrt(np.maximum(room, 0) / dof))
+        )
+        top[name] = np.sqrt(np.max(var, where=room >= 0, initial=0.0))
+    size = {"walk": 0.0, "flicker": 0.0} | {kind: np.sqrt(best * s2)}
     out |= {
         "ok": True,
         "slope": beta[0],
@@ -87,31 +108,50 @@ def fit_drift(t_s, y, temperature=None):
         "slope_seen": bool(abs(beta[0]) > 2 * err[0]),
         "slope_upper": abs(beta[0]) + Z95 * err[0],
         "white": np.sqrt((1 - best) * s2),
-        "walk": walk,
-        "walk_seen": bool(nll[0] - least > 0.5 * Z95**2),
-        "walk_upper": np.sqrt(top / dt),
+        "walk": size["walk"] / np.sqrt(dt),
+        "walk_upper": top["walk"] / np.sqrt(dt),
+        "flicker": size["flicker"],
+        "flicker_upper": top["flicker"],
+        "step_s": dt,
     }
+    out[f"{kind}_seen"] = bool(nll[0] - least > 0.5 * Z95**2)
     if temperature is not None:
         out |= {"temp_coef": beta[1], "temp_coef_err": err[1]}
     return out
+
+
+def _flicker_square(flicker, step_s, after_s, average=False):
+    """Mean square difference of flicker noise between two points after_s apart, or averaged over all
+    distances up to after_s. k steps apart: 4 / pi flicker^2 (1 + 1/3 + ... + 1/(2k - 1))."""
+    if not flicker > 0:
+        return 0.0
+    steps = max(1, int(round(after_s / step_s)))
+    total = np.cumsum(1 / (2 * np.arange(1, steps + 1) - 1))
+    return 4 / np.pi * flicker**2 * (total.mean() if average else total[-1])
 
 
 def expected_change(fit, after_s):
     """Rms change of the output `after_s` seconds after a calibration, from the fitted model."""
     slope = fit["slope"] if fit["slope_seen"] else 0.0
     walk = fit["walk"] if fit["walk_seen"] else 0.0
-    return np.sqrt((slope * after_s) ** 2 + walk**2 * after_s)
+    flicker = fit["flicker"] if fit["flicker_seen"] else 0.0
+    slow = walk**2 * after_s + _flicker_square(flicker, fit["step_s"], after_s)
+    return np.sqrt((slope * after_s) ** 2 + slow)
 
 
 def largest_change(fit, after_s):
-    """95 % limit on the same change: slope and walk both at their limits."""
-    return np.sqrt((fit["slope_upper"] * after_s) ** 2 + fit["walk_upper"] ** 2 * after_s)
+    """95 % limit on the same change: slope and slow noise both at their limits, the slow noise the
+    larger one of walk and flicker noise."""
+    slow = fit["walk_upper"] ** 2 * after_s
+    slow = max(slow, _flicker_square(fit["flicker_upper"], fit["step_s"], after_s))
+    return np.sqrt((fit["slope_upper"] * after_s) ** 2 + slow)
 
 
 def largest_rms(fit, within_s):
     """The same limit averaged over all times up to within_s after a calibration, as rms."""
-    slope, walk = fit["slope_upper"] * within_s, fit["walk_upper"]
-    return np.sqrt(slope**2 / 3 + walk**2 * within_s / 2)
+    slow = fit["walk_upper"] ** 2 * within_s / 2
+    slow = max(slow, _flicker_square(fit["flicker_upper"], fit["step_s"], within_s, average=True))
+    return np.sqrt((fit["slope_upper"] * within_s) ** 2 / 3 + slow)
 
 
 # model-free ---------------------------------------------------------------------------------------
