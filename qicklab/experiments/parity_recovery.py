@@ -237,7 +237,10 @@ class ParityRecovery(ExperimentClass):
         if not r["detected"]:
             print(
                 f"  from then on: no excess (best {r['z_max']:.1f} sigma, {r['z_threshold']:.1f} "
-                f"needed), at most {r['limit_switches']:.2g} extra switches per pulse (95 %)"
+                f"needed), at most {r['limit_switches']:.2g} extra switches per pulse (95 %)\n"
+                f"  The limit is for recovery times from {1e6 / r['search_rates_hz'][-1]:.0f} to "
+                f"{1e6 / r['search_rates_hz'][0]:.0f} us. A slower excess lasts through all three arms and only raises "
+                "the steady rate above: compare it with a record at inject_gain=0"
             )
         if r["verdict"] == "unclear":
             print(f"  UNCLEAR, no recovery rate given: {r['reason']}")
@@ -250,7 +253,8 @@ class ParityRecovery(ExperimentClass):
         elif r["detected"]:
             form = {
                 "single": "single exponential (recombination weaker than trapping)",
-                "recombination": f"recombination seen, r x(0) = {r['b_hz']:.3g} /s",
+                "recombination": "not one exponential: recombination with r x(0) = "
+                f"{r['b_hz']:.3g} /s, or two trapping rates",
                 "undecided": "single exponential assumed; recombination is not excluded",
             }[r["verdict"]]
             side, side_err = r["first_blob_hz"], r["first_blob_err_hz"]

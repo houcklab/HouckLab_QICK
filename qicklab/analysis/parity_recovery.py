@@ -482,11 +482,10 @@ def analyze_parity_recovery(iq, t_us, n_pre, seed=0):
     # the last read before the pulse, then the reads that are used
     used = {arm: np.delete(x, np.s_[n_pre : n_pre + skip], axis=1)[:, n_pre - 1 :]
             for arm, x in labels.items()}  # fmt: skip
-    more = {"on": (0.0, 0.0), "far": (0.0, 0.0)}
-    if skip:  # what is left of the disturbance; the last read is not checked for one
-        for arm in more:
-            size = checked[arm][2]
-            more[arm] = [np.append(size[key], 0)[skip + 1 :] for key in ("misread", "misread_var")]
+    more = {}  # what is left of a disturbance, seen or not; the last read is not checked for one
+    for arm in ("on", "far"):
+        size = checked[arm][2]
+        more[arm] = [np.append(size[key], 0)[skip + 1 :] for key in ("misread", "misread_var")]
     on, far = (
         _Pairs(used[arm], used["zero"], t[skip:], misread, more=more[arm]) for arm in ("on", "far")
     )
@@ -554,6 +553,11 @@ def analyze_parity_recovery(iq, t_us, n_pre, seed=0):
             else "the parity switches more often after the pulse than the excess found explains"
         )
         wrong.append(f"{what} (memory {seen:.2f} +/- {spread:.2f}, {expected:.2f} expected)")
+    elif out["verdict"] == "pulse" and 1 - seen < 2 * seen_err:
+        warnings.append(
+            "level 1 is not excluded: whether the late reads fell back to the blob from before the pulse "
+            f"cannot be told (memory {seen:.3f} +/- {seen_err:.3f}, {expected:.3f} for switches, 1 for level 1)"
+        )
     if out["far_z"] > norm.isf(P_CHECK) or out["far_pulse_seen"]:
         warnings.append("the far-detuned pulse switches the parity too: not selective in frequency")
     if wrong:

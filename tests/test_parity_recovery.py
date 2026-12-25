@@ -271,6 +271,7 @@ def test_switches_during_the_pulse_are_counted(capsys):
     ParityRecovery._report(r)
     text = capsys.readouterr().out
     assert "up to the first read used" in text and "from then on: no excess" in text
+    assert "recovery times from 5 to 395 us" in text and "inject_gain=0" in text
     quiet = analyze_parity_recovery(*telegraph(2), 3)
     assert quiet["verdict"] == "none" and quiet["pulse_hi"] < 0.05
 
@@ -299,6 +300,35 @@ def test_the_rest_of_a_small_disturbance_is_no_excess():
     r = analyze_parity_recovery(*telegraph(8, shots=5000, excess=(8e3, 8e3), **small), 3)
     assert r["n_skipped"] > 0 and r["verdict"] in ("single", "undecided")
     assert abs(r["a_hz"] - 1e4) < 3.5 * r["a_err_hz"] and r["a_err_hz"] < 3e3
+
+
+def test_a_disturbance_too_small_to_be_seen_is_no_excess():
+    """5 % closer for 30 us at 3.2 sigma: no read is left out, and the misread blobs passed for an excess or for
+    switches in 7 of 18 runs of an independent simulation."""
+    small = dict(contrast=0.05, tail_us=30.0, separation=3.2)
+    runs = [
+        analyze_parity_recovery(*telegraph(700 + seed, shots=2500, n_reads=100, **small), 3)
+        for seed in range(24)
+    ]
+    assert sum(r["n_skipped"] == 0 for r in runs) >= 12
+    assert sum(r["verdict"] != "none" for r in runs) <= 2
+
+
+def test_a_little_level_1_is_not_reported_as_switches_alone(tmp_path, capsys):
+    """4 % in level 1, which reads like a parity blob and falls back within 25 us: too little for the check
+    on the late reads, so the step has to say that it may be level 1. Real switches stay."""
+    params = dict(shots=2500, n_reads=60, n_pre_reads=3)
+    seen = 0
+    for seed in range(4):
+        d, _ = measure(
+            tmp_path, Detector(amplitude_hz=0.0, level1=0.04, t1_us=25.0), seed=seed, **params
+        )
+        seen += d["verdict"] == "pulse"
+        assert d["verdict"] != "pulse" or "level 1 is not excluded" in d["warnings"]
+        assert d["verdict"] not in ("single", "recombination")
+    assert seen
+    real = analyze_parity_recovery(*telegraph(1, at_once=0.3, shots=3000), 3)
+    assert real["verdict"] == "pulse" and not real["warnings"]
 
 
 def test_few_reads_in_the_rare_blob_are_no_disturbance():

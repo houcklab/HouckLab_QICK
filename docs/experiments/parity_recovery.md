@@ -78,10 +78,14 @@ PLAN = [R.parity_recovery(inject_freq=7250.0, far_detuning=-80.0)]    # at anoth
    the device's, and the next read starts 0.5 us after the end of a read.
 2. Run with the defaults. If nothing is seen, raise `inject_gain` and `inject_length` before `shots`.
 3. Repeat at half the pulse amplitude. A recovery rate that changes with the amplitude means
-   recombination, or heating.
+   recombination, or heating. The step needs this control: two trapping rates bend the curve like recombination does, and it calls both
+   `recombination` (7 of 15 simulated runs with rates of 2e3 and 2e4 per second).
 4. Repeat with a longer `read_period`. The flips that the reads cause scale with the number of
    reads, the switching of the parity does not.
-5. Run [hidden_share](hidden_share.md) at the same read. If one blob has a hidden state next to it, use
+5. If nothing is seen, repeat once with `inject_gain=0` and compare `background_hz`. The three arms share one shot, so a recovery
+   slower than the shot (default 4.5 ms per arm) lasts through all of them and is not an excess in any. It only raises the steady rate:
+   simulated with 5 extra switches per pulse that fall off in 50 ms, the verdict was `none` and the steady rate 500 instead of 150 per second.
+6. Run [hidden_share](hidden_share.md) at the same read. If one blob has a hidden state next to it, use
    `a_blob_hz` of the other one.
 
 ## Wiring and instruments
@@ -114,7 +118,7 @@ rate, and every number of switches, is the mean of the two directions, (rate 0 t
 | `amplitude_hz` (+ `_err_hz`) | the excess extrapolated back to the end of the pulse |
 | `a_blob_hz`, `first_blob_hz` (+ `_err_hz`), `blobs_i`, `blobs_q` | the same for the switches out of each blob alone, and where the two blobs lie. NaN for the recovery rate of a blob without an excess of its own |
 | `b_hz`, `b_max_hz`, `delta_chi2` | recombination rate at the end of the pulse, r x(0); its 95 % limit; gain in chi square |
-| `limit_hz` at `search_rates_hz`, `limit_switches` | 95 % limit on the excess at the first read used for each recovery rate; on the extra switches per pulse from the first read used on, the weakest over the rates |
+| `limit_hz` at `search_rates_hz`, `limit_switches` | for recoveries between one read period and the length of the reads: 95 % limit on the excess at the first read used for each recovery rate; on the extra switches per pulse from the first read used on, the weakest over the rates |
 | `background_hz`, `background_blob_hz` (+ `_err_hz`) | steady rate, mean and out of each blob (flips by the reads included) |
 | `contrast`, `misread` | correlation of two reads extrapolated to zero distance; share of misread reads that follows from it |
 | `far_z`, `far_ratio` | the far-detuned pulse: significance, ratio to the "on" amplitude |
@@ -126,8 +130,8 @@ rate, and every number of switches, is the mean of the two directions, (rate 0 t
 | Verdict | Meaning | Numbers given |
 |---|---|---|
 | `none` | no extra switches, neither across the pulse nor after it | the two limits |
-| `pulse` | extra switches only before the first read used: the recovery is too fast for these reads, or hidden in the reads left out | their number; a limit for later |
-| `single`, `recombination`, `undecided` | an excess after the first read used, with a recovery rate. The word says what is known about recombination: weaker than trapping, seen, neither | a, the excess, r x(0) or its limit |
+| `pulse` | extra switches only before the first read used: the recovery is too fast for these reads, or hidden in the reads left out. **A few percent of level 1 that reads like a parity blob gives the same**; the step warns when the late reads do not exclude it | their number; a limit for later |
+| `single`, `recombination`, `undecided` | an excess after the first read used, with a recovery rate. The word says what is known about recombination: weaker than trapping, seen (or two trapping rates), neither | a, the excess, r x(0) or its limit |
 | `unequal` | the two blobs recover differently | one rate per blob |
 | `unclear` | an excess or a loss of memory that the model does not describe: neither form fits, the recovery is slower or faster than the reads resolve (error as large as the rate), or the memory check fails | `reason`, no rate |
 
@@ -152,7 +156,7 @@ rate, and every number of switches, is the mean of the two directions, (rate 0 t
    changed one are left out in all arms, and half as many again. The end of the tail is too small for this test
    and still makes misread blobs that look like an excess. The step therefore turns the measured distance and width
    of the blobs in the reads that are kept into an additional share of misread reads, takes it out of p, and adds
-   its error. The step warns when reads were left out and an excess lies less than 2 above `z_threshold`.
+   its error, also when no read had to be left out. The step warns when reads were left out and an excess lies less than 2 above `z_threshold`.
 5. **Across the pulse.** The parity correlation between the last read before the pulse and the first
    read used, over that of the "zero" arm, is exp(-2 N) for N extra switches in between. This number or
    its limit is given in every run, for the "on" and the "far" pulse.
@@ -169,7 +173,8 @@ rate, and every number of switches, is the mean of the two directions, (rate 0 t
    of the blob without the hidden state is that of the parity.
 9. **Memory.** The parity correlation between the last read before the pulse and the last quarter of the
    reads has to be the one across the pulse, less the switches found since. More memory means that the
-   reads fell back (level 1), less that a slow excess was missed; either makes the verdict `unclear`.
+   reads fell back (level 1), less that a slow excess was missed; either makes the verdict `unclear`. With a few
+   percent of level 1 this check has too little power: then the verdict `pulse` comes with a warning (16 of 17 such runs at 5 %).
 
 Assumptions:
 
@@ -232,6 +237,7 @@ Calibration on simulated runs:
 | 1 switch or 0.1 switches per pulse, all during the pulse | counted right (median 0.99 and 0.10) and called significant in 40 of 40 runs; an excess after the pulse in 1 |
 | 10 and 1000 per second (the rare blob holds 1 % of the reads), 1500 shots, no pulse effect | reads left out in 0 of 400 arms; with 50 / 2000 and 200 / 200 per second, 300 to 2000 shots, in 0 of 1000 |
 | the pulse brings the blobs 10 % closer for 30 us, no switches, 2500 shots, blobs 3, 3.5, 4 sigma apart | an excess, or switches across the pulse, in 1, 2 and 1 of 100 runs each. Without the correction for the rest of the disturbance it was 27, 14 and 6 |
+| 5 % closer for 30 us at 3.2 sigma, too small to leave a read out, 2500 shots, a second simulator | 0 of 40 runs with an excess or switches across the pulse (7 of 18 before the correction was applied without skipped reads); undisturbed 1 of 120 |
 | other small disturbances, no switches, 60 runs each | 15 % closer for 20 us at 3.2 sigma: 4 runs with an excess or switches across the pulse; 8 % closer and 8 % wider for 30 us at 3.5 sigma: 3; 5 % closer for 80 us at 3.5 sigma and 10 % wider for 40 us at 4 sigma: 0 |
 | the pulse brings the blobs up to 30 % closer or widens them by 30 %, for 50 to 100 us, no switches | an excess in 2 of 160 runs (2000 shots); 32 to 84 of the 100 reads left out in the typical run. When the blobs come 30 % closer for 100 us, too few reads are left for a result in 10 of 40 runs |
 | blobs 20 to 30 % closer for 30 to 50 us on top of a = 5e3 per second, 0.5 switches | median a 5.3e3 and 4.8e3 per second, error 21 and 14 % (7 % without the disturbance); called recombination in 1 of 40 runs |
