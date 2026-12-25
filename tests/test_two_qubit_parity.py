@@ -386,6 +386,24 @@ def test_unequal_rates(capsys):
     assert "without a threshold: not used" in text
 
 
+def test_a_slow_and_a_fast_direction_keep_their_efficiency():
+    """0.2 per second up, 3000 down, and 1.5 shared ones. A twin with both rates raised in proportion
+    has stays shorter than a read: it finds a quarter of its shared switches, the record all of them."""
+    both = np.random.default_rng(6).uniform(0, 41e6, 62)
+    d = tp.analyze([reads(6, ((0.2, 3000), (3000, 0.2)), (both, both))], *TIMING)
+    assert d["seen"] and d["efficiency"][:, 0] == pytest.approx([1, 1], abs=0.25)
+    assert d["shared_lo_hz"] < 62 / 41 < d["shared_hi_hz"]
+    assert d["shared_h_hz"] == pytest.approx(62 / 41, rel=0.35)
+
+
+def test_fast_switching_shares_as_much_in_the_twin_as_in_the_record():
+    """3000 per second both ways, 8 reads per stay, 300 shared ones: 40 % of them are detected, but 66 %
+    of those of a twin in which half of the switches are shared."""
+    both = np.random.default_rng(9).uniform(0, 41e6, 300 * 41)
+    d = tp.analyze([reads(9, ((3000, 3000), (3000, 3000)), (both, both))], *TIMING)
+    assert d["shared_h_hz"] == pytest.approx(300, rel=0.2)
+
+
 def test_the_limit_is_never_below_the_sensitivity():
     """8000 switches with a partner by chance for 2.5 %: counts 1.9 standard deviations below that
     level still leave a limit of two standard errors. Without sharing it holds in 19 of 20 records, with

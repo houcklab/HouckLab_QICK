@@ -189,8 +189,10 @@ rates, which other pages quote, is 1050.
 5. **Efficiency.** Two switches between two reads cancel, and short stays are lost in the noise. For
    every record a twin with the same rates (both directions) and separations and a known shared rate is simulated
    and goes through steps 2 to 4. The result is divided by the part that comes back. A second twin holds
-   common bursts of one of the four lengths. (To have enough switches to count, a qubit below 20 per second gets that
-   rate in the first twin.)
+   common bursts of one of the four lengths. (To have enough switches to count, a rate below 20 per second, or below 1/20 of the
+   other rate of the qubit, is raised to that in the first twin. The faster rate stays as it is, because the
+   length of the short stays decides what is detected. Half of the slower rate is shared in that twin; above 500 per second
+   both ways it is about the share that the record shows, 10 to 50 %, because the efficiency then depends on it.)
 6. **Window.** All windows from one read period to 20 ms are in the file. The quoted one has the
    smallest error expected without sharing. It does not depend on the result.
 7. **Without a threshold.** With the raw reads x of A and y of B, blobs at +-1, less their mean at the fitted rates,
@@ -346,6 +348,20 @@ With a second generator (5 sigma, blob midpoints 32 sigma from the origin, ten r
 **The last line is a remaining fault.** There the blobs of both qubits lie one behind the other as seen from the origin, and
 the glitch pushes both points by 3 of the 5 sigma toward the other blobs for 7 reads. 5 % of these glitches are still
 taken for shared switches. With the blobs nearer to the origin (table above) the same glitches do no harm.
+
+**One slow and one fast direction** (third generator, both qubits alike, 123 s, 138 shared events, true rate 1.12 /s):
+
+| Rates of each qubit, 0 -> 1 and 1 -> 0 | Found |
+|---|---|
+| 1 and 2000 per second | 1.07 [0.90, 1.3] /s |
+| 3 and 2000 per second | 1.12 [0.95, 1.3] /s |
+| 1 and 1000 per second | 1.11 [0.90, 1.3] /s |
+| 10 and 2000 per second | 1.12 [0.93, 1.3] /s |
+
+**Fast switching** (third generator, one record of 41 s each, both qubits alike). At 1000 per second both ways 98.5 and 20.1 shared
+switches per second came back as 96 [91, 102] and 18 [14, 22]. At 3000 per second, 8 reads per stay, 302 and 1500 came back
+as 275 [251, 300] and 1520 [1490, 1560]. There the estimate without a threshold is too low (183 and 1070), so the step marks shared
+switches as doubtful although they are real. Read faster at such rates.
 
 **Sharing of episodes** (40 switches in 5 ms, one episode per second in each qubit, ten records of 41 s for each case):
 

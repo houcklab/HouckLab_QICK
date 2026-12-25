@@ -46,7 +46,9 @@ _BLOCK = 16384  # reads over which the slow motion of the blobs is subtracted
 _LAG_BINS = 25  # reads on either side in the histogram of time differences
 _CORR_BLOCK_US = 5e5  # block of the flip correlation: rates may drift from block to block
 _TWIN_READS = 250_000
-_TWIN_MIN_HZ = 20.0  # a slower qubit gets this rate in the twin, or there is nothing to count
+_TWIN_MIN_HZ = 20.0  # a slower rate is raised to this in the twin, or there is nothing to count,
+_TWIN_MIN_SHARE = 0.05  # and to this part of the faster rate: its stays then last 20 times longer
+_TWIN_FAST_HZ = 500.0  # above it the twin shares about as much as the record, below it half
 _BURST_GAP_US = 6e4  # between the bursts of a twin
 
 
@@ -409,7 +411,8 @@ def flip_correlation(sums, lags_us, gains_hz, shared_hz):
 
     The averages of F are taken block by block, so rates that drift do not enter. c takes up gain and
     read noise common to both qubits, which do not grow with w. Returns (ln R, its error, s, error of
-    s, the fitted curve); the errors come from the scatter between groups of blocks.
+    s, the fitted curve); the errors come from the scatter between groups of blocks. No s, NaN, when
+    the rates of a qubit differ by more than MAX_RATIO: there it has no use.
     """
     groups = np.array_split(np.arange(len(sums)), min(len(sums), 60))
     n, fa, fb, fab = np.moveaxis(sums, 2, 0)
@@ -424,12 +427,15 @@ def flip_correlation(sums, lags_us, gains_hz, shared_hz):
     leave_out = np.array([ln_ratio(total - one) for one in both])
     g = len(groups)
     cov = (g - 1) / g * (leave_out - leave_out.mean(0)).T @ (leave_out - leave_out.mean(0))
+    y, err = ln_ratio(total), np.sqrt(np.diag(cov))
+    if (gains_hz.max(1) > MAX_RATIO * gains_hz.min(1)).any():
+        return y, err, np.nan, np.nan, np.full(len(lags_us), np.nan)
     template = flip_template(gains_hz, shared_hz, lags_us) / shared_hz
-    y, design = ln_ratio(total), np.stack([np.ones(len(lags_us)), template], 1)
+    design = np.stack([np.ones(len(lags_us)), template], 1)
     weight = np.linalg.pinv(cov, hermitian=True)
     fit = np.linalg.inv(design.T @ weight @ design)
     c, s = fit @ design.T @ weight @ y
-    return y, np.sqrt(np.diag(cov)), float(s), float(np.sqrt(fit[1, 1])), c + s * template
+    return y, err, float(s), float(np.sqrt(fit[1, 1])), c + s * template
 
 
 # ------------------------------------------------------------------------- the twin
@@ -644,9 +650,13 @@ def analyze(records, read_us, period_us, lag_us, seed=0):
         valid, hits = one["counts"][:, :2, 1:].sum(2).swapaxes(0, 1)
         chance = hits / np.maximum(valid, 1)
         burst(sum(rows["used"]) % len(BURSTS_US), *model)
-        faster = np.maximum(1.0, _TWIN_MIN_HZ / np.maximum(gains.min(1), 1e-6))
-        gains = gains * faster[:, None]
+        # only the slow direction is raised: the length of the short stays sets what is detected
+        slowest = np.maximum(_TWIN_MIN_HZ, _TWIN_MIN_SHARE * gains.max(1))
+        gains = np.maximum(gains, slowest[:, None])
         shared = 0.5 * gains.min()
+        if gains.min() > _TWIN_FAST_HZ:  # few reads per stay: detected better the more is shared
+            raw = excess_share(one["counts"][0, 0], one["counts"][0, 1])["h"][0]
+            shared = np.clip(raw / 0.6, 0.1, 0.5) * gains.min()  # about 0.6 are detected
         decoded = _twin(rng, *model[:2], gains, shared, model[3])
         twin = twin + _compare(decoded, None, timing, windows, shifts[::3], gains)["counts"]
         twin_rate = twin_rate + 2 * gains.prod(1) / gains.sum(1)
@@ -677,8 +687,6 @@ def analyze(records, read_us, period_us, lag_us, seed=0):
     s0 = np.clip(out["shared_h_hz"], 0.01 * gains.min(), 0.9 * gains.min())
     ln_r, err, s, s_err, fit = flip_correlation(np.concatenate(products), lags_us, gains, s0)
     out |= {"corr_lags_us": lags_us, "corr_ln_ratio": ln_r, "corr_ln_ratio_err": err}
-    if (gains.max(1) > MAX_RATIO * gains.min(1)).any():
-        s, s_err, fit = np.nan, np.nan, np.full(len(lags), np.nan)
     out |= {"corr_shared_hz": s, "corr_shared_err_hz": s_err, "corr_fit": fit}
     _episode_shares(out, episodes, episode_counts)
     _burst_limits(out, bursts, counts[:, 0, 0, 0] / live_s)
