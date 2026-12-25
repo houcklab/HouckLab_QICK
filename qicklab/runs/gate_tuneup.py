@@ -113,6 +113,10 @@ def run_ef_calibration(ctx, ef_params):
         raise ValueError("ef_calibration: give anharm_mhz, a guess within ef_span_mhz")
     f_ge, n = float(ctx.qubit_frequency_center), int(p["ef_cycles"])
     pi2_gain = _area_gain(ctx, n)
+    if np.sqrt(2) * pi2_gain > GAIN_MAX:
+        need = int(np.ceil(np.sqrt(2) * pi2_gain * n / GAIN_MAX))
+        raise ValueError(f"ef_calibration: a 1-2 pi pulse of {n} cycles needs more than the full gain, "
+                         f"give ef_cycles={need} or more")  # fmt: skip
     ge = Gate(f_ge, round(pi2_gain), n, anharm_mhz=p["anharm_mhz"])
     # a pi pulse is two pi/2; the 1-2 matrix element is sqrt(2) times the 0-1 one
     ef = Gate(f_ge + p["anharm_mhz"], round(np.sqrt(2) * pi2_gain), n)

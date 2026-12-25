@@ -502,6 +502,16 @@ def test_ef_calibration_through_the_compiled_program(tmp_path):
     assert saved["ef"] == json.loads(json.dumps(r["ef"]))
 
 
+def test_ef_calibration_names_the_length_a_weak_line_needs(tmp_path):
+    ctx = context(Transmon(), tmp_path)
+    ctx.pi2_gain *= 30
+    with pytest.raises(ValueError, match="ef_cycles=") as err:
+        runs.run_ef_calibration(ctx, EF_PARAMS)
+    need = int(str(err.value).split("ef_cycles=")[1].split()[0])
+    gain = np.sqrt(2) * runs._area_gain(ctx, need)
+    assert 0.95 * 32767 < gain <= 32767
+
+
 def test_ef_calibration_says_when_there_is_no_line(tmp_path, monkeypatch):
     dev = Transmon(anharm=-320.0, **DECAY)
     monkeypatch.setattr(gt, "play_sequences", FastPlayer(dev).play)

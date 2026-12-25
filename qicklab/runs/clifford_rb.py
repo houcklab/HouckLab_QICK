@@ -11,7 +11,8 @@ from qicklab.core.schedule import GAUSS_STD_PER_SIGMA
 from qicklab.experiments.clifford_rb import CliffordRB
 from qicklab.experiments.gate_sequence import Gate
 
-_EF_CYCLES = 20  # 46 ns: slow enough to leave 0-1 and 2-3 alone at an anharmonicity of 200 MHz
+# 46 ns: slow enough to leave 0-1 and 2-3 alone at an anharmonicity of 200 MHz. Longer on a weak line
+_EF_CYCLES = 20
 
 
 def _area_gain(ctx, gate_cycles, clock_mhz):
@@ -66,8 +67,9 @@ def rb_gates(ctx, p):
     if p["anharm_mhz"] is None:
         return gates, None
     # pi pulse on 1-2, whose matrix element is sqrt(2) times that of 0-1: 2 / sqrt(2) times the area
-    gain = int(round(np.sqrt(2) * gates[0].gain * gates[0].gate_cycles / _EF_CYCLES))
-    return gates, Gate(ctx.qubit_frequency_center + p["anharm_mhz"], gain, _EF_CYCLES)
+    area = np.sqrt(2) * gates[0].gain * gates[0].gate_cycles
+    n = max(_EF_CYCLES, int(np.ceil(area / GAIN_MAX)))
+    return gates, Gate(ctx.qubit_frequency_center + p["anharm_mhz"], int(area / n), n)
 
 
 def run_clifford_rb(ctx, rb_params):

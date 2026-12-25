@@ -398,6 +398,13 @@ def test_gates_from_the_tuneup(tmp_path):
     assert short.gain == pytest.approx(2 * long.gain, rel=1e-3)
     assert ef.freq_mhz == 2400.0
     assert ef.gain == pytest.approx(2**0.5 * make_gate(20).gain, rel=2e-3)
+    # a line on which the usual 1-2 pulse does not fit but the gate does: the 1-2 pulse gets longer
+    weak = context(Transmon(), tmp_path)
+    weak.pi2_gain *= 28000 / make_gate(16).gain
+    (gate,), ef = rb_gates(weak, STEP | dict(gate_cycles=16))
+    assert gate.gain == pytest.approx(28000, rel=2e-3)
+    assert ef.gate_cycles > 16 * 28000 / 32767 * 1.4 and 30000 < ef.gain <= 32767
+    assert ef.gain * ef.gate_cycles == pytest.approx(2**0.5 * gate.gain * 16, rel=1e-3)
     ctx.pi2_gain = 30 * ctx.pi2_gain  # a line with 30 dB too much attenuation for short pulses
     with pytest.raises(ValueError, match="dB more drive"):
         rb_gates(ctx, STEP | dict(gate_cycles=8))

@@ -105,8 +105,9 @@ PLAN = [R.clifford_rb(gate_cycles=10, idle_cycles=4, gain=14000, drag=0.5, vz_de
    | limit from T1 and echo read too high by | 3 % | 7 % | 19 % | 51 % |
 
    The step compares the delay with the T1 it measures. Below 5 T1 it warns, below 2 T1 all `*_ok` flags are False.
-4. Give `anharm_mhz` (or a tune-up file with an `ef` pulse). Without it state 2 is not prepared, there is no leakage
-   number, and the total error is a range, see [Analysis](#analysis).
+4. Give `anharm_mhz` (or a tune-up file with an `ef` pulse). The 1-2 pulse made from it is 46 ns long, longer if the drive
+   line is too weak for that. Without it state 2 is not prepared, there is no leakage number, and the total error is a
+   range, see [Analysis](#analysis).
 5. Look at the notes line. It says whether 2 is told from 0 and 1, which fit was not resolved, and whether the incoherent
    error is above the coherence limit.
 6. Compare the total error with the limit from T1 and echo measured in the same run, not with older values.
