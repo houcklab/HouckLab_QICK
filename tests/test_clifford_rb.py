@@ -21,7 +21,7 @@ from tests.sim import transmon as sim
 from tests.sim.device import SimSoc
 from tests.sim.transmon import Transmon, gate_errors
 from tests.test_gate_sequence import base_cfg, make_gate
-from tests.test_gate_tuneup import FastPlayer, SplitPlayer
+from tests.test_gate_tuneup import ChainPlayer, FastPlayer, SplitPlayer
 
 SLOT_US = 10 / 430.08
 STEP = dict(
@@ -350,6 +350,19 @@ def test_a_short_relax_delay_is_seen_and_refused(tmp_path, monkeypatch):
     errors = gate_errors(player.dev, base_cfg(), make_gate(10, drag=0.5), rb.CLIFFORDS)
     leakage = np.mean([e["leakage"] for e in errors]) / rb.GATES_PER_CLIFFORD
     assert 5 * long["heating_per_percent"] == pytest.approx(leakage, rel=0.15)
+
+
+@pytest.mark.parametrize("relax", [5.5, 3.0, 1.5])
+def test_a_short_relax_delay_is_seen_when_t1_is_not_what_one_thinks(relax, tmp_path, monkeypatch):
+    """T1 is 40 us, not 10: the T1 fit fails or lies, successive shots tell what is left."""
+    dev = Transmon(t1_us=40.0, tphi_us=80.0, noise=0.35)
+    fit = quick(ChainPlayer(dev, relax, seed=3), tmp_path, monkeypatch, relax_delay=40 * relax)
+    left, err = np.exp(-relax), 4 * fit["left_over_err"]
+    assert 0.9 * left - err < fit["left_over"] < 1.25 * left + err
+    assert fit["rb_ok"] == (relax > 2), fit["notes"]
+    assert ("no verdict: relax_delay" in fit["notes"]) == (relax < 2)
+    assert ("relax_delay is only" in fit["notes"]) == (relax == 3)
+    assert not (relax < 2 and (fit["leakage_ok"] or fit["purity_ok"] or fit["coherence_ok"]))
 
 
 # --- the record ------------------------------------------------------------------------------

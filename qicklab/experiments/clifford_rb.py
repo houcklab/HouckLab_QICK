@@ -11,10 +11,12 @@ from qicklab.analysis.clifford_rb import (
     Circuits,
     analyze_record,
     calibrate_readout,
+    carried_over,
     choose_lengths,
     circuit_set,
     coherence_limit,
     leakage_model,
+    left_over,
 )
 from qicklab.core.experiment import ExperimentClass
 from qicklab.experiments.gate_sequence import Gate, encode_sequence, max_gates, play_sequences
@@ -92,6 +94,7 @@ class CliffordRB(ExperimentClass):
                 "target": circuits.target,
                 "tomography_axis": circuits.axis,
                 "circuit": circuits.circuit,
+                "played": np.asarray(info.get("played", ()), dtype=int),
                 "n_programs": len(info["programs"]),
                 "longest_cliffords": longest,
             },
@@ -110,8 +113,18 @@ class CliffordRB(ExperimentClass):
             "iq_minus": d["iq_coherence"][2 * n + 1 :],
         }
         circuits = Circuits(None, d["cliffords"], d["target"], d["tomography_axis"], d["circuit"])
+        left = np.nan, np.nan
+        if np.size(d.get("played", ())) and readout.assign[0, 0] - readout.assign[0, 1] > 0.2:
+            every = [*d["iq_calibration"], *d["iq_coherence"], *d["iq_circuits"]]
+            left = left_over(carried_over(every, np.asarray(d["played"], dtype=int), readout))
         out = analyze_record(
-            d["iq_circuits"], circuits, readout, float(d["slot_us"]), coherence, d.get("relax_us")
+            d["iq_circuits"],
+            circuits,
+            readout,
+            float(d["slot_us"]),
+            coherence,
+            d.get("relax_us"),
+            left,
         )
         out.update(assignment=readout.assign, reads_two=readout.reads_two)
         return out

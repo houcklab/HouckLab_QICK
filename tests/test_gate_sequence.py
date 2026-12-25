@@ -51,9 +51,10 @@ def populations(device, gate, sequences, **kwargs):
     device.reset = True
     _, _, info = run(device, [(gate, s) for s in sequences], **kwargs)
     out = np.empty((len(sequences), device.n))
-    n = len(info["programs"])
-    for k, p in enumerate(info["programs"]):
-        out[p] = device.last_populations[-n:][k]
+    played = list(info["played"])
+    for p in device.last_populations[-len(info["programs"]) :]:
+        k = played[1]
+        out[played[2 : 2 + k]], played = p, played[2 + k :]
     return out
 
 

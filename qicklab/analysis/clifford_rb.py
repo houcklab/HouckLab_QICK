@@ -196,11 +196,11 @@ def carried_over(iq, played, readout):
     iq: shots of each sequence; played: their order, as play_sequences gives it. A sequence that starts
     in the other state ends in the opposite one, so the covariance of a shot with the shot before it is
     that fraction c, times the variance of the shot before, times what the sequence does to its initial
-    state, which is its mean (+1 keeps it, -1 flips it). Returns the sums (a, b, e) with c = a / b and
-    its variance e / b^2; the sums of several rounds add up.
+    state, which is its mean (+1 keeps it, -1 flips it). Returns sums for `left_over`; those of
+    several rounds add up.
     """
     M, at = readout.assign, [0] * len(iq)
-    a = b = e = 0.0
+    sums = np.zeros(8)
     played = list(played)
     while played:
         shots, k = played[:2]
@@ -211,11 +211,30 @@ def carried_over(iq, played, readout):
             at[i] += shots
         mean = np.clip(z.mean(1), -1, 1)
         d, noise = z - z.mean(1, keepdims=True), z.var(1)
-        w = (1 - mean[:-1] ** 2) * mean[1:]
-        a += np.sum(w * (d[:-1] * d[1:]).mean(1))
-        b += np.sum(w**2)
-        e += np.sum(w**2 * noise[:-1] * noise[1:]) / shots
-    return np.array([a, b, e])
+        # the shot before has the variance K - mean^2, K = 1 / (polarization of a prepared |0>)^2,
+        # because all is read in units of the prepared states: weight K u - v
+        u, v, n = mean[1:], mean[:-1] ** 2 * mean[1:], noise[:-1] * noise[1:] / shots
+        c = (d[:-1] * d[1:]).mean(1)
+        sums += [
+            np.sum(x) for x in (u * c, v * c, u**2, u * v, v**2, n * u**2, n * u * v, n * v**2)
+        ]
+    return sums
+
+
+def left_over(sums, p_thermal=0.025):
+    """(c, its error) from the sums of `carried_over`, NaN if nothing was played.
+
+    p_thermal: population of |1> in equilibrium. A wrong value of 0 or 5 % moves c by 10 %.
+    """
+    uc, vc, uu, uv, vv, nuu, nuv, nvv = sums
+    if not uu > 0:
+        return np.nan, np.nan
+    c = 0.0
+    for _ in range(50):  # a short delay also lowers the polarization of the prepared states
+        K = ((1 - np.clip(c, 0, 0.8)) * (1 - 2 * p_thermal)) ** -2.0
+        b = K**2 * uu - 2 * K * uv + vv
+        c = c + 0.5 * ((K * uc - vc) / b - c)
+    return float(c), float(np.sqrt(K**2 * nuu - 2 * K * nuv + nvv) / b)
 
 
 # --- fits ------------------------------------------------------------------------------------
@@ -428,18 +447,22 @@ class _Signals:
         return (a + b) / 2, (va + vb) / 4
 
 
-# relax_delay in units of the fitted T1. Below 5 the state left by the shot before shifts the result.
-# A short delay also shortens the fitted T1: 2 true T1 read as 2.5 fitted ones
+# relax_delay in T1. Below 5 the state left by the shot before shifts the result. By successive shots
+# (left_over, exp(-delay / T1)) with some room for its error, or by the fitted T1
+WARN_LEFT, REFUSE_LEFT = np.exp(-4.5), np.exp(-2.0)
 WARN_T1, REFUSE_T1 = 5.0, 2.5
 
 
-def analyze_record(iq, circuits, readout, slot_us, coherence=None, relax_us=None):
+def analyze_record(
+    iq, circuits, readout, slot_us, coherence=None, relax_us=None, left=(np.nan, np.nan)
+):
     """Error budget of one gate setting.
 
     iq: complex (sequence, shot) in the order of `circuits` (a Circuits or an object with its
     arrays); readout: a Readout; slot_us: length of one gate slot; coherence: dict(t_us, iq_t1,
     iq_plus, iq_minus) of the T1 and echo sequences, or None; relax_us: wait between shots, checked
-    against T1. Returns a flat dict: numbers, arrays of the fitted points, `*_ok` flags, `notes` and
+    against T1; left: what `left_over` gives. Returns a flat dict: numbers, arrays of the fitted
+    points, `*_ok` flags, `notes` and
     `conditional`: what the errors assume about |2>, empty if nothing. What could not be determined
     is NaN.
     """
@@ -552,13 +575,38 @@ def analyze_record(iq, circuits, readout, slot_us, coherence=None, relax_us=None
                       + lost_err**2 / 4)  # fmt: skip
         out.update(coherent_per_gate=coherent, coherent_per_gate_err=err)
     if out["coherence_ok"]:
-        _compare_with_coherence(out, slot_us, relax_us)
+        _compare_with_coherence(out, slot_us)
+    if relax_us is not None:
+        _check_relax_delay(out, relax_us, *left)
     out["notes"] = "; ".join(out["notes"])
     return out
 
 
-def _compare_with_coherence(out, slot_us, relax_us):
-    """What T1 and the echo say about the budget: excess incoherent error, and the relax delay."""
+def _check_relax_delay(out, relax_us, left, left_err):
+    """Flags and notes for a delay that leaves too much of the state for the next shot.
+
+    Successive shots decide (`left_over`). The fitted T1 does only without them: a short delay
+    spoils that fit itself, by up to a factor of three.
+    """
+    ratio = out["relax_over_t1"] = relax_us / out["t1_us"] if out["coherence_ok"] else np.nan
+    out.update(left_over=left, left_over_err=left_err)
+    if np.isfinite(left):
+        refuse, warn = left - 2 * left_err > REFUSE_LEFT, left - 2 * left_err > WARN_LEFT
+        seen = f"{-np.log(left):.1f} T1" if left > 0 else ""
+    else:
+        refuse, seen = ratio < REFUSE_T1, f"{ratio:.1f} fitted T1"
+        warn = ratio * (1 + 2 * out["t1_us_err"] / out["t1_us"]) < WARN_T1
+        if np.isnan(ratio):
+            out["notes"].append("relax_delay is not checked: neither T1 nor successive shots tell")
+    if refuse:
+        out.update(rb_ok=False, leakage_ok=False, purity_ok=False, coherence_ok=False)
+        out["notes"].append(f"no verdict: relax_delay is {seen}, take 5 T1 or more")
+    elif warn:
+        out["notes"].append(f"relax_delay is only {seen}: total and limit are read high")
+
+
+def _compare_with_coherence(out, slot_us):
+    """What T1 and the echo say about the budget: incoherent error above their limit, and heating."""
     excess = out["incoherent_per_gate"] - out["coherence_limit_per_gate"]
     err = np.hypot(out["incoherent_per_gate_err"], out["coherence_limit_per_gate_err"])
     # a pulse that is far off also spoils the echo, so nothing is said about it
@@ -569,14 +617,6 @@ def _compare_with_coherence(out, slot_us, relax_us):
             + ("" if out["leakage_ok"] else "; it can also be leakage that is not seen here"))  # fmt: skip
     # thermal population p of |1> also drives 1-2, at the rate 2 p / T1, and half of the time is in |1>
     out["heating_per_percent"] = 0.01 * slot_us / out["t1_us"]
-    if relax_us is None:
-        return
-    out["relax_over_t1"] = ratio = relax_us / out["t1_us"]
-    if ratio < REFUSE_T1:
-        out.update(rb_ok=False, leakage_ok=False, purity_ok=False, coherence_ok=False)
-        out["notes"].append(f"no verdict: relax_delay is {ratio:.1f} fitted T1, take 5 T1 or more")
-    elif ratio * (1 + 2 * out["t1_us_err"] / out["t1_us"]) < WARN_T1:
-        out["notes"].append(f"relax_delay is only {ratio:.1f} T1: total and limit are read high")
 
 
 def _analyze_coherence(c, readout, slot_us, out):

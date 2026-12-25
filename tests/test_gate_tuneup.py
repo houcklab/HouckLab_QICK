@@ -114,13 +114,15 @@ class SplitPlayer(FastPlayer):
 
 
 class ChainPlayer(FastPlayer):
-    """Every shot starts from what the shot before it left after `relax` T1 (levels 0 and 1)."""
+    """Every shot starts from what the shot before it left after `relax` T1 (levels 0 and 1).
+
+    Six programs with the sequences `every` in each, as play_sequences plays them."""
 
     def __init__(self, device, relax, seed=0):
         super().__init__(device, seed)
         self.keep = np.exp(-relax)
 
-    def play(self, soc, soccfg, cfg, sequences, shots, *, ef=None, **kwargs):
+    def play(self, soc, soccfg, cfg, sequences, shots, *, ef=None, every=(), **kwargs):
         d, p1 = self.dev, []
         thermal, step = d.thermal, d.n + 1
         for level in (0, 1):
@@ -128,13 +130,22 @@ class ChainPlayer(FastPlayer):
             d.thermal[level * step] = 1
             p1.append(self.populations(sequences, ef)[:, 1:].sum(1))
         d.thermal = thermal
-        order = self.rng.permutation(len(sequences))
-        up, iq = np.zeros(shots, bool), [None] * len(sequences)
-        for i in [*order[-5:], *order]:  # the last ones first, for the state the first one finds
-            up = up & (self.rng.random(shots) < self.keep)
-            up = self.rng.random(shots) < np.where(up, p1[1][i], p1[0][i])
-            iq[i] = d.clouds[up.astype(int)] + self.rng.normal(0, d.noise, (shots, 2)) @ [1, 1j]
-        return iq, {"programs": [order], "played": np.array([shots, len(order), *order])}
+        rest = self.rng.permutation([i for i in range(len(sequences)) if i not in every])
+        programs = [self.rng.permutation([*every, *part]) for part in np.array_split(rest, 6)]
+        played, iq = [], [[] for _ in sequences]
+        for order in programs:
+            up = np.zeros(shots, bool)
+            for i in order[-5:]:  # for the state the first one finds
+                up = up & (self.rng.random(shots) < self.keep)
+                up = self.rng.random(shots) < np.where(up, p1[1][i], p1[0][i])
+            for i in order:
+                up = up & (self.rng.random(shots) < self.keep)
+                up = self.rng.random(shots) < np.where(up, p1[1][i], p1[0][i])
+                noise = self.rng.normal(0, d.noise, (shots, 2)) @ [1, 1j]
+                iq[i].append(d.clouds[up.astype(int)] + noise)
+            played += [shots, len(order), *order]
+        iq = [np.concatenate(z) for z in iq]
+        return iq, {"programs": programs, "played": np.array(played)}
 
 
 def pulse_error(dev, gate):
@@ -440,9 +451,8 @@ def test_a_short_relax_delay_is_seen_in_the_shots(relax, tmp_path, monkeypatch):
     dev = Transmon(**DECAY)
     x = tune(dev, start_gate(10, 0.3), tmp_path, monkeypatch, player=ChainPlayer(dev, relax))
     d = x.data["data"]
-    # a short delay also spoils the readout calibration, so much is read as even more
     left, err = np.exp(-relax), 4 * d["left_over_err"]
-    assert 0.9 * left - err < d["left_over"] < (1.2 if relax > 2 else 2) * left + err
+    assert 0.9 * left - err < d["left_over"] < 1.25 * left + err
     if relax < 2:
         assert x.status == "failed" and "no verdict" in x.reason and x.gate == x.start
     else:

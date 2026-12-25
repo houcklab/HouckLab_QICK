@@ -139,6 +139,7 @@ attenuation: the step then stops and prints how many dB are missing.
 | `coherence_limit_per_gate`, `t1_us`, `t2e_us`, each with `_err` | the limit and its inputs |
 | `heating_per_percent` | leakage per gate from each 1 % of thermal population, not part of the limit |
 | `relax_us`, `relax_over_t1` | `relax_delay`, and in units of the measured T1 |
+| `left_over` with `_err`, `played` | fraction of the state that survives `relax_delay`; order of play: shots, number of sequences, their indices, run after run |
 | `rb_ok`, `leakage_ok`, `purity_ok`, `coherence_ok`, `reads_two`, `notes` | what can be used; the rest is NaN |
 
 `CliffordRB.analyze(None, {"data": d})` repeats the analysis from the arrays of a saved file.

@@ -102,8 +102,8 @@ PLAN = [
 2. Run `ef_calibration`. Without it give `anharm_mhz`: only the product of `drag` and 1/`anharm_mhz` matters, so a rough
    value is good enough for the pulse. State 2 is then not prepared and there is no leakage number.
 3. Set `relax_delay` to at least 5 T1. The analysis takes every shot to start from equilibrium. The step measures from the
-   correlation of successive shots how much of the state is left (`left_over`, exp(-delay/T1)). Below 5 T1 it warns, below
-   2 T1 it stops as failed. Simulated for T1 = 30 us, 3 tune-ups each, before this test was in the step: at 3 T1 the gates
+   correlation of successive shots how much of the state is left (`left_over`, exp(-delay/T1), read 10 to 20 % too high). Below about
+   4.5 T1 it warns, below about 2.1 T1 it stops as failed. Simulated for T1 = 30 us, 3 tune-ups each, before this test was in the step: at 3 T1 the gates
    were within 0.3 % of the best. At 2 T1 two gates were about 1 % above the best with errors read up to 8 % too high, and one
    tune-up failed. At 1 T1 none worked.
 4. Read the status at the end. It is saved too.

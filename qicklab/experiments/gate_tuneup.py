@@ -19,6 +19,7 @@ from qicklab.analysis.clifford_rb import (
     calibrate_readout,
     carried_over,
     circuit_set,
+    left_over,
     state_probabilities,
 )
 from qicklab.core.config import GAIN_MAX
@@ -38,7 +39,7 @@ LOSS = np.array([fits.LOSS_EPS, fits.LOSS_ZETA])
 N_TUNE, N_CHECK = 32, 16
 PASSES = 2  # through all sequences of a round, so that a drift hits every setting alike
 TUNE_SEED, CHECK_SEED = 1, 2  # different circuits: the benchmark never saw the tuning
-WARN_T1, REFUSE_T1 = 5, 2  # relax_delay in T1: below, a warning / no verdict
+WARN_T1, REFUSE_T1 = 4.5, 2  # relax_delay in T1: below, a warning / no verdict
 SMALL = 0.005  # rad: a change of angle or phase that costs less than 5e-6 per gate
 
 
@@ -105,17 +106,12 @@ class GateTuneup(ExperimentClass):
         if "played" in info:
             raw["played"] = info["played"]
             self._carried += carried_over(iq, info["played"], readout)
-            left, left_err = self._left_over()
+            left, left_err = left_over(self._carried)
             if left - 2 * left_err > np.exp(-REFUSE_T1):
                 raise TuneupFailed(f"no verdict: shots follow each other after about {-np.log(left):.1f} T1, "
                                    "take a relax_delay of 5 T1 or more")  # fmt: skip
         p, err = state_probabilities(raw["iq"], readout)
         return p, np.hypot(err, 1 / shots)  # no error is zero
-
-    def _left_over(self):
-        """Fraction of the state that survives relax_delay, and its error, from all rounds so far."""
-        a, b, e = self._carried
-        return (a / b, np.sqrt(e) / b) if b > 0 else (np.nan, np.nan)
 
     # trains -----------------------------------------------------------------------------------
     def _train_round(self, label, gate, trains, others=(), scan=(), lengths=()):
@@ -226,7 +222,7 @@ class GateTuneup(ExperimentClass):
     # the protocol -----------------------------------------------------------------------------
     def acquire(self, progress=False):
         self._plays, self._history, self.wall_us = [], [], 0.0
-        self._carried, self._expected = np.zeros(3), None
+        self._carried, self._expected = np.zeros(8), None
         self.start = self.gate = Gate(**self.cfg["start_gate"])
         self.gate_err = dict.fromkeys(("freq_mhz", "gain", "drag", "vz_deg"), np.nan)
         self.status, self.reason, self.checks = "failed", "", {}
@@ -235,7 +231,7 @@ class GateTuneup(ExperimentClass):
             self._tune()
         except TuneupFailed as err:
             self.gate, self.status, self.reason = self.start, "failed", str(err)
-        left, left_err = self._left_over()
+        left, left_err = left_over(self._carried)
         if self.status != "failed" and left - 2 * left_err > np.exp(-WARN_T1):
             text = f"relax_delay is only about {-np.log(left):.1f} T1, errors are read high"
             self.reason = "; ".join(filter(None, (self.reason, text)))
@@ -432,7 +428,7 @@ class GateTuneup(ExperimentClass):
                "reason": self.reason, "start_gate_json": json.dumps(asdict(self.start)),
                "slot_ns": 1e3 * self._slot_us(self.gate), "wall_s": self.wall_us * 1e-6,
                "check_offset_mhz": self.offset_mhz, "check_offset_mhz_err": self.offset_mhz_err}  # fmt: skip
-        out["left_over"], out["left_over_err"] = self._left_over()
+        out["left_over"], out["left_over_err"] = left_over(self._carried)
         out.update({f"gate_{k}_err": v for k, v in self.gate_err.items()})
         for key in ("trains_eps", "trains_zeta", "trains_phi", "error"):
             for k in (key, key + "_err"):

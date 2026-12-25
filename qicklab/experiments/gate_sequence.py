@@ -396,10 +396,10 @@ def play_sequences(
 ):
     """Play every (Gate, names) of `sequences`; return (list of complex IQ arrays, info).
 
-    `shots` per sequence are split over `passes` passes through all programs, in a new random
-    order each time, so that a drift hits every sequence alike. A sequence listed in `every` is in
-    every program and gets shots * (number of programs). info: programs, their words, passes, and
-    `played`, the order of play: shots, number of sequences, their indices, for one run after the other.
+    `shots` per sequence are split over `passes` passes through all programs. Programs and the
+    sequences in them are in a new random order each time, so that a drift hits every sequence
+    alike. A sequence listed in `every` is in every program and gets shots * (number of programs).
+    info: programs, their words, passes, and `played`, the order of play: shots, number of sequences, their indices, for one run after the other.
     """
     rng = np.random.default_rng(seed)
     programs = pack_sequences(soccfg, cfg["qubit_ch"], sequences, ef, rng, every)
@@ -409,18 +409,19 @@ def play_sequences(
         if not n_shots:
             continue
         for k in rng.permutation(len(programs)):
+            order = rng.permutation(programs[k]).tolist()
             make = functools.partial(
                 GateSequenceProgram,
                 soccfg,
                 dict(cfg, shots=n_shots),
-                [sequences[i] for i in programs[k]],
+                [sequences[i] for i in order],
                 ef,
             )
             iq = acquire_with_retry(make, soc, label="gate_sequence", progress=progress)
-            for i, z in zip(programs[k], iq, strict=True):
+            for i, z in zip(order, iq, strict=True):
                 out[i].append(z)
             words[int(k)] = sum(sequence_cost(*sequences[i], ef)[0] for i in programs[k])
-            played += [n_shots, len(programs[k]), *programs[k]]
+            played += [n_shots, len(order), *order]
     info = {"programs": programs, "words": [words[k] for k in sorted(words)], "passes": passes,
             "played": np.array(played)}  # fmt: skip
     return [np.concatenate(z) for z in out], info
