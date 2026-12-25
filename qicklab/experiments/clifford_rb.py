@@ -68,18 +68,28 @@ class CliffordRB(ExperimentClass):
         t_us, coherence = coherence_sequences(gate, slot_us, cfg["t1_guess_us"])
         n_cal, n_coh = len(calibration), len(coherence)
         sequences = calibration + coherence + [(gate, names) for names in circuits.names]
-        iq, info = play_sequences(
-            self.soc,
-            self.soccfg,
-            cfg,
-            sequences,
-            cfg["shots"],
-            ef=ef,
-            passes=cfg["passes"],
-            seed=cfg["seed"],
-            every=range(n_cal),
-            progress=progress,
-        )
+        kept = {}
+        try:
+            iq, info = play_sequences(
+                self.soc,
+                self.soccfg,
+                cfg,
+                sequences,
+                cfg["shots"],
+                ef=ef,
+                passes=cfg["passes"],
+                seed=cfg["seed"],
+                every=range(n_cal),
+                progress=progress,
+                kept=kept,
+            )
+        except BaseException:  # Ctrl-C or the board: hours of shots may be there
+            if kept.get("played"):
+                texts = np.array([encode_sequence(names) for _, names in sequences])
+                shots = {k: np.concatenate(kept[k], axis=None) for k in ("played", "iq_played")}
+                self.save_data({"data": {**shots, "sequence": texts, "slot_us": slot_us}})
+                print("[clifford_rb] stopped: the shots so far are saved without a result")
+            raise
         self.data = {
             "config": cfg,
             "data": {

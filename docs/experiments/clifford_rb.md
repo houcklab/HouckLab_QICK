@@ -146,7 +146,8 @@ attenuation: the step then stops and prints how many dB are missing.
 | `left_over` with `_err`, `played` | fraction of the state that survives `relax_delay`; order of play: shots, number of sequences, their indices, run after run |
 | `rb_ok`, `leakage_ok`, `purity_ok`, `coherence_ok`, `reads_two`, `notes` | what can be used; the rest is NaN |
 
-`CliffordRB.analyze(None, {"data": d})` repeats the analysis from the arrays of a saved file.
+`CliffordRB.analyze(None, {"data": d})` repeats the analysis from the arrays of a saved file. A run stopped by Ctrl-C or an error
+saves its shots so far without a result: `iq_played` in the order given by `played`, and `sequence` for all indices.
 
 ## Analysis
 

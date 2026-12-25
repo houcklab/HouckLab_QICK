@@ -14,6 +14,7 @@ import pytest
 from qicklab.analysis import clifford_rb as rb
 from qicklab.core.context import Context
 from qicklab.experiments import clifford_rb as crb
+from qicklab.experiments import gate_sequence as gs
 from qicklab.experiments.clifford_rb import CliffordRB
 from qicklab.experiments.gate_sequence import Gate, GateSequenceProgram
 from qicklab.runs.clifford_rb import rb_gates, run_clifford_rb
@@ -366,6 +367,30 @@ def test_a_short_relax_delay_is_seen_when_t1_is_not_what_one_thinks(relax, tmp_p
 
 
 # --- the record ------------------------------------------------------------------------------
+
+
+def test_an_interrupted_run_leaves_its_shots(tmp_path, monkeypatch):
+    """Ctrl-C in the second pass: everything played so far is in a file, in the order of play."""
+    calls, retry = [], gs.acquire_with_retry
+
+    def stop(make, *args, **kwargs):
+        calls.append(1)
+        if len(calls) == 2:
+            raise KeyboardInterrupt
+        return retry(make, *args, **kwargs)
+
+    monkeypatch.setattr(gs, "acquire_with_retry", stop)
+    small = dict(gate_cycles=8, circuits=2, purity_circuits=0, shots=40, lengths=[1, 20], passes=2)
+    with pytest.raises(KeyboardInterrupt):
+        run_clifford_rb(context(Transmon(t1_us=5.0), tmp_path), STEP | small)
+    (file,) = tmp_path.rglob("*_data*.h5")
+    with h5py.File(file) as f:
+        d = {k: f[k][()] for k in f}
+    shots, k, *order = d["played"].astype(int)
+    assert shots == 20 and k == len(order) == len(d["sequence"])
+    z = d["iq_played"].reshape(k, shots).mean(1)
+    zero, one = (z[order.index(i)].real for i in (0, 1))
+    assert one - zero > 1  # sequences 0 and 1 are the prepared |0> and |1>
 
 
 def test_a_1_2_pulse_from_a_guess_is_named(tmp_path, monkeypatch):

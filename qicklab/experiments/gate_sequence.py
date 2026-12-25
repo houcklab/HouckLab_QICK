@@ -392,7 +392,18 @@ def max_gates(soccfg, gate, every=(), ef=None):
 
 
 def play_sequences(
-    soc, soccfg, cfg, sequences, shots, *, ef=None, passes=1, seed=0, every=(), progress=False
+    soc,
+    soccfg,
+    cfg,
+    sequences,
+    shots,
+    *,
+    ef=None,
+    passes=1,
+    seed=0,
+    every=(),
+    progress=False,
+    kept=None,
 ):
     """Play every (Gate, names) of `sequences`; return (list of complex IQ arrays, info).
 
@@ -400,11 +411,15 @@ def play_sequences(
     sequences in them are in a new random order each time, so that a drift hits every sequence
     alike. A sequence listed in `every` is in every program and gets shots * (number of programs).
     info: programs, their words, passes, and `played`, the order of play: shots, number of sequences, their indices, for one run after the other.
+    kept: a dict that holds `played` and the shots in that order (`iq_played`, a list of flat arrays)
+    while this function runs, for a caller that wants to save them when it is interrupted.
     """
     rng = np.random.default_rng(seed)
     programs = pack_sequences(soccfg, cfg["qubit_ch"], sequences, ef, rng, every)
     n = [shots // passes + (p < shots % passes) for p in range(passes)]
     out, words, played = [[] for _ in sequences], {}, []
+    kept = {} if kept is None else kept
+    kept.update(played=played, iq_played=[])
     for n_shots in n:
         if not n_shots:
             continue
@@ -422,6 +437,7 @@ def play_sequences(
                 out[i].append(z)
             words[int(k)] = sum(sequence_cost(*sequences[i], ef)[0] for i in programs[k])
             played += [n_shots, len(order), *order]
+            kept["iq_played"].append(np.ravel(iq))
     info = {"programs": programs, "words": [words[k] for k in sorted(words)], "passes": passes,
             "played": np.array(played)}  # fmt: skip
     return [np.concatenate(z) for z in out], info
