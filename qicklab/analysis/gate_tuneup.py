@@ -27,7 +27,9 @@ from scipy.optimize import least_squares
 from qicklab.analysis.clifford_rb import GATES_PER_CLIFFORD, fit_contrast, fit_leakage
 
 HALF_PI = np.pi / 2
-# loss of contrast (-ln d) per pulse of random circuits: angle error eps^2 / 3, phase error zeta^2 / 6
+# loss of contrast (-ln d) per pulse of random circuits: angle error eps^2 / 3, phase error zeta^2 / 6. They only
+# set the steps. Errors of neighboring pulses add, so the exact numbers are 0.45 and 0.23, and a step adds
+# a third more than planned; everything quoted was simulated with these steps
 LOSS_EPS, LOSS_ZETA = 1 / 3, 1 / 6
 STIFF = 3.0  # an unresolved curvature is raised by this many of its standard errors
 
