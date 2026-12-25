@@ -24,9 +24,9 @@ PARITY_LAG_US = 500.0
 # Below this slow_fraction the blob split is mostly qubit-like (a parity split at <= ~1 kHz
 # gives >= 0.4 at the 500 us lag, a pure |g>/|e> split ~0.1).
 PARITY_LIKE_MIN = 0.35
-# In a charge sweep the slow_fraction of a parity-like bias must also reach this share of the sweep's
-# best: a long-lived thermal |e> cloud passes PARITY_LIKE_MIN on its own (T1 above ~0.45 ms).
-PARK_SLOW_RATIO = 0.8
+# Below this slow_signal a charge sweep shows no slow process to park by: white noise alone gives
+# ~1 / sqrt(shots), a balanced parity pair 1 sigma apart ~0.2.
+SLOW_SIGNAL_MIN = 0.05
 # A parity-like reference whose slow_fraction falls below this fraction of its best since the park has
 # lost its parity split (the offset charge moved), whatever its separation reads (parity_split_lost).
 PARITY_LOST_RATIO = 0.5
@@ -105,20 +105,46 @@ def slow_fraction(z, keep, dt_us, lag_us=PARITY_LAG_US):
     return autocov(lag) / c1
 
 
-def park_index(scores, slow_fracs):
-    """Index of the charge bias to park at, from each bias's score (separation x balance, nan: 0) and
-    slow_fraction: the best score among the biases with a parity-like split. A score of 0 at that index
-    means that no bias shows two blobs.
+def slow_signal(i, q, keep, dt_us, lag_us=PARITY_LAG_US):
+    """Covariance of the IQ point with itself `lag_us` later (I and Q added, kept shot pairs only), over
+    its variance from shot to shot, which is mostly readout noise. NaN for a short record.
 
-    Every bias has the qubit's thermal |e> cloud. Where the parity splitting vanishes it is the only
-    second blob, and a few percent several sigma out can outscore the parity pair. A split is
-    parity-like when its slow_fraction reaches PARITY_LIKE_MIN and PARK_SLOW_RATIO of the sweep's
-    best. Where no bias is (switching above ~1 kHz) the score alone decides.
+    Every process that lasts longer than the lag adds to it on its own, whatever direction it moves the
+    point in: a parity pair d blob sigma apart about d^2 w0 w1 exp(-2 Gamma lag), the thermal |e> cloud
+    the same amount at every charge bias. slow_fraction is a ratio of the two and cannot tell them apart.
+    """
+    keep = np.asarray(keep, dtype=bool)
+    if not (dt_us > 0) or keep.sum() < 100:
+        return np.nan
+    lag = max(2, int(round(lag_us / dt_us)))
+    if keep.size <= 4 * lag:
+        return np.nan
+    slow = noise = 0.0
+    for x in (np.asarray(i, dtype=float), np.asarray(q, dtype=float)):
+        x = np.where(keep, x - x[keep].mean(), 0.0)
+
+        def autocov(k, x=x):
+            return np.sum(x[:-k] * x[k:]) / max(np.count_nonzero(keep[:-k] & keep[k:]), 1)
+
+        slow += autocov(lag)
+        noise += np.mean(x[keep] ** 2) - autocov(1)
+    return float(slow / noise) if noise > 0 else np.nan
+
+
+def park_index(scores, slow_signals):
+    """Index of the charge bias to park at, from each bias's score (separation x balance, nan: 0) and
+    slow_signal: the largest slow signal among the biases that show two blobs (score > 0). A score of 0
+    at that index means that no bias does.
+
+    Every bias has the qubit's thermal |e> cloud, and where the parity splitting vanishes it is the only
+    second blob: a few percent several sigma out can outscore the parity pair, and with a T1 near the
+    lag its slow_fraction is as large. But it adds the same slow signal at every bias, so the bias with
+    the largest one has the largest parity splitting. Where no bias has any (SLOW_SIGNAL_MIN: switching
+    much faster than the lag) the score alone decides.
     """
     score = np.nan_to_num(np.asarray(scores, dtype=float))
-    slow = np.where(score > 0, np.nan_to_num(np.asarray(slow_fracs, dtype=float)), 0.0)
-    like = slow >= max(PARITY_LIKE_MIN, PARK_SLOW_RATIO * slow.max())
-    return int(np.argmax(np.where(like, score, -1.0) if like.any() else score))
+    slow = np.where(score > 0, np.nan_to_num(np.asarray(slow_signals, dtype=float)), 0.0)
+    return int(np.argmax(slow if slow.max() > SLOW_SIGNAL_MIN else score))
 
 
 def block_separation_error(z, keep, n_blocks=N_BLOCKS):
@@ -150,9 +176,10 @@ def score_uss_point(i_shots, q_shots, t_us, n_blocks=N_BLOCKS, lag_us=PARITY_LAG
     and blob_sigma_iq (blob spacing and mean blob width along the blob axis, IQ units),
     across_sigma_iq (spread across the axis: the noise floor), center_i / center_q (median IQ of
     the kept shots), slow_fraction (see slow_fraction), kept_fraction (readout-dropout gate),
-    and modulated (bool: the gate found the dropout line).
+    modulated (bool: the gate found the dropout line) and, outside POINT_SCALARS, slow_signal (what a
+    charge scan parks by).
     """
-    out = {k: np.nan for k in POINT_SCALARS}
+    out = {k: np.nan for k in (*POINT_SCALARS, "slow_signal")}
     out["modulated"] = False
     try:
         i = np.asarray(i_shots, dtype=float).ravel()
@@ -183,6 +210,7 @@ def score_uss_point(i_shots, q_shots, t_us, n_blocks=N_BLOCKS, lag_us=PARITY_LAG
         )
         dt = float(np.median(np.diff(t[: min(t.size, 1000)]))) if t.size > 1 else np.nan
         out["slow_fraction"] = slow_fraction(qual["z"], keep, dt, lag_us)
+        out["slow_signal"] = slow_signal(i, q, keep, dt, lag_us)
         out["sep_err"] = block_separation_error(qual["z"], keep, n_blocks)
     except Exception as err:  # one bad point must not end a long scan
         print(f"[score_uss_point] scoring failed ({err!r}); point left NaN")

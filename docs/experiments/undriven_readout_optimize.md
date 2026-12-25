@@ -66,7 +66,7 @@ and the map is in units of "times better than the current readout".
 ## Sequence
 
 ```
-[charge scan at the reference]  -> park at the best separation x balance, parity-like first
+[charge scan at the reference]  -> park at the largest slow signal among biases with two blobs
 reference
 for each (gain, freq) in random order:          # shuffle=True
     every ref_every points: reference
@@ -185,10 +185,9 @@ Per acquisition, `score_uss_point` (`qicklab.analysis.uss_readout`):
   fitted on its own; the error is their standard deviation over the square root of their number.
   It includes the drift within the record. Blocks that read one blob are left out; NaN when fewer
   than two are left.
-- **Balance** `4 w0 w1` and **score** = separation × balance: the charge scans park at the
-  best score among the biases with a parity-like slow fraction, here also at least 0.8 of the
-  scan's best (as `charge_park_every` does), so a bias where only the thermal |e⟩ cloud is left does
-  not win.
+- **Balance** `4 w0 w1` and **score** = separation × balance. The charge scans do not park by the score but by the
+  slow signal, as [`charge_park_every`](undriven_single_shot.md) does, so a bias where only the thermal |e⟩ cloud is
+  left does not win.
 - **Slow fraction**: the autocovariance of the projected trace at a 500 µs lag over that at
   one shot, on kept shot pairs. White readout noise cancels in both. A parity telegraph keeps
   ~exp(−2Γ·lag) of it (~0.7 at Γ = 350 Hz), while a qubit |g⟩/|e⟩ split (thermal |e⟩,
@@ -299,12 +298,10 @@ re-raises; the yoko returns to the start bias either way.
   linewidth, it does so only roughly. The confirm stage checks the end result directly.
 - The slow-fraction threshold assumes a parity rate ≲ 1 kHz at a 500 µs lag. On a faster
   qubit, parity-like points can read as qubit-like.
-- Telling parity from thermal |e⟩ by the 500 µs lag needs a T1 well below 0.5 ms. Simulated with 3 to
-  6 % |e⟩ 4 to 6σ out, 350 Hz each way, the charge scan parks below 0.7 of the largest splitting in
-  3 of 36 scans at T1 = 180 and 300 µs, 11 of 36 at 500 µs and 18 of 36 at 800 µs. From about 0.45 ms on
-  points that show only |e⟩ also pass as parity-like, and the re-park can miss a parity node. On such
-  a qubit check the chosen bias with the [parity proof](undriven_single_shot.md#parity-proof).
-- The rule of the 0.8 share (2026-12-24) was checked on simulated scans only, not on recorded ones.
+- Telling parity from thermal |e⟩ by the slow fraction needs a T1 well below 0.5 ms. From about 0.45 ms on
+  *map* points that show only |e⟩ also pass as parity-like, and the re-park can miss a parity node. On such
+  a qubit check the chosen bias with the [parity proof](undriven_single_shot.md#parity-proof). The charge scan itself
+  does not use the slow fraction ([numbers](undriven_single_shot.md)); its rule was checked on simulated scans only.
 - The readout length (`ss_window`) is not swept. In the white-noise regime the separation
   grows as √(window), at the cost of time resolution.
 - The back-action screen compares with the reference readout only (see its section), and its

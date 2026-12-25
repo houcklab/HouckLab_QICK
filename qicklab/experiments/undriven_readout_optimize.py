@@ -176,7 +176,7 @@ class UndrivenReadoutOptimize(ExperimentClass):
 
     def _charge_scan(self, freq, gain, label):
         """Acquire at every bias of the charge grid at (freq, gain), then park the yoko at the bias
-        with the best separation x balance among the parity-like ones (park_index, as the charge
+        with the largest slow signal among those with two blobs (park_index, as the charge
         tracking); no two-blob bias keeps the previous park. Returns the scan record."""
         p = self.plan
         volts = p["voltages"]
@@ -197,7 +197,7 @@ class UndrivenReadoutOptimize(ExperimentClass):
                 f"    {v * 1e3:8.3f} mV: separation {r['sep_sigma']:5.2f} sigma, minority "
                 f"{r['w_minor']:.2f}, slow fraction {r['slow_fraction']:.2f}"
             )
-        best = park_index([r["score"] for r in rows], [r["slow_fraction"] for r in rows])
+        best = park_index([r["score"] for r in rows], [r["slow_signal"] for r in rows])
         if rows[best]["score"] > 0:
             v_best = float(volts[best])
             print(

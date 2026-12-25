@@ -31,7 +31,7 @@ from qicklab.analysis.undriven import (
     block_average_shots,
     project_onto_axis,
 )
-from qicklab.analysis.uss_readout import park_index, slow_fraction
+from qicklab.analysis.uss_readout import park_index, slow_signal
 from qicklab.core.acquisition import StreamTap, acquire_with_retry, raw_shot_buffers
 from qicklab.core.experiment import (
     ExperimentClass,
@@ -544,16 +544,17 @@ def _trace_inputs(d, prefix, tag):
 
 
 def _best_trace_point(d, prefixes, tag):
-    """(quality, k) of the prefix to show or park at (park_index: the best score among those with a
-    parity-like split), or (None, None)."""
-    points = []  # (k, score, slow fraction); the qualities hold the shots, too much for every bias
+    """(quality, k) of the prefix to show or park at (park_index: the largest slow signal among those
+    with two blobs), or (None, None)."""
+    points = []  # (k, score, slow signal); the qualities hold the shots, too much for every bias
     for k, prefix in enumerate(prefixes):
         shots = _trace_inputs(d, prefix, tag)
         if shots is None:
             continue
         qual = trace_point_quality(*shots, max_shots=_TRACE_MAX_SHOTS)
         dt_us = float(np.median(np.diff(shots[2][:1000]))) if shots[2].size > 1 else np.nan
-        points.append((k, qual["score"], slow_fraction(qual["z"], qual["keep"], dt_us)))
+        slow = slow_signal(qual["i"], qual["q"], qual["keep"], dt_us)
+        points.append((k, qual["score"], slow))
     if not points:
         return None, None
     ks, scores, slow = zip(*points, strict=True)
@@ -641,13 +642,13 @@ class _LiveFeed:
 
 
 def best_charge_bias(d):
-    """The charge-sweep bias with the best blob separation, for charge_park_every.
+    """The charge-sweep bias with the largest parity splitting, for charge_park_every.
 
-    `d`: a charge-sweep data dict (sweep_voltages, read_indices, V<k>_ raw shots). Scored on
-    the first read as the trace figure scores it: separation (mean blob sigma) x population
-    balance 4 w0 w1, after gating the readout dropout. A bias with a parity-like split wins over one
-    without (park_index): the thermal |e> cloud alone can score higher where the parity splitting
-    vanishes. Returns {index, voltage, separation_sigma, weights, score}, or None when no bias
+    `d`: a charge-sweep data dict (sweep_voltages, read_indices, V<k>_ raw shots). Judged on
+    the first read, after gating the readout dropout: the bias with the largest slow signal among those
+    that show two blobs (park_index). The blob separation x balance does not decide: the thermal |e>
+    cloud alone can score higher where the parity splitting vanishes.
+    Returns {index, voltage, separation_sigma, weights, score}, or None when no bias
     shows two blobs.
     """
     volts = np.asarray(d["sweep_voltages"], dtype=float)

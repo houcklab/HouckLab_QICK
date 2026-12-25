@@ -151,16 +151,19 @@ PLAN = [R.undriven_single_shot(charge_sweep=True, voltage_start=0.0,
   - Before passes 1, N+1, 2N+1, ... it runs one charge sweep over the same `voltage_*`
     grid (an ordinary charge-sweep file, see above), with `charge_park_shots` shots per
     bias (`None`: `shots`; ~1e5 is plenty to score the blobs and keeps the sweep short).
-  - It then ramps the yoko to the bias with the best blob separation × population
-    balance on the first read, the same rule that picks the trace figure's bias
-    (separation in mean blob σ × 4 w₀w₁, after gating the readout dropout), and waits
-    `charge_settle_s`. Biases with a parity-like split
-    ([slow fraction](undriven_readout_optimize.md#reading-the-result) ≥ 0.35 and ≥ 0.8 of the
-    sweep's best) win over the others:
-    the thermal |e> cloud is there at every bias, and where the parity splitting vanishes it can
-    outscore the parity pair. If no bias is parity-like the score alone decides. The passes until the next sweep are plain acquisitions there;
+  - It then ramps the yoko to the bias with the largest **slow signal** on the first read, among the
+    biases that show two blobs, the same rule that picks the trace figure's bias, and waits
+    `charge_settle_s`. The slow signal is the covariance of the IQ point with itself 500 µs later (I and Q
+    added, readout dropout gated out), over the shot-to-shot noise. The thermal |e> cloud adds the same to it at every
+    bias, the parity pair adds what changes with the bias. If no bias has a slow signal above 0.05 (switching much faster
+    than 500 µs) the best separation × balance decides. The passes until the next sweep are plain acquisitions there;
     their cfg carries `current_voltage` (the park bias) and `charge_park_sweep` (the
     sweep file that chose it).
+  - Simulated sweeps over a full charge period with 4 or 10 % |e> 4 to 7σ out, T1 0.1 to 1.5 ms, switching 150 to 900 per
+    second: parked below 0.7 of the largest splitting in 5 of 288. The separation × balance alone does so in 148, and the
+    rules by slow fraction of 21 and 24 December 2026 in 131 and 148: a |e> cloud that lives as long as the parity
+    state, or 10 % of it at any T1, passed them. **Take at least 1 s of shots per bias:** with 10k shots at 25 or 318 µs the new
+    rule missed 8 of 54. Not checked on recorded sweeps.
   - A sweep where BIC prefers one blob at every bias keeps the previous park (the start
     bias the first time) and says so. Before 2026-12-21 this never happened: the fit of one
     blob returned ~1.5 σ with even weights, so such a sweep parked at a random bias.
@@ -274,8 +277,7 @@ ragged list) raises `TypeError` naming the key and nothing is written.
   the two fitted Gaussians and their populations.
   - The title names the qubit, the time, the charge bias (charge sweep only), the readout gain
     (`pulse_gain`, so the points of a `readout_gain_sweep` are told apart) and the shot period.
-  - Charge sweep: the bias with the highest separation × 4·w0·w1 (separation weighted by
-    population balance) among the parity-like ones is shown, as for the park; the run prints
+  - Charge sweep: the bias with the largest slow signal is shown, as for the park; the run prints
     which.
   - Uses the first 1e6 raw shots of each point. A periodic readout-gain dropout (a 1.5-2.5 Hz
     line in the binned |IQ|, as on 2026-11-04) is gated out first: only the full-gain phase is

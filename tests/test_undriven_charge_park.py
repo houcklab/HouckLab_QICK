@@ -226,12 +226,37 @@ def test_a_long_lived_e_cloud_does_not_win_either(seed):
 
 
 @pytest.mark.parametrize(
+    ("t1_us", "p_e", "rate_hz", "angle_deg"),
+    [
+        (800.0, 0.04, 900.0, 40.0),  # the |e> cloud outlives the parity state
+        (150.0, 0.10, 400.0, 0.0),  # a hot qubit: 10 % |e> along the parity axis
+        (1000.0, 0.10, 150.0, 90.0),
+    ],
+)
+@pytest.mark.parametrize("seed", [4, 5])
+def test_the_park_follows_the_parity_splitting(seed, t1_us, p_e, rate_hz, angle_deg):
+    """A full charge period, splitting up to 3 sigma, |e> 6 sigma out at every bias. The splitting at
+    the park is at least 0.8 of the largest."""
+    rng, n, dt = np.random.default_rng([seed, int(t1_us)]), 40_000, 60.0
+    down, angle = 1e6 / t1_us, np.deg2rad(angle_deg)
+    split = 3.0 * np.abs(np.cos(2 * np.pi * (np.arange(8) / 8 + 0.03 * seed)))
+    d = {"sweep_voltages": 0.001 * np.arange(8), "read_indices": np.array([3])}
+    for k in range(8):
+        e = 6.0 * _telegraph(n, down * p_e / (1 - p_e), down, dt, rng)
+        x = split[k] * (_telegraph(n, rate_hz, rate_hz, dt, rng) - 0.5)
+        d[f"V{k}_i_raw3"] = x + e * np.cos(angle) + rng.normal(size=n)
+        d[f"V{k}_q_raw3"] = e * np.sin(angle) + rng.normal(size=n)
+        d[f"V{k}_shot_time_us3"] = np.arange(n) * dt
+    assert split[best_charge_bias(d)["index"]] > 0.8 * split.max()
+
+
+@pytest.mark.parametrize(
     ("scores", "slow", "best"),
     [
-        ([0.4, 1.2], [0.6, 0.06], 0),
-        ([0.4, 1.2], [0.05, 0.06], 1),  # neither parity-like: the score
-        ([0.4, np.nan], [np.nan, 0.6], 0),  # no score never wins, nor sets the sweep's best
-        ([0.4, 1.2, 0.8], [0.70, 0.40, 0.60], 2),  # 0.40 is parity-like, but not next to 0.70
+        ([0.4, 1.2], [0.6, 0.3], 0),  # the slow signal decides, not the score
+        ([0.4, 1.2], [0.03, 0.02], 1),  # no slow signal at all: the score
+        ([0.4, np.nan], [np.nan, 0.6], 0),  # a bias with one blob never wins
+        ([0.4, 0.0], [0.2, 0.6], 0),
         ([0.0, 0.0], [np.nan, np.nan], 0),
     ],
 )

@@ -573,22 +573,23 @@ def test_abort_saves_the_points_and_restores_the_bias(board, tmp_path, monkeypat
 @pytest.mark.parametrize(
     ("rows", "best"),
     [
-        ([(1.8, 0.5), (5.0, 0.06), (0.0, 0.0)], 0),  # not the bias with a thermal |e> cloud
-        ([(1.7, 0.5), (3.0, 0.4), (0.0, 0.0)], 1),  # the best separation x balance
-        ([(0.0, 0.0), (0.0, 0.0), (0.0, 0.0)], -1),  # one blob everywhere: the park stays
+        ([(1.8, 0.5, 0.7), (5.0, 0.2, 0.5), (0.0, 0.0, 0.5)], 0),  # not the thermal |e> cloud
+        ([(1.7, 0.5, 0.01), (3.0, 0.4, 0.01), (0.0, 0.0, 0.0)], 1),  # nothing slow: the best score
+        ([(0.0, 0.0, 0.5), (0.0, 0.0, 0.5), (0.0, 0.0, 0.5)], -1),  # one blob everywhere: stays
     ],
 )
-def test_charge_scan_parks_at_the_best_score(rows, best):
+def test_charge_scan_parks_at_the_largest_slow_signal(rows, best):
     exp = object.__new__(uro.UndrivenReadoutOptimize)
     exp.plan = {"voltages": np.array([0.0, 0.001, 0.002]), "settle_s": 0, "charge_shots": 100}
     exp.yoko, exp._scans, exp._v_park, exp._v_home = _Yoko(0.0), [], 0.0015, 0.0
     points = iter(rows)
 
     def point(freq, gain, shots, tag):
-        sep, w = next(points)
+        sep, w, slow = next(points)
         balance = 4 * w * (1 - w)
         row = dict.fromkeys(uro.POINT_SCALARS, np.nan) | dict.fromkeys(uro._SCAN_KEYS, np.nan)
-        return row | {"sep_sigma": sep, "w_minor": w, "balance": balance, "score": sep * balance}
+        row |= {"sep_sigma": sep, "w_minor": w, "balance": balance, "score": sep * balance}
+        return row | {"slow_signal": slow}
 
     exp._acquire_point = point
     scan = exp._charge_scan(6842.0, 1500, "start")
