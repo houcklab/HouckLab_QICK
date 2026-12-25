@@ -205,15 +205,17 @@ Simulated, 23.3 ns slot, only decoherence, 30 circuits at each of the 8 default 
 lengths, `relax_delay` = 5 T1. Median of the quoted errors over 4 to 12 repeats, relative to the error per gate. The mean total
 error was within 1 % of the true one in every row. Board time without compiling and loading.
 
-| Error per gate | T1 = T2 | Shots | Total error | Incoherent error | Leakage limit (95 %) | Limit from T1, echo | Time (standard + purity) |
+| Error per gate | T1 = T2 | Shots | Total error | Incoherent error | Leakage limit (95 %) | Limit from T1, echo | Time |
 |---|---|---|---|---|---|---|---|
-| 1e-3 | 12 us | 500 | 1.4 % | 2.2 % | 1.3e-6 | 4 % | 0.1 + 0.2 min |
-| 1e-4 | 116 us | 500 | 1.1 % | 1.7 % | 1.2e-7 | 4 % | 1.3 + 1.5 min |
-| 1e-4 | 116 us | 2000 | 0.7 % | 1.0 % | 3e-8 | 2 % | 5 + 6 min |
-| 3e-5 | 388 us | 500 | 1.3 % | 3.0 % | 7e-8 | 3 % | 4 + 5 min |
-| 1e-5 | 1160 us | 500 | 2.0 % | 5 % | 6e-8 | 3 % | 12 + 14 min |
-| 1e-5 | 1160 us | 2000 | 1.1 % | 2.3 % | 2e-8 | 2 % | 47 + 56 min |
+| 1e-3 | 12 us | 500 | 1.4 % | 2.2 % | 1.3e-6 | 4 % | 0.3 min |
+| 1e-4 | 116 us | 500 | 1.1 % | 1.7 % | 1.2e-7 | 4 % | 5 min |
+| 1e-4 | 116 us | 2000 | 0.7 % | 1.0 % | 3e-8 | 2 % | 19 min |
+| 3e-5 | 388 us | 500 | 1.3 % | 3.0 % | 7e-8 | 3 % | 16 min |
+| 1e-5 | 1160 us | 500 | 2.0 % | 5 % | 6e-8 | 3 % | 47 min |
+| 1e-5 | 1160 us | 2000 | 1.1 % | 2.3 % | 2e-8 | 2 % | 3.1 h |
 
+- About 40 % of the time goes to the prepared states 0, 1 and 2, which every program plays again. The purity circuits take 30 %:
+  `purity_circuits=0` leaves them out.
 - **1e-4 +- 10 %** needs well under a minute of shots. The scatter between circuits decides if the error is
   coherent: with half of the error coherent, 20 circuits per length gave 9 %, whatever the number of shots. Leakage caused by
   the pulses scatters in the same way (15 % with 40 circuits). More circuits help there, more shots do not.

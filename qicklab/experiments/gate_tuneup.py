@@ -94,10 +94,11 @@ class GateTuneup(ExperimentClass):
         readout = calibrate_readout(*iq[:k])
         contrast = readout.assign[0, 0] - readout.assign[0, 1]
         noise = np.sqrt(0.5 / min(len(z) for z in iq[:2]))
-        slots = sum(len(names) for _, names in sequences) * self._slot_us(center)
         print(f"[gate_tuneup] {label}: {len(items)} sequences x {shots} shots in "
               f"{len(info['programs'])} programs, readout contrast {contrast:.3f}")  # fmt: skip
-        self.wall_us += shots * (len(items) * (cfg["relax_delay"] + cfg["length"]) + slots)
+        rest = cfg["relax_delay"] + cfg["length"]  # the prepared states play in every program
+        self.wall_us += sum(len(z) * (rest + len(names) * self._slot_us(center))
+                            for z, (_, names) in zip(iq, sequences, strict=True))  # fmt: skip
         if not contrast > max(5 * noise, 0.05):
             raise TuneupFailed(
                 f"the readout does not tell |0> from the state after two pulses (contrast "

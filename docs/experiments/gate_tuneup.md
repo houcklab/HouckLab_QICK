@@ -189,7 +189,8 @@ All numbers here are simulated: a transmon with -200 MHz anharmonicity unless no
 noisy single-shot readout. The start is off by up to 2 MHz and 10 % in gain, with `drag` = 1. "Error over best" is the true
 error of the returned gate divided by the smallest one that this pulse family reaches with the device fully known.
 Board time is for `relax_delay` = 500 us and leaves out compiling and loading. It grows in proportion to `relax_delay`
-and to `shots`.
+and to `shots`. **The times in the tables also leave out the prepared states 0, 1 and 2, which every program plays again: add
+15 % at T1 = 30 us, 35 % at 100 us and 90 % at 300 us** (one run each, 200 shots). `wall_s` in the file counts them.
 
 **Against shots**, gate of 23.3 ns, 12 tune-ups per row:
 
@@ -216,6 +217,8 @@ above the best. The repeat does not resolve less than that at T1 = 300 us, so th
 - The quoted uncertainty of the final error should be about a third larger: over 104 tune-ups the deviation in units of it had
   a standard deviation of 1.3 and a mean of -0.35. For frequency and gain this standard deviation was between 0.5 and 1.4,
   depending on the case. The uncertainty of `vz_deg` is generous.
+- **Readout.** With a contrast of 0.38 between 0 and 1, 200 shots were not enough: 6 of 6 tune-ups at T1 = 100 us ended as "not
+  converged", with gates 2 to 9 % above the best. Improve the readout first, or take more shots.
 - Frequency is good to about 0.01 MHz and gain to 0.1 to 0.2 % at 23 ns.
 - `drag` is good to 0.01 at 9 ns and 0.05 at 23 ns. Longer gates hardly depend on it.
 - An optimal start was returned unchanged in 30 of 40 runs. In the others the error rose by at most 1.6 %.
