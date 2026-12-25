@@ -363,41 +363,68 @@ def fit_surface(u, y, y_without, known=(), near=(), reach=1.5):
 # --- 1-2 transition ----------------------------------------------------------------------------
 
 
-def _project(shape, z):
-    """Best complex a, b of z = a + b shape, and the residual."""
-    A = np.column_stack([np.ones(len(z)), shape]).astype(complex)
-    c, *_ = np.linalg.lstsq(A, z, rcond=None)
-    return c, z - A @ c
+MIN_MOVED = 0.7  # a 1-2 pulse that moves less of level 1 is no pi pulse
+GOOD_MOVED = 0.85  # below, the line is split, or level 2 decays during the readout
 
 
-def _fit_shape(shape, x, z, starts, low, high):
-    """Least squares over the nonlinear parameters of `shape`; the two complex amplitudes are solved.
-    Returns (p, errors, (a, b), significance of b)."""
-    x = np.asarray(x, float)
+def _fit_shape(shape, x, shots, starts, low, high):
+    """Least squares fit of mean(shots) = a + b shape(x, *p), shots (point, shot), complex a and b.
+    Returns (p, errors, (a, b), significance of b).
+
+    The signal is turned onto the real axis, and both parts have the weights of their own scatter:
+    shots that are divided between two levels scatter along the signal, most of all on the flanks."""
+    x, z = np.asarray(x, float), np.mean(shots, axis=1)
+    turn = np.exp(-0.5j * np.angle(np.sum((z - z.mean()) ** 2)))
+    parts = [((shots * turn).real, 1 / turn), ((shots * turn).imag, 1j / turn)]
+    parts = [(v.mean(1), v.std(1, ddof=1) / np.sqrt(v.shape[1]), unit) for v, unit in parts]
+
+    def solve(s):
+        """Residuals in errors, (a, b) and the squared significance of b."""
+        res, c, seen = [], np.zeros(2, complex), 0.0
+        for y, err, unit in parts:
+            A = np.column_stack([np.ones(len(x)), s]) / err[:, None]
+            k, *_ = np.linalg.lstsq(A, y / err, rcond=None)
+            res.append(y / err - A @ k)
+            c += k * unit
+            seen += k[1] ** 2 * np.sum(((s - np.average(s, weights=err**-2.0)) / err) ** 2)
+        return np.concatenate(res), c, seen
 
     def res(p):
-        r = _project(shape(x, *p), z)[1]
-        return np.concatenate([r.real, r.imag])
+        return solve(shape(x, *p))[0]
 
     width = np.subtract(high, low)
     fits = [
         least_squares(res, s, bounds=(low, high), max_nfev=60, x_scale=width / 10) for s in starts
     ]
     fit = min(fits, key=lambda f: f.cost)
-    var = 2 * fit.cost / max(1, 2 * len(z) - 4 - len(fit.x))
+    var = max(1.0, 2 * fit.cost / max(1, 2 * len(z) - 4 - len(fit.x)))
     err = np.sqrt(np.diag(np.linalg.pinv(fit.jac.T @ fit.jac)) * var)
-    s = shape(x, *fit.x)
-    c = _project(s, z)[0]
-    signal = abs(c[1]) * np.sqrt(np.sum((s - s.mean()) ** 2) / max(var, 1e-30))
-    return fit.x, err, c, signal
+    _, c, seen = solve(shape(x, *fit.x))
+    return fit.x, err, c, np.sqrt(seen / var)
 
 
-def fit_ef_line(f_mhz, z, pulse_us):
-    """Center of the 1-2 line from the mean IQ z after pi, EF pulse against the EF frequency.
+def moved_share(shots, before, b):
+    """(share of level 1 that a pulse carries to 2 when it displaces the mean signal by b, error).
+
+    shots, before: IQ (point, shot) with and without that pulse at several strengths. Where 2 reads is not
+    known, so the displacement P d alone does not give P. The scatter does: along d it grows by P (1 - P) d^2."""
+    x, y = ((v * np.conj(b) / abs(b)).real for v in (shots, before))
+    n = x.shape[1]
+    noise = (x.var(1, ddof=1) + y.var(1, ddof=1)) / n
+    m = x.mean(1) - y.mean(1)
+    both = x.var(1, ddof=1) - y.var(1, ddof=1).mean() + m**2 - noise  # P d^2
+    d = (m @ both) / max(m @ m - noise.sum(), 1e-30)
+    err = np.sqrt(np.mean((both - d * m) ** 2) / max(m @ m, 1e-30))
+    share = abs(b) / d if d > 0 else np.nan
+    return share, share * err / d
+
+
+def fit_ef_line(f_mhz, shots, pulse_us):
+    """Center of the 1-2 line from the IQ (point, shot) after pi, EF pulse against the EF frequency.
 
     Returns dict(f, f_err, ok, reason). The line of a short pulse of length pulse_us is taken as a
     Gaussian of free width: its center does not depend on the shape as long as it is symmetric."""
-    f, z = np.asarray(f_mhz, float), np.asarray(z)
+    f = np.asarray(f_mhz, float)
     width = 0.8 / pulse_us  # about the half width at half maximum for a raised-cosine pi pulse
     low, high = [f.min(), width / 6], [f.max(), 3 * width]
 
@@ -405,7 +432,7 @@ def fit_ef_line(f_mhz, z, pulse_us):
         return np.exp(-(((x - f0) / w) ** 2) / 2)
 
     starts = [(f0, width / 2) for f0 in np.linspace(f.min(), f.max(), 9)[1:-1]]
-    p, err, c, signal = _fit_shape(shape, f, z, starts, low, high)
+    p, err, c, signal = _fit_shape(shape, f, shots, starts, low, high)
     reason = ""
     if signal < 6:
         reason = "no line in the sweep"
@@ -417,20 +444,37 @@ def fit_ef_line(f_mhz, z, pulse_us):
             "signal": float(signal), "ok": not reason, "reason": reason}  # fmt: skip
 
 
-def fit_ef_rabi(gain, z):
-    """Pi gain from the mean IQ against the gain of the EF pulse, z = a + b sin^2(pi g / 2 g_pi)."""
-    g, z = np.asarray(gain, float), np.asarray(z)
+def fit_ef_rabi(gain, shots, before):
+    """Pi gain from the IQ (point, shot) against the gain of the EF pulse, mean = a + b sin^2(pi g / 2 g_pi).
+    before: the same without the EF pulse. `moved`: share of level 1 that the pi pulse carries to 2.
+
+    A tone moves only the charge parity it is resonant with, if the two lines lie further apart than the
+    pulse is wide. The line in the middle of the two, or one of them, then looks like a good one."""
+    g = np.asarray(gain, float)
 
     def shape(x, g_pi):
         return np.sin(HALF_PI * x / g_pi) ** 2
 
     top = g.max()
     starts = [(s * top,) for s in (0.3, 0.45, 0.6, 0.8, 1.1)]
-    p, err, c, signal = _fit_shape(shape, g, z, starts, [0.2 * top], [3 * top])
-    reason = ""
+    p, err, c, signal = _fit_shape(shape, g, shots, starts, [0.2 * top], [3 * top])
+    moved, moved_err = moved_share(shots, before, c[1])
+    moved_err = np.hypot(moved_err, moved / signal)
+    most = moved + 2 * moved_err
+    reason = warning = ""
     if signal < 6:
         reason = "no oscillation in the sweep"
     elif p[0] > 0.95 * top:
         reason = "the sweep does not reach a pi pulse"
-    return {"gain": float(p[0]), "gain_err": float(err[0]), "a": c[0], "b": c[1],
-            "signal": float(signal), "ok": not reason, "reason": reason}  # fmt: skip
+    elif most < MIN_MOVED:
+        reason = (f"the best pulse moves only {100 * moved:.0f} % of level 1: the line is split by the charge "
+                  "parity (park the bias where the two meet, or give a shorter pulse, ef_cycles) or wider than "
+                  "the pulse")  # fmt: skip
+    elif most < GOOD_MOVED:
+        warning = (f"the pulse moves only {100 * moved:.0f} % of level 1: the line is split by the charge parity "
+                   "and f12 may be the one of a single parity, or level 2 decays during the readout")  # fmt: skip
+    elif not moved_err < 0.08:
+        warning = "the readout is too weak to tell whether the pulse moves all of level 1"
+    return {"gain": float(p[0]), "gain_err": float(err[0]), "a": c[0], "b": c[1], "moved": float(moved),
+            "moved_err": float(moved_err), "signal": float(signal), "ok": not reason, "reason": reason,
+            "warning": warning}  # fmt: skip

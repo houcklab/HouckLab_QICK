@@ -112,6 +112,11 @@ def run_ef_calibration(ctx, ef_params):
     if p["anharm_mhz"] is None:
         raise ValueError("ef_calibration: give anharm_mhz, a guess within ef_span_mhz")
     f_ge, n = float(ctx.qubit_frequency_center), int(p["ef_cycles"])
+    pulse_us = n / ctx.soccfg["gens"][ctx.config["qubit_ch"]]["f_fabric"]
+    if abs(p["anharm_mhz"]) < p["ef_span_mhz"] + 1.5 / pulse_us:
+        raise ValueError(f"ef_calibration: the 0-1 line at anharm_mhz=0 lies in or next to the sweep "
+                         f"({p['anharm_mhz']:g} +- {p['ef_span_mhz']:g} MHz) and would be taken for the 1-2 line: "
+                         "correct anharm_mhz or give a smaller ef_span_mhz")  # fmt: skip
     pi2_gain = _area_gain(ctx, n)
     if np.sqrt(2) * pi2_gain > GAIN_MAX:
         need = int(np.ceil(np.sqrt(2) * pi2_gain * n / GAIN_MAX))

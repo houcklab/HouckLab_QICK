@@ -529,6 +529,66 @@ def test_ef_calibration_says_when_there_is_no_line(tmp_path, monkeypatch):
     assert r["ef"] is None and np.isnan(r["anharm_mhz"])
 
 
+class TwoParities:
+    """The 1-2 line lies `split` higher for half of the shots."""
+
+    def __init__(self, split):
+        self.players = [
+            FastPlayer(Transmon(anharm=-190.0 + x, **DECAY)) for x in (-split / 2, split / 2)
+        ]
+
+    def play(self, *args, **kwargs):
+        (iq, *rest), (other, *_) = (p.play(*args, **kwargs) for p in self.players)
+        return np.where(np.arange(np.shape(iq)[1]) % 2, iq, other), *rest
+
+
+@pytest.mark.parametrize("split, share", [(8, 0.81), (16, 0.42), (32, 0.5)])
+def test_a_split_1_2_line_is_not_a_good_pulse(split, share, tmp_path, monkeypatch, capsys):
+    """Split by 32 MHz the pulse drives one parity only, and the anharmonicity is 16 MHz off."""
+    monkeypatch.setattr(gt, "play_sequences", TwoParities(split).play)
+    r = runs.run_ef_calibration(context(Transmon(), tmp_path), EF_PARAMS | {"shots": 300})
+    with h5py.File(next(tmp_path.rglob("*.h5"))) as f:
+        assert f["rabi_moved"][()] == pytest.approx(share, abs=0.08)
+    said = capsys.readouterr().out
+    if split < 10:
+        assert (
+            r["anharm_mhz"] == pytest.approx(-190.0, abs=1.5)
+            and "WARNING: the pulse moves only" in said
+        )
+    else:
+        assert r["ef"] is None and "failed: the best pulse moves only" in said
+
+
+def test_the_errors_of_the_1_2_fits_and_a_full_pulse():
+    """Shots divided between two levels scatter most on the flanks of the line."""
+    rng, pulse_us, f, g = (
+        np.random.default_rng(0),
+        0.093,
+        np.linspace(-40, 40, 41),
+        np.linspace(0, 2.2, 21),
+    )
+
+    def shots(p):
+        k = rng.random((len(p), 200)) < np.asarray(p)[:, None]
+        return (
+            5 + (3j - 2) * k + rng.normal(size=k.shape) + 1j * rng.normal(size=k.shape)
+        ) * np.exp(0.7j)
+
+    pulls = []
+    for _ in range(40):
+        line = fits.fit_ef_line(f, shots(np.exp(-(((f - 3) / 6) ** 2) / 2)), pulse_us)
+        rabi = fits.fit_ef_rabi(g, shots(np.sin(np.pi / 2 * g / 1.1) ** 2), shots(0 * g))
+        assert line["ok"] and rabi["ok"] and not rabi["warning"]
+        pulls.append([(line["f"] - 3) / line["f_err"], (rabi["gain"] - 1.1) / rabi["gain_err"],
+                      (rabi["moved"] - 1) / rabi["moved_err"]])  # fmt: skip
+    assert np.all(np.abs(np.mean(pulls, 0)) < 0.55) and np.all(np.abs(np.std(pulls, 0) - 1) < 0.35)
+
+
+def test_ef_calibration_refuses_a_sweep_over_the_0_1_line(tmp_path):
+    with pytest.raises(ValueError, match="0-1 line"):
+        runs.run_ef_calibration(context(Transmon(), tmp_path), EF_PARAMS | {"anharm_mhz": -30})
+
+
 def test_an_anharmonicity_without_a_measured_f01_has_no_error(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(gt, "play_sequences", FastPlayer(Transmon(anharm=-190.0, **DECAY)).play)
     monkeypatch.setattr(gt.EFCalibration, "_f01", lambda self: (np.nan, np.nan))

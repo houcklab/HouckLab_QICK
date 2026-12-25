@@ -151,7 +151,8 @@ The figure shows the error against the round and the decay of the three settings
 
 | Dataset (`EFCalibration`) | Content |
 |---|---|
-| `ef_json`, `anharm_mhz`, `anharm_mhz_err`, `ef_ok`, `ef_reason` | the 1-2 pulse and the anharmonicity |
+| `ef_json`, `anharm_mhz`, `anharm_mhz_err`, `ef_ok`, `ef_reason`, `ef_warning` | the 1-2 pulse and the anharmonicity |
+| `rabi_moved`, `rabi_moved_err` | share of level 1 that the pi pulse carries to level 2 |
 | `f01_mhz`, `f01_mhz_err` | the qubit frequency from trains with idles |
 | `f_mhz`, `line_iq`, `gains`, `rabi_iq` | IQ (point, state 0 / 1 / after the 1-2 pulse, shot) of both sweeps |
 
@@ -181,7 +182,26 @@ number should come from `clifford_rb`.
 **1-2 calibration.** A Gaussian line is fitted to the complex signal against frequency, then sin^2(pi g / 2 g_pi) against
 gain. The anharmonicity is the line center minus f01, and its error holds both. If the trains for f01 fail, it is taken against
 the given qubit frequency, without an error, and the printout says so. A signal below 6 standard deviations, a line at the edge
-of the sweep or a sweep that does not reach a pi pulse is reported as failed.
+of the sweep or a sweep that does not reach a pi pulse is reported as failed. So the guess must be within 30 MHz at the default span
+of 40. A sweep that would contain the 0-1 line is refused.
+
+**Does the pulse move all of level 1?** The two charge parities have different 1-2 frequencies. When these lie further apart than the pulse is
+wide, the tone drives one parity, or both badly, and both sweeps still look good. Where level 2 reads is not known, so the size of
+the signal does not show it. The scatter of the shots does: a pulse that moves the share P shifts the mean by P d and adds P (1 - P) d^2 to the
+variance, which gives P and d. Below 70 % the calibration fails, below 85 % it warns. Simulated with 93 ns pulses, 200 shots per point, 30 runs per row:
+
+| Distance of the two lines (MHz) | Share moved: true / found | Result |
+|---|---|---|
+| 0 | 1.00 / 1.00 | ok |
+| 4 | 0.95 / 0.95 | ok |
+| 10 | 0.72 / 0.73 | warning; f12 is the middle of the two |
+| 15, 20 | 0.47, 0.25 / 0.47, 0.24 | failed |
+| 30 | 0.50 / 0.50 | failed; the line found was the one of a single parity, 15 MHz off |
+| 30, one parity 65 % of the time | 0.65 / 0.65 | failed; 15 MHz off |
+
+Remedy: park the bias where the two lines meet, or shorten the pulse (`ef_cycles`): half the length is twice as wide and needs twice the gain. With 2 almost on top
+of 1 in the IQ plane (0.6 widths) the share is known to 0.14 only, and a warning says that it is not tested. Decay of level 2 during
+the readout lowers it a little: 0.95 for a window of a tenth of T1.
 
 ## Precision against run time
 
@@ -229,7 +249,8 @@ above the best. The repeat does not resolve less than that at T1 = 300 us, so th
 `relax_delay` = 500 us. In 3 simulated runs with the given qubit frequency 0, 1 and 2 MHz off, f01 came out within 0.01 MHz and
 f12 0.06 to 0.18 MHz too high, with errors of 0.06 to 0.18 MHz.
 One simulated run (T1 = 40 us, 100 shots, 52 points) gave the anharmonicity as -188.06 +- 0.14 MHz where -188 was true, and
-the pi gain to 0.5 %. The honesty of these two errors was not tested over many runs.
+the pi gain to 0.5 %. In a second, independent simulation (270 runs, 200 shots) the 95 % interval held the frequency in 87 to 100 % of the runs of
+each case, and the gain in 87 to 100 %. The scatter was 0.10 to 0.15 MHz with 2 well apart and 0.4 MHz with 2 almost on top of 1.
 
 ## What limits the gate
 

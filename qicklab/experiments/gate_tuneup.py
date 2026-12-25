@@ -531,16 +531,25 @@ class EFCalibration(ExperimentClass):
         f = guess.freq_mhz + np.linspace(-1, 1, int(cfg["ef_points"])) * cfg["ef_span_mhz"]
         line_iq = self._sweep([replace(guess, freq_mhz=float(x)) for x in f])
         pulse_us = guess.gate_cycles / self.soccfg["gens"][cfg["qubit_ch"]]["f_fabric"]
-        line = fits.fit_ef_line(f, line_iq[:, 2].mean(1), pulse_us)
-        d = {"f_mhz": f, "line_iq": line_iq, "ef_ok": False, "ef_reason": line["reason"]}
+        line = fits.fit_ef_line(f, line_iq[:, 2], pulse_us)
+        d = {
+            "f_mhz": f,
+            "line_iq": line_iq,
+            "ef_ok": False,
+            "ef_reason": line["reason"],
+            "ef_warning": "",
+        }
         d.update({f"line_{k}": v for k, v in line.items() if k not in ("ok", "reason")})
         if line["ok"]:
             at = replace(guess, freq_mhz=line["f"])
             gains = np.unique(np.round(np.linspace(0, min(2.2 * guess.gain, GAIN_MAX), 21)))
             rabi_iq = self._sweep([replace(at, gain=int(g)) for g in gains])
-            rabi = fits.fit_ef_rabi(gains, rabi_iq[:, 2].mean(1))
+            rabi = fits.fit_ef_rabi(gains, rabi_iq[:, 2], rabi_iq[:, 1])
             d.update(gains=gains, rabi_iq=rabi_iq, ef_ok=rabi["ok"], ef_reason=rabi["reason"])
-            d.update({f"rabi_{k}": v for k, v in rabi.items() if k not in ("ok", "reason")})
+            d["ef_warning"] = rabi["warning"]
+            d.update(
+                {f"rabi_{k}": v for k, v in rabi.items() if k not in ("ok", "reason", "warning")}
+            )
             if rabi["ok"]:
                 f01, f01_err = self._f01()
                 d.update(f01_mhz=f01, f01_mhz_err=f01_err)
@@ -558,7 +567,10 @@ class EFCalibration(ExperimentClass):
                     f"MHz against the given f01 = {f_ge:.3f} MHz, which was not measured: no error"
                 )
             print(f"[ef_calibration] f12 = {line['f']:.3f} +- {line['f_err']:.3f} MHz, anharmonicity "
-                  f"{self.anharm_mhz:.2f} {against}, pi gain {self.ef.gain} +- {rabi['gain_err']:.0f}")  # fmt: skip
+                  f"{self.anharm_mhz:.2f} {against}, pi gain {self.ef.gain} +- {rabi['gain_err']:.0f}, "
+                  f"moves {100 * rabi['moved']:.0f} % of level 1")  # fmt: skip
+            if d["ef_warning"]:
+                print(f"[ef_calibration] WARNING: {d['ef_warning']}")
         else:
             print(f"[ef_calibration] failed: {d['ef_reason']}")
         self.data = {"config": cfg, "data": d}
