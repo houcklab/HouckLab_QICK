@@ -8,11 +8,13 @@ qicklab.analysis.level_populations fits all of them together. docs/experiments/l
 import json
 import os
 import time
+from fractions import Fraction
 
 import matplotlib.pyplot as plt
 import numpy as np
 
 from qicklab.analysis.level_populations import (
+    MISFIT_P,
     SEEN_SIGMA,
     Sequences,
     analyze_levels,
@@ -24,7 +26,11 @@ from qicklab.core.config import GAIN_MAX, check_gain
 from qicklab.core.experiment import ExperimentClass, write_h5_provenance
 from qicklab.core.limits import check_program
 from qicklab.experiments.gate_sequence import Gate
-from qicklab.experiments.noise_spectrum import PulseTrainProgram, save_with_shots
+from qicklab.experiments.noise_spectrum import (
+    PulseTrainProgram,
+    drive_gain_per_mhz,
+    save_with_shots,
+)
 
 _LOG = "[LevelPopulations]"
 # "a": pi pulse on 0-1, "b": pi pulse on 1-2. The sequence without a pulse follows one that hardly
@@ -32,8 +38,9 @@ _LOG = "[LevelPopulations]"
 ORDERS = ("b", "", "a", "ab", "ba", "aba")
 WAITED = (("a", ""), ("a", "ba"), ("ab", ""), ("ab", "ba"))  # pulses before and after a wait
 RAMP_CYCLES = 32  # raised-cosine edges of a burst, 74 ns: narrow in frequency
-MAX_TONE_CYCLES = 2**16 - 1  # 16-bit length register; longer bursts are joined pulses
-BURST_CLEARANCE_MHZ = 30.0  # from 0-1, 1-2 and the two-photon 0-2 transition
+MAX_TONE_CYCLES = 2**16 - 1  # 16-bit length register; longer bursts are a loop of equal pulses
+BURST_CLEARANCE_MHZ = 30.0  # from 0-1, 1-2 and the two-photon 0-2 transition, and at least
+BURST_CLEARANCE_RABI = 5.0  # this many times the Rabi frequency the burst has on it
 SERIES_RATIOS = {"01": "ratio_01", "12": "rate_ratio_12"}  # fitted against the thermometer
 SERIES_KEYS = ("p1", "p1_err", "p2", "p2_err", "ratio_01", "ratio_01_err", "ratio_12", "ratio_12_err",
                "rate_ratio_12", "rate_ratio_12_err",
@@ -60,6 +67,13 @@ class LevelProgram(PulseTrainProgram):
             data = w * self.soccfg.get_maxv(ch)
             self.add_envelope(ch, name, idata=np.real(data), qdata=np.imag(data))
         self.ef_us = ef.gate_cycles / gen["f_fabric"]
+        # equal parts of the flat top that end on a cycle of both clocks: no gap between them
+        clocks = Fraction(gen["f_fabric"] / self.soccfg["tprocs"][0]["f_time"])
+        unit = clocks.limit_denominator(1000).numerator
+        left = self.us2cycles(cfg["burst_length"], gen_ch=ch)
+        self.parts = int(np.ceil(left / (MAX_TONE_CYCLES // unit * unit)))
+        self.part_cycles = max(int(round(left / self.parts / unit)), 1) * unit
+        self.burst_us = (2 * RAMP_CYCLES + 3 + self.parts * self.part_cycles) / gen["f_fabric"]
         arb = dict(style="arb")
         self.pulses = {
             "a": arb | dict(freq=self.freq2reg(cfg["f_ge"], gen_ch=ch), gain=cfg["pi_gain"], waveform="qubit"),
@@ -72,20 +86,24 @@ class LevelProgram(PulseTrainProgram):
         self.pulse(ch=self.q_ch)
 
     def _burst(self, gain):
-        """Edges and flat part as separate pulses: one constant pulse lasts at most MAX_TONE_CYCLES, and
-        on an interpolated generator (axis_sg_int4) qick's flat_top adds a silent pulse as long as the
-        flat part, which would hold the first pi pulse back."""
+        """Edges and flat part as separate pulses, the flat part from a loop: one constant pulse lasts at
+        most MAX_TONE_CYCLES, and on an interpolated generator (axis_sg_int4) qick's flat_top adds a
+        silent pulse as long as the flat part, which would hold the first pi pulse back."""
         ch = self.q_ch
         freq = self.freq2reg(self.cfg["burst_freq"], gen_ch=ch)
         self._segment(style="arb", freq=freq, gain=gain, waveform="rise")
-        left = self.us2cycles(self.cfg["burst_length"], gen_ch=ch)
-        parts = int(np.ceil(left / MAX_TONE_CYCLES))
+        self.sync_all()
         # a constant tone has twice the amplitude of an envelope of the same gain
         flat = int(gain * self.soccfg["gens"][ch]["maxv_scale"] / 2)
-        for k in range(parts):
-            self._segment(
-                style="const", freq=freq, gain=flat, length=left // parts + (k < left % parts)
-            )
+        self.set_pulse_registers(
+            ch=ch, style="const", freq=freq, phase=0, gain=flat, length=self.part_cycles
+        )
+        label = f"BURST_{len(self.prog_list)}"
+        self.regwi(self.page, self.r_loop, self.parts - 1)
+        self.label(label)
+        self.pulse(ch=ch)
+        self.sync_all()
+        self.loopnz(self.page, self.r_loop, label)
         self._segment(style="arb", freq=freq, gain=gain, waveform="fall")
         # empties the output filter of an interpolated generator
         self._segment(style="const", freq=freq, gain=0, length=3)
@@ -113,7 +131,6 @@ class LevelPopulations(ExperimentClass):
 
     def acquire(self, progress=False):
         cfg = self.cfg
-        gen = self.soccfg["gens"][cfg["qubit_ch"]]
         cycles = [self.soccfg.us2cycles(t) for t in cfg["waits"]]
         gains = [0, *cfg["burst_gains"]]
         plan = [(prep, 0, "", 0) for prep in ORDERS]
@@ -125,10 +142,12 @@ class LevelPopulations(ExperimentClass):
         ro = cfg["ro_chs"][0]
         offset_us = prog.adc_trig_offset_cycles / f_time
         tone_us = prog.readout_tone_cycles / self.soccfg["gens"][cfg["res_ch"]]["f_fabric"]
-        burst_us = 0.0
+        rabi, tone_p1 = np.zeros(len(gains)), np.zeros(len(gains))
         if len(gains) > 1:
-            burst_cycles = self.soccfg.us2cycles(cfg["burst_length"], gen_ch=cfg["qubit_ch"])
-            burst_us = (2 * RAMP_CYCLES + 3 + burst_cycles) / gen["f_fabric"]
+            rabi = burst_rabi_mhz(self.soccfg, cfg, gains)
+            tone_p1 = tone_excitation(
+                rabi, cfg["burst_freq"] - cfg["f_ge"], prog.burst_us, cfg["t1_guess_us"]
+            )
         print(
             f"{_LOG} {cfg['shots']} shots of {len(plan)} sequences ({shot_us * 1e-3:.1f} ms): "
             f"{cfg['shots'] * shot_us * 1e-6 / 60:.1f} min; program {words} words"
@@ -142,7 +161,9 @@ class LevelPopulations(ExperimentClass):
             "seq_after": np.array([s[2] for s in plan]),
             "seq_burst": np.array([gains.index(s[3]) for s in plan]),
             "burst_gains": np.array(gains),
-            "burst_us": burst_us,
+            "burst_us": prog.burst_us if len(gains) > 1 else 0.0,
+            "burst_rabi_mhz": rabi,
+            "tone_p1": tone_p1,
             "pi_us": prog.pulse_us,
             "ef_us": prog.ef_us,
             "offset_us": offset_us,
@@ -175,9 +196,8 @@ class LevelPopulations(ExperimentClass):
             **timing,
         )
         iq = np.asarray(d["shots_i"], float) + 1j * np.asarray(d["shots_q"], float)
-        return analyze_levels(
-            iq, seq, self.cfg["t1_guess_us"], float(d["f01_mhz"]), float(d["f12_mhz"])
-        )
+        f01, f12, tone = float(d["f01_mhz"]), float(d["f12_mhz"]), d.get("tone_p1", 0.0)
+        return analyze_levels(iq, seq, self.cfg["t1_guess_us"], f01, f12, tone)
 
     def display(self, data=None, plotDisp=False, figNum=1, **kwargs):
         d = (data or self.data)["data"]
@@ -246,12 +266,17 @@ class LevelPopulations(ExperimentClass):
     def _report(d):
         if not d["ok"]:
             print(f"{_LOG} no result: {d['reason']}")
+            if "misfit_p" in d:
+                print(f"  {_coarse(d)}\n  furthest off: {d['misfit_worst']}\n"
+                      "  The numbers of the fit are saved, but they are not the populations.")  # fmt: skip
             return
 
         for k, gain in enumerate(d["burst_gains"]):
             head = f"after a burst of gain {gain:.0f}" if k else "equilibrium"
             values = (_text(d[p][k], d[f"{p}_err"][k], d[f"{p}_hi"][k]) for p in ("p1", "p2"))
             print("{} {}: p1 {}, p2 {}".format(_LOG, head, *values))
+            if k:
+                print(_burst_text(d, k))
         for name, key in (
             ("0-1, from p1/p0", "temp_01_mk"),
             ("1-2, from p2/p1", "temp_12_mk"),
@@ -266,7 +291,8 @@ class LevelPopulations(ExperimentClass):
             f"1-0 {d['gamma_10']:.4g} +/- {d['gamma_10_err']:.2g}, 2-1 {d['gamma_21']:.4g} +/- "
             f"{d['gamma_21_err']:.2g}, 1-2 {_text(d['gamma_12'], d['gamma_12_err'], d['gamma_12_hi'])}\n"
             f"  clouds 0-1 {d['separation_01']:.1f}, 1-2 {d['separation_12']:.1f} widths apart; pulse errors "
-            f"0-1 {d['pi_error']:.3f}, 1-2 {d['ef_error']:.3f}; chi^2 per degree of freedom {d['chi2']:.2f}"
+            f"0-1 {d['pi_error'][0]:.3f}, 1-2 {d['ef_error'][0]:.3f}; chi^2 per degree of freedom {d['chi2']:.2f}\n"
+            f"  {_coarse(d)}\n  {_gap_text(d)}"
         )  # fmt: skip
         if d["warnings"]:
             print(f"  WARNING: {d['warnings']}")
@@ -284,9 +310,16 @@ class LevelPopulations(ExperimentClass):
         fits = analyze_series(records)
         d.update({f"series_{name}_{k}": v for name, fit in fits.items() for k, v in fit.items()})
         for name, fit in fits.items():
-            print(f"{_LOG} series '{self.cfg['series']}', {name}: floor "
-                  f"{_text(fit['floor'], fit['floor_err'], fit['floor_hi'])} photons, chi^2 per degree of freedom "
-                  f"{fit['chi2']:.1f}; share that follows the thermometer {fit['share']:.2f} +/- {fit['share_err']:.2f}")  # fmt: skip
+            floor = f"no floor given: {fit['reason']}"
+            if not fit["reason"]:
+                floor = f"floor {_text(fit['floor'], fit['floor_err'], fit['floor_hi'])} photons"
+            share = (
+                f"share that follows the thermometer {fit['share']:.2f} +/- {fit['share_err']:.2f}"
+            )
+            if np.isnan(fit["share"]):
+                share = "the thermometer is not tested below three temperatures"
+            print(f"{_LOG} series '{self.cfg['series']}', {name}: {floor}; chi^2 per degree of freedom "
+                  f"{fit['chi2']:.1f}; {share}")  # fmt: skip
         return records, fits
 
     def save_data(self, data=None):
@@ -300,6 +333,37 @@ class LevelPopulations(ExperimentClass):
 def _text(value, err, hi):
     seen = value > SEEN_SIGMA * err
     return f"{value:.3g} +/- {err:.2g}" if seen else f"below {hi:.2g} (95 %)"
+
+
+def _coarse(d):
+    """The coarse test in words, with what it cannot see."""
+    text = (f"shots sorted by the nearest cloud against the fit: chi^2 {d['misfit_chi2']:.0f} for "
+            f"{d['misfit_chi2_mean']:.0f}, probability {d['misfit_p']:.1g} (no result below {MISFIT_P:g})")  # fmt: skip
+    if np.shape(d["misfit_share"])[1] < 3:
+        text += ("\n  NOT TESTED: 2 lies on the cloud of 0 or 1, so a readout that excites the qubit "
+                 "does not show here; repeat with half the readout power")  # fmt: skip
+    return text
+
+
+def _gap_text(d):
+    """p2/p1 against the ratio of the rates, whatever the verdict."""
+    if not np.isfinite(d["ratio_gap_12"]):
+        return "p2/p1 against the ratio of the 1-2 rates: not tested, p1 is not seen"
+    seen = abs(d["ratio_gap_12"]) > SEEN_SIGMA * d["ratio_gap_12_err"]
+    return (f"p2/p1 minus the ratio of the 1-2 rates: {d['ratio_gap_12']:+.3g} +/- {d['ratio_gap_12_err']:.2g} "
+            f"(95 %: {d['ratio_gap_12_lo']:+.2g} to {d['ratio_gap_12_hi']:+.2g})"
+            + (", not a ladder" if seen else "; a channel beside the ladder within these limits stays hidden"))  # fmt: skip
+
+
+def _burst_text(d, k):
+    """What burst k changed: populations, with the pulse errors after it, and the verdict."""
+    change = ", ".join(
+        f"{p} {d[p + '_change'][k]:+.2g} +/- {d[p + '_change_err'][k]:.2g}" for p in ("p1", "p2")
+    )
+    tone = float(np.broadcast_to(d.get("tone_p1", 0.0), np.shape(d["p1"]))[k])
+    verdict = "populations rise" if d["heated"][k] else "no heating seen"
+    return (f"  change by the burst: {change}: {verdict}. The tone alone may excite p1 = {tone:.1g} (white dephasing, "
+            f"T_phi = T1)\n  pulse errors after it: 0-1 {d['pi_error'][k]:.3f}, 1-2 {d['ef_error'][k]:.3f}")  # fmt: skip
 
 
 def read_series(path):
@@ -333,19 +397,35 @@ def plot_series(ax, records, fits):
     ax.legend(frameon=False)
 
 
-def check_burst(freq_mhz, f01_mhz, f12_mhz, gains):
-    """A burst must not drive the qubit: raise near 0-1, 1-2 and the two-photon 0-2 transition."""
-    for name, f in (
-        ("0-1", f01_mhz),
-        ("1-2", f12_mhz),
-        ("two-photon 0-2", (f01_mhz + f12_mhz) / 2),
-    ):
-        if abs(freq_mhz - f) < BURST_CLEARANCE_MHZ:
-            raise ValueError(
-                f"burst_freq = {freq_mhz} MHz is {abs(freq_mhz - f):.0f} MHz from the {name} transition at "
-                f"{f:.1f} MHz: a burst has to stay {BURST_CLEARANCE_MHZ:.0f} MHz away"
-            )
+def burst_rabi_mhz(soccfg, cfg, gains):
+    """Rabi frequency the bursts would have on resonance with 0-1, from the area of the pi pulse."""
+    return np.asarray(gains, float) / (2 * drive_gain_per_mhz(soccfg, cfg))
+
+
+def tone_excitation(rabi_mhz, detuning_mhz, length_us, t1_us):
+    """p1 that an off-resonant tone makes without heating anything: white dephasing (T_phi = T1
+    assumed) moves the qubit between the states that the tone dresses. It saturates within T1."""
+    up = 0.5 * rabi_mhz**2 / (rabi_mhz**2 + detuning_mhz**2) / t1_us
+    total = 2 * up + 1 / t1_us
+    return up / total * (1 - np.exp(-total * length_us))
+
+
+def check_burst(freq_mhz, f01_mhz, f12_mhz, gains, rabi_mhz=0.0):
+    """A burst must not drive the qubit: raise near 0-1, 1-2 and the two-photon 0-2 transition.
+    rabi_mhz: of the strongest burst on 0-1."""
     if any(not 0 < g <= GAIN_MAX or int(g) != g for g in gains):
         raise ValueError(
             f"burst_gains must be whole numbers in 1..{GAIN_MAX}; gain 0 is always played"
         )
+    double = 2**0.5 * rabi_mhz**2 / max(abs(f12_mhz - f01_mhz), 1.0)
+    for name, f, rabi in (
+        ("0-1", f01_mhz, rabi_mhz),
+        ("1-2", f12_mhz, 2**0.5 * rabi_mhz),
+        ("two-photon 0-2", (f01_mhz + f12_mhz) / 2, double),
+    ):
+        least = max(BURST_CLEARANCE_MHZ, BURST_CLEARANCE_RABI * rabi)
+        if abs(freq_mhz - f) < least:
+            raise ValueError(
+                f"burst_freq = {freq_mhz} MHz is {abs(freq_mhz - f):.0f} MHz from the {name} transition at "
+                f"{f:.1f} MHz: the strongest burst (Rabi frequency {rabi:.0f} MHz) has to stay {least:.0f} MHz away"
+            )

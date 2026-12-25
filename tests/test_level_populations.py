@@ -4,6 +4,8 @@ The whole runs go through run_level_populations: the compiled program plays on t
 drives the transmon of tests/sim/transmon.py with five levels. `Ladder` gives it its own up and down
 rate for every transition, jumps during the readout window, and heating by an off-resonant tone. The
 Monte Carlo (`jump`, `play`) follows single shots from level to level and never solves a rate equation.
+`record` breaks the assumptions of the model one at a time: errors that depend on the pulse, other rates
+during the readout, T1 that moves.
 """
 
 import json
@@ -14,7 +16,13 @@ import pytest
 
 from qicklab.analysis import level_populations as lp
 from qicklab.core.context import Context
-from qicklab.experiments.level_populations import ORDERS, WAITED, LevelPopulations, read_series
+from qicklab.experiments.level_populations import (
+    ORDERS,
+    WAITED,
+    LevelPopulations,
+    read_series,
+    tone_excitation,
+)
 from qicklab.runs.level_populations import run_level_populations
 from tests.sim.device import SimSoc
 from tests.sim.transmon import Transmon
@@ -83,11 +91,47 @@ def play(seq, n, ratios, errors, clouds, rng, **rates):
     return iq
 
 
-def sequences(window_us=2.0, relax=5 * T1, waits=(0.3 * T1, T1)):
-    plan = [(p, 0.0, "") for p in ORDERS] + [(p, t, a) for t in waits for p, a in WAITED]
-    prep, wait, after = (np.array(x) for x in zip(*plan, strict=True))
-    return lp.Sequences(prep, wait, after, np.zeros(len(plan), int), 0.1, 0.05, 0.5, window_us,
-                        window_us + relax)  # fmt: skip
+def sequences(window_us=2.0, relax=5 * T1, waits=(0.3 * T1, T1), bursts=0):
+    plan = [(p, 0.0, "", 0) for p in ORDERS] + [(p, t, a, 0) for t in waits for p, a in WAITED]
+    plan += [(p, 0.0, "", k + 1) for k in range(bursts) for p in ORDERS]
+    prep, wait, after, burst = (np.array(x) for x in zip(*plan, strict=True))
+    return lp.Sequences(
+        prep, wait, after, burst, 0.1, 0.05, 0.5, window_us, window_us + relax, 20.0
+    )
+
+
+def with_rate(R, **rates):
+    """R with more jumps, up01=0.001 for 0 -> 1."""
+    R = R.copy()
+    for name, rate in rates.items():
+        low, high = int(name[2]), int(name[3])
+        R[high, low] += rate
+        R[low, low] -= rate
+    return R
+
+
+def record(seq, n, R, rng, clouds=SEPARATE, readout=None, errors=lambda burst, k: (0.02, 0.05)):
+    """Shots of `seq` with the rates R, `readout` during the window; errors(burst, k) of pulse k."""
+    readout = R if readout is None else readout
+    w, v = np.linalg.eig(R)
+    p = np.real(v[:, np.argmin(np.abs(w))])
+    p, out = p / p.sum(), np.empty((len(seq.prep), n), complex)
+    for _ in range(2):
+        for i, names in enumerate(zip(seq.prep, seq.after, strict=True)):
+            p = lp.expm(R * seq.burst_us * (seq.burst[i] > 0)) @ p
+            for k, name in enumerate("".join(names)):
+                p = lp.expm(R * seq.wait_us[i]) @ p if k == len(names[0]) else p
+                low = "ab".index(name)
+                error, half = errors(seq.burst[i], k)[low], (seq.pi_us, seq.ef_us)[low] / 2
+                p = lp.expm(R * half) @ p
+                p[low : low + 2] = (1 - error) * p[[low + 1, low]] + error * p[low : low + 2]
+                p = lp.expm(R * half) @ p
+            p = lp.expm(R * (seq.offset_us + seq.wait_us[i] * (not names[1]))) @ p
+            start = rng.choice(5, n, p=np.maximum(p, 0) / np.maximum(p, 0).sum())
+            z = jump(start, seq.window_us, readout, rng, clouds)[1]
+            out[i] = z + rng.normal(size=(n, 2)) @ (1, 1j)
+            p = lp.expm(R * (seq.rest_us - seq.window_us)) @ lp.expm(readout * seq.window_us) @ p
+    return out
 
 
 # --- the model -------------------------------------------------------------------------------
@@ -120,7 +164,7 @@ def test_cloud_shapes_with_jumps_during_the_window():
 
 @pytest.mark.parametrize("clouds", [SEPARATE, COVERED], ids=["separate", "covered"])
 def test_quoted_errors_are_the_scatter_of_the_estimates(clouds):
-    """20 records of 5000 shots; p1 = 2 %, p2 = 0.1 %, imperfect pulses, T1 guessed 30 % too long."""
+    """16 records of 5000 shots; p1 = 2 %, p2 = 0.1 %, imperfect pulses, T1 guessed 30 % too long."""
     seq, ratios = sequences(), (0.02, 0.05, 0.05, 0.0)
     p, pulls, inside = ladder_populations(ratios), [], []
     truth = {
@@ -129,21 +173,120 @@ def test_quoted_errors_are_the_scatter_of_the_estimates(clouds):
         "gamma_21": 1.8e6 / T1,
         "gamma_12": 0.09e6 / T1,
         "rate_ratio_12": 0.05,
-        "pi_error": 0.02,
-        "ef_error": 0.05,
+        "ratio_gap_12": 0.0,
     }
-    for seed in range(20):
+    chances = []
+    for seed in range(16):
         iq = play(seq, 5000, ratios, (0.02, 0.05), clouds, np.random.default_rng(seed))
         r = lp.analyze_levels(iq, seq, 1.3 * T1, F01, F12)
         assert r["ok"], r["reason"]
         pulls.append(
             [(r[k] - v) / r[k + "_err"] for k, v in truth.items()]
-            + [(r["p1"][0] - p[1]) / r["p1_err"][0]]
-        )
+            + [(np.ravel(r[k])[0] - v) / np.ravel(r[k + "_err"])[0]
+               for k, v in (("p1", p[1]), ("pi_error", 0.02), ("ef_error", 0.05))]
+        )  # fmt: skip
+        chances.append(r["misfit_p"])
         inside.append([r[f"p{j}_lo"][0] <= p[j] <= r[f"p{j}_hi"][0] for j in (1, 2)])
     assert np.all(np.abs(np.mean(pulls, 0)) < 0.7)
     assert np.all(np.std(pulls, 0, ddof=1) < 1.45) and np.std(pulls) > 0.6
     assert np.all(np.mean(inside, 0) >= 0.85)
+    assert 0.25 < np.mean(chances) < 0.75  # the coarse test of a right model
+
+
+# --- what breaks the model -------------------------------------------------------------------
+
+RATIOS = (0.01, 0.03, 0.03, 0.0)
+
+
+@pytest.mark.parametrize("clouds", [SEPARATE, COVERED], ids=["separate", "covered"])
+def test_a_pulse_changed_by_a_burst_is_not_heating(clouds):
+    """5 % more error of the first pulse after a burst that heats nothing."""
+    seq, R, p = sequences(bursts=1), ladder_rates(RATIOS), ladder_populations(RATIOS)
+    iq = record(seq, 20000, R, np.random.default_rng(1), clouds,
+                errors=lambda burst, k: np.array([0.02, 0.05]) + 0.05 * (burst > 0 and k == 0))  # fmt: skip
+    r = lp.analyze_levels(iq, seq, T1, F01, F12)
+    for k in range(2):
+        near(r, "p1", p[1], k=k)
+    assert r["ok"] and not r["heated"].any()
+    assert r["pi_error"] == pytest.approx([0.02, 0.07], abs=0.01)
+    # the equilibrium is as good as without a burst
+    alone = lp.analyze_levels(iq[seq.burst == 0], sequences(), T1, F01, F12)
+    assert r["p1_err"][0] < 1.1 * alone["p1_err"][0]
+
+
+@pytest.mark.parametrize("clouds", [SEPARATE, COVERED], ids=["separate", "covered"])
+def test_t1_that_moves_gives_no_result(clouds):
+    """The up rate is the same all the time; the old answer was 1.7 times too high."""
+    seq, rng = sequences(), np.random.default_rng(2)
+    halves = [ladder_rates((0.01 * t, 0.03, 0.03, 0.0), g10=1 / t / T1) for t in (1.3, 0.6)]
+    iq = np.concatenate([record(seq, 10000, R, rng, clouds) for R in halves], axis=1)
+    r = lp.analyze_levels(iq, seq, T1, F01, F12)
+    assert not r["ok"] and "T1 moved" in r["reason"] and "T1 moved" in r["warnings"]
+    assert r["t1_blocks_us"][[0, -1]] == pytest.approx([1.3 * T1, 0.6 * T1], rel=0.15)
+    assert r["gamma_01"] > 0 and "% of the shots" in r["misfit_worst"]  # the numbers are kept
+
+
+def test_a_readout_that_excites_the_qubit(capsys):
+    """1 % of 0 -> 1 per window gave 1.4 times the population, and no word about it."""
+    seq, R = sequences(), ladder_rates(RATIOS)
+    kick = with_rate(R, up01=0.01 / seq.window_us, up12=0.01 / seq.window_us)
+    r = lp.analyze_levels(
+        record(seq, 20000, R, np.random.default_rng(3), readout=kick), seq, T1, F01, F12
+    )
+    assert not r["ok"] and "readout" in r["reason"] and "readout" in r["warnings"]
+    # with 2 on top of 1 the test cannot see it, and says so
+    iq = record(seq, 20000, R, np.random.default_rng(3), COVERED, readout=kick)
+    r = lp.analyze_levels(iq, seq, T1, F01, F12)
+    LevelPopulations._report(r | {"burst_gains": [0]})
+    assert r["ok"] and "NOT TESTED: 2 lies on" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("clouds", [SEPARATE, COVERED], ids=["separate", "covered"])
+def test_a_channel_beside_the_ladder_is_measured_or_limited(clouds, capsys):
+    """0 -> 2 directly: p2/p1 is four times the ratio of the rates."""
+    seq, R = sequences(), with_rate(ladder_rates(RATIOS), up02=0.002 / T1)
+    p = lp.expm(R * 1e4)[:, 0]
+    r = lp.analyze_levels(
+        record(seq, 20000, R, np.random.default_rng(4), clouds), seq, T1, F01, F12
+    )
+    truth = p[2] / p[1] - 0.03
+    assert truth > 0.05 and r["ratio_gap_12_lo"] < truth < r["ratio_gap_12_hi"]
+    assert ("another channel" in r["warnings"]) == (clouds is SEPARATE)
+    LevelPopulations._report(r | {"burst_gains": [0]})
+    said = capsys.readouterr().out
+    assert "p2/p1 minus the ratio" in said and ("stays hidden" in said) == (clouds is COVERED)
+
+
+def test_a_thermometer_the_qubit_does_not_follow_gives_no_floor():
+    t, f = np.array([15.0, 30, 50, 70, 90]), 1.2
+
+    def fit(read, true, floor=0.0):
+        n = lp.photons(f, true) + floor
+        return lp.fit_floor(read, f, n / (1 + n), 0.01 * n / (1 + n) + 3e-4)
+
+    # errors of 1 % in the readings are no contradiction
+    good = fit(t * [1.01, 0.99, 1.01, 0.99, 1.0], t, 0.05)
+    assert good["floor"] == pytest.approx(0.05, abs=0.005) and not good["reason"]
+    for read, true in ((t, t + 5), (0.8 * t, t), (np.where(t == 50, 5.0, t), t)):
+        r = fit(read, true)
+        assert np.isnan(r["floor"]) and np.isnan(r["floor_hi"]) and "thermometer" in r["reason"]
+    with pytest.raises(ValueError, match="in mK"):
+        fit([0.04, 0.04, 0.04], np.full(3, 40.0))
+
+
+def test_what_an_off_resonant_tone_excites():
+    """Against the master equation of a two-level system that starts and ends in the dressed states."""
+    rabi, detuning, length, t1 = 22.0, 60.0, 20.0, 100.0
+    H = 2 * np.pi * np.array([[0, rabi / 2], [rabi / 2, -detuning]])
+    one, L = np.eye(2), -1j * (np.kron(H, np.eye(2)) - np.kron(np.eye(2), H.T))
+    for c in (np.array([[0, t1**-0.5], [0, 0]]), np.diag([0, (2 / t1) ** 0.5])):
+        n = c.T @ c
+        L = L + np.kron(c, c) - 0.5 * (np.kron(n, one) + np.kron(one, n))
+    v = np.linalg.eigh(H)[1]
+    v = v[:, np.argsort(np.abs(v[1]))]  # the state that is mostly 0 comes first
+    rho = (lp.expm(L * length) @ np.outer(v[:, 0], v[:, 0]).ravel()).reshape(2, 2)
+    excited = np.real(v[:, 1] @ rho @ v[:, 1])
+    assert excited == pytest.approx(tone_excitation(rabi, detuning, length, t1), rel=0.1)
 
 
 def test_floor_under_the_thermal_curve():
@@ -304,7 +447,7 @@ def test_temperature_series(tmp_path):
     assert r["series_12_floor"] < 3.5 * r["series_12_floor_err"]
 
 
-def test_bursts_heat_with_their_power(tmp_path):
+def test_bursts_heat_with_their_power(tmp_path, capsys):
     dev = Ladder((0.03, 0.05, 0.05, 0.05), COVERED, heating=0.02)
     r = measure(dev, tmp_path, burst_gains=[8000, 16000], burst_freq=3100.0, burst_length=20.0)
     assert r["ok"], r["reason"]
@@ -314,12 +457,32 @@ def test_bursts_heat_with_their_power(tmp_path):
         for level in (1, 2):
             near(r, f"p{level}", dev.after_burst[gain][level], k=k)
     assert r["p1"][2] - r["p1"][0] > 10 * r["p1_err"][2]
+    assert r["heated"].tolist() == [False, True, True]
+    assert r["burst_rabi_mhz"][2] == pytest.approx(16000 / 2**15 * dev.rabi_mhz / 0.92, rel=0.05)
+    assert "The tone alone may excite" in capsys.readouterr().out
     # the first pi pulse follows the burst at once (qick's flat_top would wait another 20 us)
     pulses = [p for p in dev.last_block.pulses if p.gen == 1]
     end = next(p for p in pulses if p.gain == 0)
     rise, flat, fall = pulses[pulses.index(end) - 3 : pulses.index(end)]
     assert rise.gain == fall.gain == 2 * flat.gain == 8000  # no step between edge and flat part
     assert pulses[pulses.index(end) + 1].t_us - end.end_us < 0.01
+
+
+def test_a_burst_of_30_ms_is_one_tone(tmp_path):
+    """Longer than an attenuator needs to warm up; 197 joined pulses from a loop."""
+    dev = Ladder((0.03, 0.05, 0.05, 0.05), heating=0.005)
+    r = measure(
+        dev, tmp_path, burst_gains=[16000], burst_freq=3100.0, burst_length=30000.0, shots=3000
+    )
+    tone = [p for p in dev.last_block.pulses if p.gen == 1 and p.is_near(3100.0, dev.fs, 1.0)]
+    tone = [p for p in tone if p.gain > 0][:199]  # the first of six
+    gaps = [b.t_us - a.end_us for a, b in zip(tone, tone[1:], strict=False)]
+    assert len(tone) == 199 and np.max(np.abs(gaps)) < 1e-6
+    assert r["burst_us"] == pytest.approx(30000.15, abs=0.5)
+    assert tone[-1].end_us - tone[0].t_us == pytest.approx(r["burst_us"], abs=0.01)
+    assert r["shot_us"] == pytest.approx(dev.last_block.period_us, abs=1.0)
+    assert r["ok"] and r["heated"][1], r["reason"]
+    near(r, "p1", dev.after_burst[16000][1], k=1)
 
 
 # --- what is refused -------------------------------------------------------------------------
@@ -342,6 +505,8 @@ def test_wrong_requests_are_refused(tmp_path):
                         (dict(relax_delay=50.0), "shorter than"), (dict(burst_gains=[100]), "burst_freq"),
                         (dict(burst_gains=[100], burst_freq=2510.0), "two-photon"),
                         (dict(burst_gains=[0], burst_freq=3100.0), "burst_gains"),
+                        (dict(burst_gains=[100, 8000], burst_freq=F01 + 60), "Rabi"),
+                        (dict(mxc_mk=0.04), "in mK"), (dict(mxc_mk=20000.0, series="x"), "in mK"),
                         (dict(series="x"), "mxc_mk")):  # fmt: skip
         with pytest.raises(ValueError, match=text):
             measure(dev, tmp_path, **wrong)

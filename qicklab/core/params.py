@@ -818,7 +818,7 @@ _recipe("level_populations",
     "burst_gains":  ("DAC units", "gains of the off-resonant burst; 0 is always played", "runs",
                      "None: no bursts"),
     "burst_freq":   ("MHz", "frequency of the burst, 30 MHz or more from every transition", "runs",
-                     "required with burst_gains"),
+                     "required with burst_gains; 5 Rabi frequencies away if that is more"),
     "burst_length": ("us", "length of the burst"),
 })
 _recipe("ef_calibration", "anharm_mhz ef_span_mhz ef_points ef_cycles shots relax_delay", own={

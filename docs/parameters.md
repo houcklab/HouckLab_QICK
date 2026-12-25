@@ -470,7 +470,7 @@ Recipe: `R.level_populations(...)` (`qicklab.runs.recipes`, `help(R.level_popula
 | `mxc_mk` | `None` | mK | reading of the mixing-chamber thermometer, typed in | None: the run is left out of the temperature fit |
 | `series` | `None` | text | name of the file that collects runs at several temperatures | None: no series |
 | `burst_gains` | `None` | DAC units | gains of the off-resonant burst; 0 is always played | None: no bursts |
-| `burst_freq` | `None` | MHz | frequency of the burst, 30 MHz or more from every transition | required with burst_gains |
+| `burst_freq` | `None` | MHz | frequency of the burst, 30 MHz or more from every transition | required with burst_gains; 5 Rabi frequencies away if that is more |
 | `burst_length` | `20` | us | length of the burst |  |
 | `plot_disp` | `False` | flag | show the plot |  |
 

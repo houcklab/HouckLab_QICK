@@ -16,7 +16,7 @@ Recipe: `R.level_populations(...)` (`qicklab.runs.recipes`, `help(R.level_popula
 | `mxc_mk` | `None` | mK | reading of the mixing-chamber thermometer, typed in | None: the run is left out of the temperature fit |
 | `series` | `None` | text | name of the file that collects runs at several temperatures | None: no series |
 | `burst_gains` | `None` | DAC units | gains of the off-resonant burst; 0 is always played | None: no bursts |
-| `burst_freq` | `None` | MHz | frequency of the burst, 30 MHz or more from every transition | required with burst_gains |
+| `burst_freq` | `None` | MHz | frequency of the burst, 30 MHz or more from every transition | required with burst_gains; 5 Rabi frequencies away if that is more |
 | `burst_length` | `20` | us | length of the burst |  |
 | `plot_disp` | `False` | flag | show the plot |  |
 
@@ -32,8 +32,8 @@ Repeated at several temperatures it gives the floor below which the qubit does n
 | Question | Look at | Then |
 |---|---|---|
 | Is a qubit at 1 to 1.5 GHz usable? Heating is a large part of its gate error | `gamma_01`, `gamma_12`, the two temperatures | far above the thermometer: better shielding and clamping before a new chip; at the thermometer: nothing to gain there |
-| Does the drive line heat the qubit? | populations after bursts, against gain | attenuation at another stage, lower duty cycle |
-| Is there population above level 1 at base temperature? | `p2` and its 95 % limit; p2/p1 against the ratio of the rates | a p2 above what the 1-2 rates give comes from another channel |
+| Does the drive line heat the qubit? | `heated` and the change after bursts, against gain, length and a second burst frequency | attenuation at another stage, lower duty cycle |
+| Is there population above level 1 at base temperature? | `p2` and its 95 % limit; p2/p1 against the ratio of the rates | a p2 above what the 1-2 rates give comes from another channel, or from a readout that excites the qubit: repeat with half the readout power |
 
 On a chip with a pending blind comparison, run this step only after the comparison is registered or
 done: the result contains T1 and the temperature of the qubit.
@@ -61,7 +61,7 @@ each sequence      pulses | readout | relax_delay
   then does not add to the error of the second. Without the shift the simulated 2-1 rate was 3 % too high.
 - **Bursts.** Edges of 74 ns and a constant tone between them. The gain means the same as for the qubit pulses: half the
   amplitude of a constant pulse with that number. The first pi pulse follows 7 ns after the burst. Gain 0 is the
-  six orders without a burst.
+  six orders without a burst. A long tone is a loop of equal pulses of up to 152 us without a gap.
 
 The 0-1 pulse is the session's Gaussian pi pulse, 4 sigma long; the played standard deviation is
 sigma / sqrt(2). Flat-top pulses are refused. The 1-2 pulse comes from `R.ef_calibration`, see
@@ -83,34 +83,49 @@ R.level_populations(ef="<file>_gates.json", t1_us=100, burst_freq=3100.0,
    name every time. The code neither reads nor sets the refrigerator. Every run adds one line to
    `LevelPopulations/<series>.jsonl` and fits all lines. To drop a bad run, delete its line. Take at least
    three temperatures, one of them so high that the thermal population is well above the floor.
-3. **Bursts:** 30 MHz or more away from 0-1, 1-2 and the middle between them (the two-photon line to 2); the step refuses less.
-   Keep away from the readout mode and from image lines of the DAC too, which the step does not check.
-4. **Slow heating.** An attenuator may take tens of milliseconds to cool, longer than one shot. The interleaved
-   sequences without a burst are then warm as well. The difference between gains shows the fast part. For the slow part compare the equilibrium of
-   this run with a run without bursts.
-5. The readout itself can heat. Repeat once with a relax delay of 10 T1: the populations must not change.
+3. **Bursts:** 30 MHz or more away from 0-1, 1-2 and the middle between them (the two-photon line to 2), and at least 5 times the Rabi
+   frequency that the strongest burst has on that line; the step refuses less. Keep away from the readout mode and from image lines
+   of the DAC too, which the step does not check.
+4. **Heat or the tone itself?** A tone excites the qubit without heating anything: noise moves it between the states that the tone
+   dresses. The step prints this p1 for white dephasing with T_phi = T1 (22 MHz Rabi frequency, 150 MHz away, 20 us: 0.2 %) and
+   takes it off before it says that populations rise; a shorter T_phi gives more. **Repeat at a second `burst_freq`,** twice as far away:
+   heat stays, the part of the tone falls to a quarter.
+5. **Slow heating.** An attenuator heats and cools within 2 to 12 ms. Take three runs with `burst_length` 300, 3000 and 30000 (us):
+   a rise that grows with the length is a warm attenuator, one that is the same at all three is excitation by the tone, which is complete after
+   a few T1, or something that warms within 0.3 ms. The sequences without a burst in the same run share the slow heating, because the next shot starts before the attenuator is cold:
+   compare the equilibrium of these runs with a run without bursts. At 30 ms the six sequences of one gain take 0.18 s per
+   shot, so 3000 shots take 9 min.
+6. **The readout can excite the qubit.** Repeat once with half the readout power, and once with a relax delay of 10 T1: the populations must not change.
+   The longer delay alone is no test: an excitation during the readout window itself does not depend on it.
 
 Wiring: nothing beyond a normal qubit measurement.
 
 ## Outputs
 
-Printed: the populations, three temperatures, the rates, the separations and errors of the pulses. A number below 3
+Printed: the populations, what each burst changed, three temperatures, the rates, the separations and errors of the pulses, the
+[coarse test](#does-the-model-hold) and p2/p1 against the ratio of the rates. A number below 3
 errors is given as a 95 % limit. Saved: every shot (`shots_i`, `shots_q`, sequence x shot), the table of the
 sequences (`seq_*`) and
 
 | Field | Meaning |
 |---|---|
 | `p1`, `p2` with `_err`, `_lo`, `_hi` | populations: the first entry is the equilibrium, then one per `burst_gains`; `_lo`, `_hi`: 95 % interval, `_lo` = 0 when nothing is seen |
+| `p1_change`, `p2_change` with `_err`; `heated` | what each burst changed; whether a population rose by more than 3 errors, p1 beyond `tone_p1` |
+| `tone_p1`, `burst_rabi_mhz` | p1 that the tone may excite without heat; Rabi frequency the burst would have on 0-1 |
 | `gamma_01`, `gamma_10`, `gamma_12`, `gamma_21`, `gamma_20` | rates in 1/s; the first digit is the start |
 | `ratio_01`, `temp_01_mk` | p1/p0 and the temperature it stands for |
 | `ratio_12`, `temp_12_mk` | p2/p1 and the temperature it stands for |
 | `rate_ratio_12`, `temp_12_rates_mk` | gamma_12/gamma_21 and the temperature it stands for: usually the best number for 1-2 |
+| `ratio_gap_12` with `_err`, `_lo`, `_hi` | p2/p1 minus gamma_12/gamma_21 and its 95 % interval: zero for a ladder |
 | `t1_us` | 1/(gamma_01 + gamma_10) |
-| `pi_error`, `ef_error` | share of the population a pulse leaves behind |
+| `t1_blocks_us`, `t1_scatter` | T1 in ten consecutive blocks; chi^2 per degree of freedom of their scatter, above 3: T1 moved |
+| `pi_error`, `ef_error` | share of the population a pulse leaves behind: without a burst, then for the first pulse after each burst |
 | `separation_01`, `separation_12`, `separation_02` | distance of the clouds in cloud widths |
-| `chi2`, `chi2_sequence`, `left_out` | quality of the fit; share of shots outside the histogram |
-| `series_01_*`, `series_12_*` | `floor`, `floor_err`, `floor_hi` in photons, `floor_mk`, `share`, `share_err`, `chi2` |
-| `ok`, `reason`, `warnings` | whether the numbers mean something; they are NaN if not |
+| `misfit_p`, `misfit_chi2`, `misfit_chi2_mean` | coarse test: probability, chi^2 and what it is on average for a right model |
+| `misfit_share`, `misfit_share_err`, `misfit_worst` | shots too many at each cloud, as a share (sequence, cloud); the four sequences furthest off |
+| `chi2`, `chi2_sequence`, `left_out` | shape of the clouds; share of shots outside the histogram |
+| `series_01_*`, `series_12_*` | `floor`, `floor_err`, `floor_hi` in photons, `floor_mk` (NaN with a `reason` if the qubit does not follow the thermometer), `share`, `share_err`, `chi2` |
+| `ok`, `reason`, `warnings` | whether the numbers are a result. If not, they are NaN when there was no fit, and kept when the coarse test failed |
 
 `LevelPopulations.analyze` repeats the analysis from the arrays of a saved file.
 
@@ -119,7 +134,8 @@ sequences (`seq_*`) and
 One likelihood holds the IQ histograms of all sequences. The clouds are the same everywhere, only
 their weights differ. No sequence counts as a pure state.
 
-- **Pulses** exchange two populations with probability 1 - error. Both errors are fitted.
+- **Pulses** exchange two populations with probability 1 - error. Both errors are fitted. Each burst has its own two, because photons left in
+  the readout mode or a warm line change the pulse that follows: with one pair for all, 3 % more error looked like p1 = 1.9 % instead of 1.0 %.
 - **Rates** connect the levels as a ladder, plus a direct rate from 2 to 0. They must keep the equilibrium
   populations constant. That fixes the rates out of 0. The rate from 1 to 2 is free, so it is a
   measurement and not detailed balance.
@@ -132,14 +148,38 @@ their weights differ. No sequence counts as a pure state.
 - **Levels 3 and 4**: p3/p2 = p4/p3 is a free number with a weak prior (0 +- 0.5).
 - **Intervals** follow the likelihood on the allowed side of zero and hold 95 %.
 
+### Does the model hold?
+
+The chi^2 of the histograms has thousands of degrees of freedom, and a wrong share of 1 % disappears in it. So a **coarse test** decides: the
+shots of every sequence are sorted by the nearest cloud and compared with the fit. When a right model would be this far off only about once in
+1000 runs, there is **no result**: the step prints the sequences that are furthest off and what may have done it, and
+saves the numbers with `ok` = 0. The limit (`misfit_p` below 2e-4) was set with 1400 simulated records of a right model: 2 of them fell below it, 6 below 1e-3.
+
+| What is wrong (six records of 20000 shots each) | The fit gives, 2 separate | 2 on top of 1 | No result, 2 separate | 2 on top of 1 |
+|---|---|---|---|---|
+| T1 130 us in one half and 60 us in the other, gamma_01 = 100/s in both | gamma_01 = 200/s | 143/s | 6 of 6 | 6 of 6 |
+| the same with 100 and 62 us | gamma_01 = 129/s | 97/s | 2 of 6, warning in all | 0 of 6, warning in all |
+| 1 % of 0-1 excitation in the readout window, p1 = 0.99 % | p1 = 1.27 % | 1.22 % | 6 of 6 | **0 of 6** |
+| 1-2 pulse tuned on one of two parity branches 5 MHz apart (three records of 80000 shots) | 2-1 rate 3 % too high | 3 % too high | 3 of 3 | 3 of 3 |
+
+- **With 2 on top of 1 (or 0) the test cannot see a readout that excites the qubit.** The printout says so every time. Compare two readout powers.
+- It passes what does no harm: pulses 5 and 15 % too weak, a 1-2 line split by 4 MHz with the pulse in the middle, a readout phase that drifts
+  by 4 degrees (origin 20 cloud widths away), a gain that jumps by 3 % (three records of 80000 shots each).
+- Levels 3 and 4 are only roughly modeled. At p2 = 5 % and ten minutes the test begins to see it: about 1 in 10 records with an empty level 4 was refused, 0 of 8 with a full ladder.
+- T1 is also fitted in ten blocks of the record. A T1 that moves within seconds shows only in the coarse test.
+
 Temperatures: T = h f / (k ln(p_lower / p_upper)), with h/k = 48.0 mK per GHz. The two transitions are stated
-separately, because they need not agree. In a ladder, p2/p1 equals gamma_12/gamma_21. If they differ by more than
-three errors, a warning says so: something other than the 1-2 transition fills or empties level 2.
+separately, because they need not agree. In a ladder, p2/p1 equals gamma_12/gamma_21. The difference is printed with its
+error and 95 % interval, because "nothing seen" may mean little: with p2/p1 three times the ratio of the rates (p1 = 1 %, 20000 shots) the
+difference was seen in 9 of 15 runs with 2 separate and never with 2 on top of 1. If they differ by more than three errors, a warning says so: something other than the
+1-2 transition fills or empties level 2, or the readout does it.
 
 **Series.** With n the thermal photon number at the thermometer reading, each ratio is fitted as
 n_q / (1 + n_q), n_q = n + floor. From three different temperatures on, a second fit
 n_q = share n + floor tests the thermometer: a share that is not 1 means the qubit does not follow it. 0-1 uses
-p1/p0, 1-2 uses the ratio of the rates.
+p1/p0, 1-2 uses the ratio of the rates. Readings are taken as good to 2 %, independent of each other. **No floor is given** when the share is more
+than 3 errors from 1 or chi^2 has a probability below 1 in 1000: a qubit 5 mK warmer than the thermometer everywhere looked like a floor of 0.04
+photons at 1.2 GHz. With two temperatures nothing tests the thermometer. Readings below 1 mK or above 1 K are refused (kelvin typed for millikelvin).
 
 ## Precision against run time
 
@@ -159,14 +199,17 @@ nearly all of it relax delay. **Ten minutes:**
 | | on top of 1 | +- 0.0004 | below 9e-4 | below 0.004 | |
 
 - Errors go down as 1/sqrt(time) and up as sqrt(T1). Limits for p2 with separate clouds go down faster.
-- Each burst gain adds six sequences, 40 % of the time of the basic set.
-- **If 2 lies on top of 1**, the ratio of the rates is 9 times more precise than p2/p1 at p1 = 2 % and 2 times
+- Each burst gain adds six sequences, 40 % of the time of the basic set. At p1 = 1 % and 20000 shots, p1 after a burst is known
+  to +- 0.0005 with 2 separate and +- 0.0009 on top of 1, the change to +- 0.0007 and +- 0.0014. The equilibrium is as good as in a run without bursts. A burst that
+  heats nothing was called heating in 0 of 320 simulated cases.
+- **If 2 lies on top of 1**, the ratio of the rates is 10 times more precise than p2/p1 at p1 = 2 % and 2 times
   at 9 %. p2 itself is needed only to look for a channel beside the ladder.
 
 Are the errors honest? 24 simulated records of 10000 shots for each of ten cases, from a Monte Carlo that follows single
 shots: the deviations divided by the quoted errors scattered with a standard deviation of 0.7 to 1.2 when the
 population was well above its error, and the 95 % intervals held the true value in 88 to 100 % of the records. With 2 on top of 1, p2 comes
-out high by up to half an error, because it cannot go below zero.
+out high by up to half an error, because it cannot go below zero. Since then the intervals keep the other parameters within their bounds.
+That was checked with 24 records of each readout at p1 = 2 % only: standard deviations 0.6 to 1.2, 95 % intervals right in 92 to 100 %.
 
 Through the compiled program, on the emulated processor and a simulated five-level transmon
 (`tests/test_level_populations.py`), 20000 shots, T1 = 50 us, pi pulses 8 and 10 % too weak:
@@ -184,27 +227,27 @@ seven quantities tested, and means below 0.7.
 ## Limits
 
 - **Time:** the relax delay. Active reset would shorten it, but it would destroy the equilibrium that is measured. More
-  waits or bursts are cheap in program memory (14 sequences take 421 of 8192 words).
-- **Burst length:** no firmware limit; a tone beyond 152 us is played as several joined pulses. The burst cannot be on
+  waits or bursts are cheap in program memory (14 sequences take 428 of 8192 words, each burst gain 367 more at any length).
+- **Burst length:** no firmware limit; tested to 30 ms on the emulator. The burst cannot be on
   another generator than the qubit pulses in this version.
 - **Pulses are not coherent in the model.** The 90 degree phase removes most of the effect. With pulses 8 to 10 % too weak and 2
   separate, p1 and the 2-1 rate still came out 1 % too high (relative). For long runs calibrate both pulses to 1 % or
   better: `pi_error` and `ef_error` then show only decay.
 - **Relax delay:** at 3 T1 the model still corrects for the leftovers, but relies on them being decay at the fitted
   rates. 5 T1 is safer.
-- **Readout that excites the qubit** is covered only by the common factor on the rates. If the populations depend on the readout power,
-  lower it.
+- **Readout that excites the qubit** is covered only by the common factor on the rates. The coarse test finds it when 2 has a cloud of its
+  own, not otherwise: 1 % of excitation in the window adds 0.002 to 0.003 to p1. If the populations depend on the readout power, lower it.
 - **Readout contrast:** clouds of 0 and 1 closer than one width give no result. The simulations went down to 2.4 widths.
-- **T1 that jumps during the run:** with T1 = 100 us in one half of the run and 62 us in the other, p1 came out 10 % too high (4 to
-  10 % if 2 lies on top of 1), and chi^2 did not show it. The rates came out as the average. Split a long measurement into
-  runs of a few minutes and compare their `t1_us`.
+- **T1 that jumps during the run** adds to p1, whatever p1 is: with 100 us in one half and 62 us in the other + 0.002 (+ 0.0005 if 2 lies on
+  top of 1), which is 10 % of p1 = 2 % and 36 % of p1 = 0.5 %. gamma_10 comes out as the average, gamma_01 does not: 87/s instead of 63/s at p1 = 0.5 %. The
+  step warns when T1 differs between the blocks. Then take runs of a few minutes.
 - Slow drifts hit all sequences alike. A signal that changed by 4 % during the run and a 1-2 pulse error that jumped from
-  0 to 20 % did no harm in the simulation.
+  0 to 20 % did no harm in the simulation (2-1 rate 2 % low).
 
 ## What only hardware can confirm
 
 - That levels 1 and 2 decay as rate equations do.
 - The shape of the clouds. Look at the middle panel: the lines must follow the points down to a few shots.
-- That the clouds stay in place after a strong burst. `chi2_sequence` of the burst sequences shows it.
+- That the clouds stay in place after a strong burst. `chi2_sequence` and `misfit_share` of the burst sequences show it.
 - The time a hot attenuator needs to cool, and how much of the power of a burst reaches the qubit's stage.
 - That qubit and thermometer are in equilibrium: repeat a temperature on the way up and on the way down.

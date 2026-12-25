@@ -7,7 +7,9 @@ only their weights differ. One likelihood holds all shots, and its parameters ar
 the errors of the two pulses, the rates and the clouds. No sequence is taken as a pure state.
 
 What the model contains:
-  pulses   exchange two populations with probability 1 - error; no phases between levels
+  pulses   exchange two populations with probability 1 - error; no phases between levels. A burst
+           has its own two errors, for the first pulse after it; a free share of the change is left
+           at the later pulses
   rates    a ladder 0-1-2-3-4 plus a direct 2-0 channel. The rates 0-1 and 0-2 follow from the
            populations, which the rates must keep constant; the 1-2 rate is free: it is measured
   above 2  p3 = x3 p2 and p4 = x3 p3 with x3 free, one cloud for both, not moved by the pulses;
@@ -16,6 +18,9 @@ What the model contains:
            the width, or the wings of a cloud would count as a population of 1e-3; jumps during
            the window smear a shot between the clouds, at the rates above times a common factor
   order    what a sequence leaves after the relax delay is the start of the next one
+
+Whether the shots follow this is decided by a coarse test (LevelModel.misfit): thousands of histogram
+bins would hide a wrong share of 1 %.
 """
 
 from dataclasses import dataclass
@@ -25,23 +30,35 @@ import numpy as np
 from scipy.interpolate import CubicSpline
 from scipy.linalg import expm
 from scipy.optimize import least_squares
+from scipy.stats import chi2 as chi2_law
+
+from qicklab.analysis.noise_spectrum import T1_BLOCKS, T1_MOVED, fit_relaxation, mean_and_error
 
 MK_PER_GHZ = 47.992430  # h / k_B
 LEVELS = 5
 SEEN_SIGMA = 3.0  # a population or rate below this many errors is given as a limit
 MIN_SEPARATION = 1.0  # of the clouds of 0 and 1, in cloud widths
 MAX_CHI2 = 3.0  # per degree of freedom; above it the clouds are not what the model says
+SHAPE_CHI2 = 1.5  # the same, for a warning
+# Probability of the coarse test below which the numbers are not a result. The chi^2 law is too thin
+# in the far tail: right data fell below 1e-3 in 6 and below 2e-4 in 2 of 1400 simulated records.
+MISFIT_P = 2e-4
+APART = 2.0  # cloud widths from which a cloud is counted on its own in the coarse test
+READING_MK = (1.0, 1000.0)  # range of a thermometer reading: catches kelvin typed for millikelvin
+READING_ERR = 0.02  # relative calibration error allowed for the thermometer
+FLOOR_P = 1e-3  # probability of chi^2 below which a series gives no floor
 _BIN = 0.45  # histogram bin in units of the cloud width
 _MAX_BINS = 128
 _FLOOR = 1e-4  # share of a flat background: a stray shot costs little
 _WIDE = 3.0  # width of the wide share in cloud widths
 _STEPS = 24  # time slices of the readout window
-# parameters after the populations: pulse errors, rates, clouds, their covariance, window factor
-_NAMES = ("ea", "eb", "g10", "g21", "g12", "g20", *(f"c{i}" for i in range(8)),
+# parameters common to all sequences: rates, clouds, their covariance, window factor
+_NAMES = ("g10", "g21", "g12", "g20", *(f"c{i}" for i in range(8)),
           "l0", "l1", "l2", "ln_window", "x3", "wide")  # fmt: skip
 _RATES = {"gamma_10": "g10", "gamma_21": "g21", "gamma_12": "g12", "gamma_20": "g20"}
 _VALUES = (*_RATES, "gamma_01", "ratio_01", "ratio_12", "rate_ratio_12", "temp_01_mk", "temp_12_mk",
-           "temp_12_rates_mk", "pi_error", "ef_error", "t1_us")  # fmt: skip
+           "temp_12_rates_mk", "ratio_gap_12", "t1_us")  # fmt: skip
+_PER_START = ("p1", "p2", "pi_error", "ef_error", "p1_change", "p2_change")
 
 
 @dataclass(frozen=True)
@@ -104,16 +121,18 @@ def _swap(lower, error):
     return X
 
 
-def level_weights(seq, starts, R, errors):
-    """Populations at the start of the readout window, shape (sequences, levels)."""
-    swap = {"a": _swap(0, errors[0]), "b": _swap(1, errors[1])}
+def level_weights(seq, starts, R, errors, later):
+    """Populations at the start of the readout window, shape (sequences, levels). errors: of "a" and
+    "b" per start (equilibrium, bursts), later: share of a burst's change left after one pulse."""
+    after = np.maximum(errors[0] + np.reshape(later, (-1, 1)) * (errors - errors[0]), 0)
     plans, rests, times = seq.timing
     U = dict(zip(times, expm(R * np.array(times)[:, None, None]), strict=True))
     maps = []
-    for ops, end in plans:
+    for (ops, end), burst in zip(plans, seq.burst, strict=True):
         M = np.eye(LEVELS)
-        for t, pulse in ops:
-            M = swap[pulse] @ U[t] @ M
+        for k, (t, pulse) in enumerate(ops):
+            low = "ab".index(pulse)
+            M = _swap(low, (after if k else errors)[burst, low]) @ U[t] @ M
         maps.append(U[end] @ M)
     out, left = np.empty((len(maps), LEVELS)), np.zeros(LEVELS)
     for _ in range(3):  # what one repetition leaves for the next
@@ -166,20 +185,23 @@ class Grid:
 
 class LevelModel:
     """Likelihood of the histograms. The parameter vector is (p1, p2) for the equilibrium and for
-    each burst, then _NAMES. width: of a cloud; t1_us: a first guess."""
+    each burst, the errors (ea, eb) in the same order, `later` per burst, then _NAMES. width: of a
+    cloud; t1_us: a first guess."""
 
     def __init__(self, seq, iq, width, t1_us):
         self.seq, self.grid, self.t1_us, self.width = seq, Grid(iq, width), t1_us, width
         self.counts = counts = self.grid.count(iq)
         self.shots = counts.sum(axis=1)
-        self.n_pop = 2 * (int(np.max(seq.burst)) + 1)
-        self.names = [f"p{j + 1}_{k}" for k in range(self.n_pop // 2) for j in range(2)] + [*_NAMES]
-        self.at = {name: k for k, name in enumerate(self.names)}
-        at = [
-            self.at[k] for k in ("ea", "eb", "g10", "g21", "g12", "g20", "l0", "l2", "x3", "wide")
+        n = self.n_start = int(np.max(seq.burst)) + 1
+        self.n_pop, self.n_own = 2 * n, 5 * n - 1
+        self.names = [
+            f"{x}_{k}" for pair in (("p1", "p2"), ("ea", "eb")) for k in range(n) for x in pair
         ]
+        self.names += [f"later_{k}" for k in range(1, n)] + [*_NAMES]
+        self.at = {name: k for k, name in enumerate(self.names)}
+        at = [self.at[k] for k in ("g10", "g21", "g12", "g20", "l0", "l2", "x3", "wide")]
         self.lower = np.full(len(self.names), -np.inf)
-        self.lower[[*range(self.n_pop), *at]] = 0.0
+        self.lower[[*range(self.n_own), *at]] = 0.0
         self.means = np.mean(iq, axis=1)
         reach = np.ptp(np.abs(self.means - self.means[0])) + width
         self.prior = [  # weak, for what some data do not contain: (weights, value, width)
@@ -189,9 +211,11 @@ class LevelModel:
             ({"x3": 1}, 0.0, 0.5),
             ({"g20": 1}, 0.0, 1 / t1_us),
             ({"wide": 1}, 0.0, 0.01),
+            *(({f"later_{k}": 1}, 0.5, 0.5) for k in range(1, n)),
         ]
         self.step = np.array(
-            [1e-4] * (self.n_pop + 2)
+            [1e-4] * (4 * n)
+            + [1e-2] * (n - 1)
             + [1e-3 / t1_us] * 4
             + [3e-3 * width] * 11
             + [1e-2] * 2
@@ -200,33 +224,39 @@ class LevelModel:
 
     def __call__(self, x):
         """Probability of every bin of every sequence."""
-        q, ea, eb, rates = x[: self.n_pop], *x[self.n_pop :][:2], x[self.n_pop + 2 :][:4]
-        c = x[self.n_pop + 6 :]
-        starts = [ladder(*q[k : k + 2], c[12]) for k in range(0, self.n_pop, 2)]
-        R = rate_matrix(starts[0], *rates, c[12])
+        q, errors = x[: 2 * self.n_pop].reshape(2, self.n_start, 2)
+        later = np.append(1.0, x[2 * self.n_pop : self.n_own])
+        c = x[self.n_own + 4 :]
+        starts = [ladder(*p, c[12]) for p in q]
+        R = rate_matrix(starts[0], *x[self.n_own :][:4], c[12])
         chol = np.array([[c[8], 0], [c[9], c[10]]])
         shapes = self.grid.shapes(
             self.clouds(x), chol, R * np.exp(c[11]), self.seq.window_us, c[13]
         )
-        return np.maximum(level_weights(self.seq, starts, R, (ea, eb)) @ shapes, 1e-15)
+        return np.maximum(level_weights(self.seq, starts, R, errors, later) @ shapes, 1e-15)
 
     def clouds(self, x):
-        c = x[self.n_pop + 6 :][:8].reshape(4, 2)
+        c = x[self.n_own + 4 :][:8].reshape(4, 2)
         return c[[0, 1, 2, 3, 3]]
 
     def start(self, p1):
         """First guess: clouds from the means of the sequences without a wait or a burst."""
         p = ladder(p1, p1**2, 0.2)
         rates = [1 / self.t1_us, 2 / self.t1_us, 2 * p1 / self.t1_us, 0.05 / self.t1_us]
-        starts = [p] * (self.n_pop // 2)
-        weights = level_weights(self.seq, starts, rate_matrix(p, *rates, 0.2), (0.05, 0.05))
+        starts, errors, later = (
+            [p] * self.n_start,
+            np.full((self.n_start, 2), 0.05),
+            [0.5] * self.n_start,
+        )
+        weights = level_weights(self.seq, starts, rate_matrix(p, *rates, 0.2), errors, later)
         rows = (self.seq.wait_us == 0) & (self.seq.burst == 0)
         w = np.c_[weights[rows, :2], weights[rows, 2:].sum(axis=1)]
         c = np.linalg.lstsq(w, self.means[rows], rcond=None)[0][[0, 1, 2, 2]]
         cloud = np.stack([c.real, c.imag], axis=1).ravel()
         spread = [self.width, 0, self.width]
         return np.array(
-            [p1, p1**2] * len(starts) + [0.05, 0.05, *rates, *cloud, *spread, 0, 0.2, 1e-3]
+            [p1, p1**2] * len(starts)
+            + [*errors.ravel(), *later[1:], *rates, *cloud, *spread, 0, 0.2, 1e-3]
         )
 
     def penalty(self, x):
@@ -244,20 +274,25 @@ class LevelModel:
         """-2 ln(likelihood) up to a constant."""
         return -2 * np.sum(self.counts * np.log(self(x))) + self.penalty(x)[0]
 
-    def curvature(self, x):
-        """Gradient of ln(likelihood) and the Fisher matrix at x."""
+    def slopes(self, x):
+        """The probabilities and their derivatives, (parameter, sequence and bin)."""
         P = self(x)
         J = np.empty((len(x), P.size))
         for i, h in enumerate(self.step):
             y = x.copy()
             y[i] += h
             J[i] = (self(y) - P).ravel() / h
+        return P, J
+
+    def curvature(self, x):
+        """Gradient of ln(likelihood) and the Fisher matrix at x."""
+        P, J = self.slopes(x)
         _, grad, second = self.penalty(x)
         weighted = J * (np.broadcast_to(self.shots[:, None], P.shape) / P).ravel()
         return J @ (self.counts / P).ravel() - grad, weighted @ J.T + second
 
     def fit(self, x, max_iter=60):
-        """Fisher scoring with damping. Returns (x, Fisher matrix, deviance, converged)."""
+        """Fisher scoring with damping. Returns (x, gradient, Fisher matrix, deviance, converged)."""
         dev, damp = self.deviance(x), 1e-2
         for _ in range(max_iter):
             grad, F = self.curvature(x)
@@ -278,26 +313,62 @@ class LevelModel:
                         break
                 damp *= 10
                 if damp > 1e8:
-                    return x, F, dev, True  # no step improves the likelihood
+                    return x, grad, F, dev, True  # no step improves the likelihood
             x, gain, dev, damp = new, dev - new_dev, new_dev, max(damp / 10, 1e-9)
             if gain < 1e-3:
-                return x, self.curvature(x)[1], dev, True
-        return x, F, dev, False
+                return x, *self.curvature(x), dev, True
+        return x, grad, F, dev, False
 
-    def interval(self, x, F, dev, i, scale):
+    def misfit(self, x, F):
+        """The coarse test: the shots of each sequence sorted by the nearest cloud, against the fit.
+
+        Returns excess and error, both as a share of the shots (sequence, cloud), chi^2, its mean for a
+        right model and its probability. 2 is counted with its neighbor if closer than APART. The
+        fitted numbers follow the shots, so chi^2 is a sum of squares with unequal weights; the chi^2
+        law with the same mean and variance gives the probability."""
+        P, J = self.slopes(x)
+        clouds = self.clouds(x)[:3]
+        apart = np.linalg.norm(clouds[2] - clouds[:2], axis=1).min() > APART * self.width
+        at = self.grid.lo[:, None] + self.grid.h * (np.arange(self.grid.n) + 0.5)
+        bins = np.stack(np.meshgrid(*at, indexing="ij"), -1).reshape(-1, 1, 2)
+        near = np.argmin(np.sum((bins - clouds[: 2 + apart]) ** 2, axis=2), axis=1)
+        onto, n = np.eye(2 + apart)[near], self.shots[:, None]
+        share = P @ onto
+        excess = self.counts @ onto / n - share
+        w = np.sqrt(n / np.maximum(share, 10 / n))  # a cell with few shots expected counts less
+        G = ((J.reshape(len(x), *P.shape) @ onto) * w).reshape(len(x), -1)
+        V = -G.T @ np.linalg.solve(F, G)
+        for k, (p, u) in enumerate(zip(share, w, strict=True)):
+            here = slice(k * len(p), (k + 1) * len(p))
+            V[here, here] += np.outer(u, u) * (np.diag(p) - np.outer(p, p)) / self.shots[k]
+        chi2, mean, half_var = np.sum((excess * w) ** 2), np.trace(V), np.sum(V**2)
+        dof = mean**2 / half_var
+        err = np.sqrt(np.maximum(np.diag(V), 0)).reshape(share.shape) / w
+        return excess, err, chi2, mean, chi2_law.sf(chi2 * mean / half_var, dof)
+
+    def follow(self, x, grad, F, i, value):
+        """The best parameters with parameter i at value, to second order and within the bounds."""
+        room, step, free = self.lower - x, np.zeros(len(x)), np.arange(len(x)) != i
+        step[i] = value - x[i]
+        while True:
+            pull = grad[free] - F[np.ix_(free, ~free)] @ step[~free]
+            step[free] = np.linalg.solve(F[np.ix_(free, free)], pull)
+            below = free & (step < room)
+            if not below.any():
+                return x + step
+            step[below] = room[below]
+            free &= ~below
+
+    def interval(self, x, grad, F, dev, i, scale):
         """Profile likelihood of parameter i, normalized on the allowed side of its bound:
         (standard deviation, lower and upper end of the shortest interval that holds 95 %). The
         interval starts at the bound when the parameter is not seen; its end is then the 95 % limit.
-        The other parameters follow linearly. `scale` divides the deviance."""
-        others = np.arange(len(x)) != i
-        slope = np.zeros(len(x))
-        slope[i] = 1.0
-        slope[others] = -np.linalg.solve(F[np.ix_(others, others)], F[others, i])
+        `scale` divides the deviance."""
 
         def drop(v):
-            return (self.deviance(np.maximum(x + slope * (v - x[i]), self.lower)) - dev) / scale
+            return (self.deviance(self.follow(x, grad, F, i, v)) - dev) / scale
 
-        ends, width = [], (F[i] @ slope) ** -0.5
+        ends, width = [], np.linalg.inv(F)[i, i] ** 0.5
         for sign in (-1, 1):
             reach = 2 * width
             while (end := max(x[i] + sign * reach, self.lower[i])) > self.lower[i] and drop(
@@ -317,6 +388,57 @@ class LevelModel:
 # --- one record ------------------------------------------------------------------------------
 
 
+def blocks_t1(iq, seq):
+    """T1 in consecutive blocks of the record, from the decay of state 1 alone: (T1 per block [us],
+    chi^2 per degree of freedom of their scatter)."""
+    idle = np.flatnonzero((seq.prep == "") & (seq.burst == 0))
+    rows = np.flatnonzero((seq.prep == "a") & (seq.after == "") & (seq.burst == 0))
+    zero = np.mean(iq[idle])
+    step = np.mean(iq[rows[seq.wait_us[rows] == 0]]) - zero
+    y = np.real((iq[[*idle[:1], *rows]] - zero) / step)
+    rates = []
+    for block in np.array_split(y, max(min(T1_BLOCKS, y.shape[1] // 200), 1), axis=1):
+        m, err = mean_and_error(block)
+        fit = fit_relaxation(seq.wait_us[rows], m[1:], err[1:], (m[0], err[0]))
+        rates.append((fit["rate"], fit["rate_err"]))
+    rate, err = np.array(rates).T
+    if not np.all(np.isfinite(err)):
+        return np.full(len(rate), np.nan), np.nan
+    moved = np.sum(((rate - np.average(rate, weights=err**-2.0)) / err) ** 2)
+    return 1 / np.where(rate > 0, rate, np.nan), float(moved / max(len(rate) - 1, 1))
+
+
+def _name(seq, k):
+    """How sequence k is written in a message."""
+    burst = f"burst {seq.burst[k]} " if seq.burst[k] else ""
+    wait = f" {seq.wait_us[k]:.0f} us" if seq.wait_us[k] else ""
+    after = f" [{seq.after[k]}]" if seq.after[k] else ""
+    return f"{burst}[{seq.prep[k] or 'no pulse'}]{wait}{after}"
+
+
+def _causes(seq, excess, err, moved, t1, chi2):
+    """(what may have made the shots miss the model, the sequences that miss it most)."""
+    off = np.abs(excess) / np.maximum(err, 1e-5)
+    worst = np.argsort(-off.max(axis=1))[:4]
+    lines = []
+    for k in worst:
+        j = int(np.argmax(off[k]))
+        lines.append(
+            f"{_name(seq, k)}: {100 * excess[k, j]:+.2f} % of the shots at cloud {j} ({off[k, j]:.0f} errors)"
+        )
+    causes = (
+        [f"T1 moved ({np.nanmin(t1):.0f} to {np.nanmax(t1):.0f} us in blocks)"] if moved else []
+    )
+    if np.any(seq.burst[worst[:2]] > 0):
+        causes.append("pulses that the burst changed in another way than their error")
+    if chi2 > SHAPE_CHI2:
+        causes.append("the clouds are not Gaussian or not of one width")
+    if not causes:
+        causes = ["a readout that excites the qubit, T1 that moves within seconds, or a 1-2 pulse that "
+                  "fits one charge parity only"]  # fmt: skip
+    return " and ".join(causes), "; ".join(lines)
+
+
 def cloud_width(iq):
     """Robust width of the main cloud of the shots iq, the smaller one of two axes."""
     parts = np.array([iq.real, iq.imag])
@@ -331,21 +453,23 @@ def temperature_mk(f_ghz, ratio):
     return np.where((np.asarray(ratio) > 0) & (np.asarray(ratio) < 1), out, np.nan)
 
 
-def analyze_levels(iq, seq, t1_us, f01_mhz, f12_mhz):
+def analyze_levels(iq, seq, t1_us, f01_mhz, f12_mhz, tone_p1=0.0):
     """Populations, rates and temperatures from the shots iq (sequence, shot) of `seq`.
 
-    t1_us is a first guess. Returns a flat dict. Populations are arrays: the equilibrium, then one
-    value per burst; `_lo` and `_hi` hold 95 % (lo = 0 and hi the limit when nothing is seen). Rates
-    in 1/s. `ok` is False with a `reason` when the numbers mean nothing; they are NaN then."""
+    t1_us is a first guess; tone_p1 what the tone of each burst itself may excite. Returns a flat
+    dict. Populations and pulse errors are arrays: the equilibrium, then one value per burst; `_lo`
+    and `_hi` hold 95 % (lo = 0 and hi the limit when nothing is seen). Rates in 1/s. `ok` is False
+    with a `reason` when the numbers are no result: NaN if there was no fit, kept if the shots do not
+    follow the model (`misfit_*`)."""
     iq = np.asarray(iq)
     n_start = int(np.max(seq.burst)) + 1
-    out = {"ok": False, "reason": "", "warnings": ""}
-    for key in ("p1", "p2"):
-        for part in ("", "_err", "_lo", "_hi"):
+    out = {"ok": False, "reason": "", "warnings": "", "heated": np.zeros(n_start, bool)}
+    for key in _PER_START:
+        for part in ("", "_err", *(("_lo", "_hi") if len(key) == 2 else ())):
             out[key + part] = np.full(n_start, np.nan)
     for key in _VALUES:
         out[key] = out[f"{key}_err"] = np.nan
-    for key in ("gamma_12", "temp_01_mk", "temp_12_mk", "temp_12_rates_mk"):
+    for key in ("gamma_12", "temp_01_mk", "temp_12_mk", "temp_12_rates_mk", "ratio_gap_12"):
         out[f"{key}_lo"] = out[f"{key}_hi"] = np.nan
 
     def first(prep):
@@ -359,7 +483,7 @@ def analyze_levels(iq, seq, t1_us, f01_mhz, f12_mhz):
         return out | {"reason": "the 0-1 pulse does not move the shots: no pulse or no readout"}
     model = LevelModel(seq, iq, width, t1_us)
     starts = [model.start(p1) for p1 in (0.01, 0.05, 0.2)]
-    x, F, dev, converged = model.fit(min(starts, key=model.deviance))
+    x, grad, F, dev, converged = model.fit(min(starts, key=model.deviance))
     at, grid, clouds = model.at, model.grid, model.clouds(x)
     chol = np.array([[x[at["l0"]], 0], [x[at["l1"]], x[at["l2"]]]])
     apart = np.linalg.solve(chol, (clouds[:, None] - clouds).reshape(-1, 2).T).T
@@ -394,8 +518,8 @@ def analyze_levels(iq, seq, t1_us, f01_mhz, f12_mhz):
         (not converged, "the fit did not converge"),
         (apart[0, 1] < MIN_SEPARATION,
          f"the clouds of 0 and 1 are {apart[0, 1]:.1f} widths apart: longer readout"),
-        (x[at["ea"]] > 0.4, "the 0-1 pulse does not exchange the populations: calibrate it"),
-        (x[at["eb"]] > 0.4, "the 1-2 pulse does not exchange the populations: calibrate it"),
+        (x[at["ea_0"]] > 0.4, "the 0-1 pulse does not exchange the populations: calibrate it"),
+        (x[at["eb_0"]] > 0.4, "the 1-2 pulse does not exchange the populations: calibrate it"),
         (chi2 > MAX_CHI2, f"the clouds are not Gaussian (chi^2 per degree of freedom {chi2:.1f})"),
         (p1 > p0, "the fit finds more population in 1 than in 0"),
         (not 0.1 < 1 / total / t1_us < 10, f"the fit finds T1 = {1 / total:.3g} us: correct t1_us"),
@@ -414,19 +538,28 @@ def analyze_levels(iq, seq, t1_us, f01_mhz, f12_mhz):
         return value, np.sqrt(a @ cov @ a)
 
     for k in range(n_start):
-        for key in ("p1", "p2"):
-            i = at[f"{key}_{k}"]
-            out[key][k] = x[i]
+        for key, name in (("p1", "p1"), ("p2", "p2"), ("pi_error", "ea"), ("ef_error", "eb")):
+            i = at[f"{name}_{k}"]
+            out[key][k], out[f"{key}_err"][k] = linear(x[i], **{f"{name}_{k}": 1})
+            if key != name:
+                continue
             out[f"{key}_err"][k], out[f"{key}_lo"][k], out[f"{key}_hi"][k] = model.interval(
-                x, F, dev, i, scale
+                x, grad, F, dev, i, scale
             )
+            change = linear(
+                x[i] - x[at[f"{name}_0"]], **({f"{name}_0": -1, f"{name}_{k}": 1} if k else {})
+            )
+            out[f"{key}_change"][k], out[f"{key}_change_err"][k] = change
+    # the errors of the pulses after the burst are free here; what its tone does itself is taken off
+    out["heated"] = (out["p1_change"] - tone_p1 > SEEN_SIGMA * out["p1_change_err"]) | (
+        out["p2_change"] > SEEN_SIGMA * out["p2_change_err"]
+    )
+    out["heated"][0] = False
     for key, name in _RATES.items():
         value, err = linear(x[at[name]], **{name: 1})
         out[key], out[f"{key}_err"] = 1e6 * value, 1e6 * err
-    held = model.interval(x, F, dev, at["g12"], scale)
+    held = model.interval(x, grad, F, dev, at["g12"], scale)
     out["gamma_12_err"], out["gamma_12_lo"], out["gamma_12_hi"] = (1e6 * v for v in held)
-    out["pi_error"], out["pi_error_err"] = linear(x[at["ea"]], ea=1)
-    out["ef_error"], out["ef_error_err"] = linear(x[at["eb"]], eb=1)
 
     out["t1_us"], out["t1_us_err"] = 1 / total, out["gamma_10_err"] * 1e-6 * (1 + r01) / total**2
     slope = r01 * (1 + x3 + x3**2) / p0
@@ -457,16 +590,41 @@ def analyze_levels(iq, seq, t1_us, f01_mhz, f12_mhz):
         out["ratio_12"], out["ratio_12_err"] = linear(r, p2_0=1 / p1, p1_0=-r / p1)
         ends = (out["p2_lo"][0] / p1, out["p2_hi"][0] / p1)
         temperature("temp_12_mk", f12_mhz, r, out["ratio_12_err"], *ends)
-        apart_by = linear(0.0, p2_0=1 / p1, p1_0=-r / p1, g12=-1 / g21, g21=r12 / g21)[1]
-        if abs(r - r12) > SEEN_SIGMA * apart_by:
-            warn.append("p2/p1 is not the ratio of the 1-2 rates: another channel moves level 2")
+        gap, gap_err = linear(r - r12, p2_0=1 / p1, p1_0=-r / p1, g12=-1 / g21, g21=r12 / g21)
+        rest = 1.96 * np.sqrt(max(gap_err**2 - (np.sqrt(cov[at["p2_0"], at["p2_0"]]) / p1) ** 2, 0))
+        below = np.hypot((p2 - out["p2_lo"][0]) / p1, rest)
+        above = np.hypot((out["p2_hi"][0] - p2) / p1, rest)
+        # a p2 at zero has a small error by its slopes: the interval on the side of zero counts
+        gap_err = max(gap_err, (below if gap > 0 else above) / 1.96)
+        out["ratio_gap_12"], out["ratio_gap_12_err"] = gap, gap_err
+        out["ratio_gap_12_lo"], out["ratio_gap_12_hi"] = gap - below, gap + above
+        if abs(gap) > SEEN_SIGMA * gap_err:
+            warn.append(
+                "p2/p1 is not the ratio of the 1-2 rates: another channel moves level 2, or the readout "
+                "excites the qubit; repeat with half the readout power"
+            )
     if seq.rest_us < 3 / total:
         warn.append(f"the relax delay is only {seq.rest_us * total:.1f} T1: use 5")
-    if chi2 > 1.5:
+    if chi2 > SHAPE_CHI2:
         warn.append(f"chi^2 per degree of freedom {chi2:.1f}: the clouds are not quite Gaussian")
     if out["left_out"] > 1e-3:
         warn.append(f"{100 * out['left_out']:.2g} % of the shots lie far from every cloud")
-    return out | {"ok": True, "warnings": "; ".join(warn)}
+    t1, scatter = blocks_t1(iq, seq)
+    moved = scatter > T1_MOVED
+    if moved:
+        warn.append(
+            f"T1 moved during the record ({np.nanmin(t1):.0f} to {np.nanmax(t1):.0f} us in blocks): p1 "
+            "and gamma_01 come out too high; take shorter runs"
+        )
+    excess, err, total, mean, chance = model.misfit(x, F)
+    causes, text = _causes(seq, excess, err, moved, t1, chi2)
+    out.update(t1_blocks_us=t1, t1_scatter=scatter, misfit_share=excess, misfit_share_err=err)
+    out.update(misfit_chi2=total, misfit_chi2_mean=mean, misfit_p=chance, misfit_worst=text)
+    out["warnings"] = "; ".join(warn)
+    if chance < MISFIT_P:
+        out["heated"] = np.zeros(n_start, bool)
+        return out | {"reason": f"the shots do not follow the model: {causes}"}
+    return out | {"ok": True}
 
 
 # --- several temperatures ----------------------------------------------------------------------
@@ -476,14 +634,25 @@ def photons(f_ghz, temp_mk):
     return 1 / np.expm1(MK_PER_GHZ * f_ghz / np.maximum(np.asarray(temp_mk, float), 1e-3))
 
 
+def check_reading(temp_mk):
+    low, high = READING_MK
+    if not np.all((np.asarray(temp_mk) >= low) & (np.asarray(temp_mk) <= high)):
+        raise ValueError(f"thermometer reading {temp_mk}: give it in mK, {low:g} to {high:g}")
+
+
 def fit_floor(temp_mk, f_ghz, ratio, err):
     """Population ratio of one transition against the thermometer: ratio = n / (1 + n) with
-    n = n_thermal(T) + floor, floor >= 0; and once more with n = share n_thermal(T) + floor.
+    n = n_thermal(T) + floor, floor >= 0; and once more with n = share n_thermal(T) + floor. The
+    thermometer may be wrong by READING_ERR.
 
     Returns floor, floor_err, floor_hi (95 %), floor_mk (the temperature that n = floor stands for),
-    chi2 per degree of freedom, share, share_err (NaN below three temperatures)."""
+    chi2 per degree of freedom, share, share_err (NaN below three temperatures). The floor is NaN
+    with a `reason` when chi2 or the share say that the qubit does not follow the thermometer."""
+    check_reading(temp_mk)
     temp_mk, ratio, err = (np.asarray(v, float) for v in (temp_mk, ratio, err))
     n = photons(f_ghz, temp_mk)
+    slope = MK_PER_GHZ * f_ghz / temp_mk * n * (1 + n)  # dn / d ln T
+    err = np.hypot(err, READING_ERR * slope * (1 - ratio) ** 2)
 
     def fit(residual, start):
         sol = least_squares(residual, start, x_scale=np.maximum(np.abs(start), 1e-4))
@@ -507,4 +676,12 @@ def fit_floor(temp_mk, f_ghz, ratio, err):
             lambda q: miss(q[0] * n + q[1]), [1.0, max(floor, 1e-4)]
         )
         out.update(share=share, share_err=share_err)
+    out["reason"] = ""
+    dof = max(len(n) - 1, 1)
+    if (
+        chi2_law.sf(chi2 * dof, dof) < FLOOR_P
+        or abs(out["share"] - 1) > SEEN_SIGMA * out["share_err"]
+    ):
+        out.update(dict.fromkeys(("floor", "floor_err", "floor_hi", "floor_mk"), np.nan))
+        out["reason"] = "the qubit does not follow the thermometer, or a reading is wrong"
     return out

@@ -5,9 +5,10 @@ from dataclasses import asdict
 
 import numpy as np
 
+from qicklab.analysis.level_populations import check_reading
 from qicklab.core.experiment import finish
 from qicklab.experiments.gate_sequence import Gate
-from qicklab.experiments.level_populations import LevelPopulations, check_burst
+from qicklab.experiments.level_populations import LevelPopulations, burst_rabi_mhz, check_burst
 
 WAITS_IN_T1 = (0.3, 1.0)
 MIN_RELAX_IN_T1 = 3.0
@@ -44,7 +45,9 @@ def run_level_populations(ctx, LP_params):
         if p["burst_freq"] is None or not p["burst_length"] > 0:
             raise ValueError("a burst needs burst_freq and a burst_length above zero")
         check_burst(p["burst_freq"], ctx.qubit_frequency_center, ef["freq_mhz"], gains)
-    if p["series"] and p["mxc_mk"] is None:
+    if p["mxc_mk"] is not None:
+        check_reading(p["mxc_mk"])
+    elif p["series"]:
         raise ValueError("a series needs mxc_mk, the thermometer reading of this run in mK")
     cfg = ctx.working_config(
         {
@@ -65,6 +68,9 @@ def run_level_populations(ctx, LP_params):
             "series": p["series"],
         }
     )
+    if gains:
+        rabi = float(burst_rabi_mhz(ctx.soccfg, cfg, gains[-1]))
+        check_burst(p["burst_freq"], cfg["f_ge"], ef["freq_mhz"], gains, rabi)
     inst = LevelPopulations(
         path="LevelPopulations",
         outerFolder=ctx.outerFolder,
