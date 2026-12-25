@@ -423,6 +423,24 @@ def test_the_limit_is_never_below_the_sensitivity():
 
 
 @pytest.mark.usefixtures("short_twin")
+def test_common_switches_that_come_later_are_counted(capsys):
+    """B follows A after 150 us on average. The quoted window of one read period holds a fifth of these switches, and
+    the step called the rest a sign of glitches."""
+    records = []
+    for seed in range(3):
+        events = np.sort(np.random.default_rng(seed).uniform(0, 41e6, 164))  # 4 per second
+        later = events + np.random.default_rng(50 + seed).exponential(150.0, 164)
+        records.append(reads(80 + seed, ((100, 100), (150, 150)), (events, later[later < 41e6])))
+    d = tp.analyze(records, *TIMING)
+    assert d["seen"] and d["shared_h_hz"] < 2
+    assert (
+        200 < d["later_window_us"] <= 1000 and abs(d["later_hz"] - 4) < 3 * d["later_err_hz"] < 2.5
+    )
+    text = printed(d, capsys)
+    assert not d["doubt"] and "SHARED" in text and "a delay, or bursts" in text
+
+
+@pytest.mark.usefixtures("short_twin")
 def test_weak_common_glitches_are_not_called_shared(capsys):
     """The signal at 0.9 for 0.3 ms, 5 times per second, moves both points 3 of 5 sigma toward the other
     blob: the quiet qubits seem to switch together and return. Real shared switches stay."""

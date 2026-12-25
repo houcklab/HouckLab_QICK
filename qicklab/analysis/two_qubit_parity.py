@@ -44,6 +44,8 @@ _RETURN = 3  # reads: a common excursion that ends this soon is a glitch
 _RETURN_P = 1e-2  # chance that a longer good one is taken for a glitch
 _RETURN_JITTER = 5  # reads by which the two ends of a weak glitch differ between the qubits
 _DOUBT_SHARE = 0.25  # of the shared switches: a smaller disagreement does not make them doubtful
+_LATER_US = 1000.0  # common switches that lie up to this far apart are looked for
+_LATER_SIGMA = 3.5  # how much more a wider window has to hold; about ten windows are tried
 _BLOCK = 16384  # reads over which the slow motion of the blobs is subtracted
 _DRIFT_MIN = 0.2  # noise sigma: a slower motion of the blobs does not change the switches found
 _DRIFT_ROUNDS = 5  # decode and follow the blobs, at most so many times
@@ -778,10 +780,33 @@ def _shares(out, counts, twin, rate, twin_share):
         out[f"shared_{key}_hz"] = float(np.mean(out[f"share_{key}"][:, best] * rate))
     out["z"] = out["shared_h_hz"] / out["shared_noise_hz"]
     out["seen"] = bool(out["z"] > 3)
+    _delayed(
+        out, best, *(np.mean(out[f"share_{key}"] * rate[:, None], 0) for key in ("h", "noise"))
+    )
     usual = usual_returns(out["mean_gains_hz"], max(out["shared_h_hz"], 0), out["windows_us"][0])
     share, sure = _returning(counts[..., best], usual)
     out["returning"], out["returning_expected"] = share if out["seen"] else np.nan, usual
     out["returns"] = bool(out["seen"] and sure and share - usual > _DOUBT_SHARE)
+
+
+def _delayed(out, best, rate_hz, noise_hz):
+    """Common switches that do not come at the same moment: a wider window holds more of them beyond chance.
+
+    later_hz, later_err_hz, later_window_us: their rate, from the window after the narrowest one that holds as many
+    as any other within the error, up to _LATER_US; NaN when no wider window has significantly more than the
+    quoted one."""
+    out["later_hz"] = out["later_err_hz"] = out["later_window_us"] = np.nan
+    wide = np.flatnonzero(out["windows_us"] <= _LATER_US)
+    wide = wide[wide > best]
+    if not wide.size:
+        return
+    more = (rate_hz[wide] - rate_hz[best]) / np.hypot(noise_hz[wide], noise_hz[best])
+    if np.nanmax(more) > _LATER_SIGMA:
+        k = wide[int(np.nanargmax(more))]
+        k = next(j for j in wide if rate_hz[j] > rate_hz[k] - noise_hz[k])
+        k = min(k + 1, wide[-1])
+        out.update(later_hz=float(rate_hz[k]), later_err_hz=float(noise_hz[k]))
+        out["later_window_us"] = float(out["windows_us"][k])
 
 
 def usual_returns(gains_hz, shared_hz, read_us):
@@ -925,9 +950,12 @@ def _warnings(out):
 def _doubt(out):
     """Why simultaneous switches may not be shared parity switches, empty if nothing speaks for it."""
     why = []
-    gap = out["shared_h_hz"] - out["corr_shared_hz"]
-    error = np.hypot(out["shared_noise_hz"], out["corr_shared_err_hz"])
-    if abs(gap) > max(3 * error, _DOUBT_SHARE * abs(out["shared_h_hz"])):
+    shared, noise = out["shared_h_hz"], out["shared_noise_hz"]
+    if np.isfinite(out["later_hz"]):  # the flip correlation does not mind a delay
+        shared, noise = out["later_hz"], out["later_err_hz"]
+    gap = shared - out["corr_shared_hz"]
+    error = np.hypot(noise, out["corr_shared_err_hz"])
+    if abs(gap) > max(3 * error, _DOUBT_SHARE * abs(shared)):
         why.append("coincidences and flip correlation disagree")
     if out["returns"]:
         back, usual = (100 * out[key] for key in ("returning", "returning_expected"))

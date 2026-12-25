@@ -155,6 +155,7 @@ as it is taken: 16 bytes per shot, 1.4 GB per hour at a period of 40 us. The bia
 | `doubt` | why simultaneous switches may not be shared parity switches, empty if nothing speaks for it. The step then prints SIMULTANEOUS instead of SHARED |
 | `returning`, `returning_expected`, `returns` | share of the shared switches that both qubits take back within 64 reads (NaN when none are seen); the share expected from the rates; is the first one larger beyond 3 sigma and by more than 0.25 |
 | `best_share_h`, `_lo`, `_hi` | the same as a share of the switches of A and of B |
+| `later_hz`, `later_err_hz`, `later_window_us` | rate of common switches in a wider window when it holds significantly more, else NaN |
 | `share_h`, `share_lo`, `share_hi`, `chance` against `windows_us` | shares for all windows, and the chance level |
 | `efficiency` | detected part of the shared switches, from the simulated twin; already divided out |
 | `corr_shared_hz`, `corr_shared_err_hz` | shared rate without a threshold; NaN when the two rates of a qubit differ by more than 4 times |
@@ -208,7 +209,10 @@ rates, which other pages quote, is 1050.
    length of the short stays decides what is detected. Half of the slower rate is shared in that twin; above 500 per second
    both ways it is about the share that the record shows, 10 to 50 %, because the efficiency then depends on it.)
 6. **Window.** All windows from one read period to 20 ms are in the file. The quoted one has the
-   smallest error expected without sharing. It does not depend on the result.
+   smallest error expected without sharing. It does not depend on the result. It is usually one read period, so it holds only
+   switches at the same moment. If a wider window, up to 1 ms, has more of them by 3.5 errors, the step also prints that rate (`later_hz`):
+   one qubit follows the other with a delay, or the common switches come in bursts. This is then the rate to use, and the one
+   that is compared with item 7.
 7. **Without a threshold.** With the raw reads x of A and y of B, blobs at +-1, less their mean at the fitted rates,
    F_A = x(t) x(t + w) is +1 or -1 on average according to whether A has switched an even or odd number of times. Then
    `<F_A F_B> / (<F_A> <F_B>) = c exp(4 s w)`, with s the shared rate, when a = b. For unequal rates the
@@ -350,6 +354,12 @@ by chance included (B has an episode in 30 ms around one of A: 0.11 % at 128 per
 | independent, rates swing by 60 %, 5 glitches per second (signal to 0.4 for 0.3 ms) | 0 | 0.13 | 0.42 / 0.42 | 0.29, 0.99 | 0 of 20 |
 | independent, 5 weak glitches per second (to 0.9 for 0.3 ms; to 0.95 for 1 ms) | 0 | 0.02; 0.02 | 0.31 / 0.37 | 0.06, 0.84 | 0 of 40 |
 | independent, 5 glitches of one read per second (to 0.8; to 0) | 0 | 0.01; 0.01 | 0.31 / 0.38 | 0.04, 0.85 | 0 of 40 |
+
+A fourth generator (4 sigma, a read every 33 us, 40 s, 100 and 150 switches per second both ways) with 4 common switches per second that reach B
+after 150 us on average: the narrow window has 0.6 to 0.9 per second, `later_hz` 3.5 to 5.4 with errors of 0.6 to 0.8 in 6 of 6 records. It stayed empty in
+14 records with simultaneous switches and in 22 without shared ones, in 16 of which all rates swing together by 60 or 80 % at 1.4 or 60 Hz. **Such a
+swing is not fully removed from the shared rate:** at 250 and 1100 per second, 80 % at 1.4 Hz, 2.1 to 3.4 per second were left (0.6 to 0.9 %
+of the switches) with errors that grow along with it. A share of 0.02 % is not reached then.
 
 The cases without sharing use the same 20 seeds, so their scatter is not independent. In the 60 runs with sharing the order of
 simultaneous switches was early by 0.4 of its quoted error on average.

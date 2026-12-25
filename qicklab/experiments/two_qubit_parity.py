@@ -237,6 +237,12 @@ class TwoQubitParity(ExperimentClass):
                 f"  no shared switches seen ({d['z']:.1f} sigma): below {d['shared_hi_hz']:.2g} per "
                 f"second within {w:.0f} us"
             )
+        if np.isfinite(d["later_hz"]):
+            print(
+                f"  within {d['later_window_us']:.0f} us there are more: {d['later_hz']:.3g} +- "
+                f"{d['later_err_hz']:.2g} per second. The two qubits do not switch at the same moment: "
+                "a delay, or bursts. Use this rate"
+            )
         for k, (mine, other) in enumerate(("AB", "BA")):
             print(f"    switches of {mine} that {other} makes too, beyond chance: "
                   f"{percent('best_share', k)}")  # fmt: skip
