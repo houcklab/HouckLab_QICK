@@ -16,10 +16,10 @@ LEAD_US = 0.5  # tone on before and after the ADC window
 GAP_US = 1.0  # between two outputs: the next one starts on a silent line
 MAX_FAILED = 5  # points lost in a row before the run stops
 ROW_KEYS = ("t_s", "z", "rel_err")  # appended to the file point by point
-NEEDS = (1e-4, 2e-4, 4e-4, 1e-3)  # amplitude drifts of interest: 0.01, 0.02, 0.04 and 0.1 %
-QUESTIONS = {  # baseband output?
-    True: "is a flux pulse steady enough for the symmetric coupler (gates-2q: 0.02 % rms costs 1e-5, "
-    "above 0.04 % rms another coupler is better; for qubits 60 or 240 MHz apart 0.02 or 0.01 %)?",
+NEEDS = (5e-5, 1e-4, 1.8e-4, 2.8e-4, 1e-3)  # amplitude drifts of interest
+QUESTIONS = {  # baseband output? gates-2q as of 2026-12-25 (3ff9c9d), section 7 item 2
+    True: "is a flux pulse steady enough for the symmetric coupler (gates-2q: another coupler leads above "
+    "0.018 % rms, or 0.028 % if the phases follow the drift; 240 MHz apart 0.005 % rms costs 1e-5)?",
     False: "how long is the amplitude of a one-qubit pulse good (gates-1q: 0.1 % costs 1e-6)?",
 }
 
@@ -266,7 +266,7 @@ class OutputDrift(ExperimentClass):
                 print(f"    not judged: at {r['level_dbfs']:.1f} dBFS the ADC hides drift")
             elif amp:
                 below = [f"{100 * x:g} %" for x in NEEDS if most < 100 * x]
-                text = ", ".join(below) or "none of 0.01, 0.02, 0.04, 0.1 %"
+                text = ", ".join(below) or "none of 0.005, 0.01, 0.018, 0.028, 0.1 %"
                 print(f"    rms RELATIVE TO THE REFERENCE stays below: {text}")
 
     @staticmethod

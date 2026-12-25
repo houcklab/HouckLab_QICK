@@ -308,7 +308,7 @@ def test_a_change_the_model_does_not_know_fails(tmp_path, monkeypatch, capsys, c
     assert model < 3e-4 < 4.2e-4 < day["rms"] == day["rms_most"]  # slope and walk alone pass it
     assert day["seen"] == day["most"] > 9e-4
     verdict = out.split("within 24 h")[1].split("stays below: ")[1].split("\n")[0]
-    assert "0.04 %" not in verdict.replace("none of 0.01, 0.02, 0.04, 0.1 %", "none")
+    assert "0.028 %" not in verdict.replace("none of 0.005, 0.01, 0.018, 0.028, 0.1 %", "none")
     assert "symmetric coupler" in out and "50.000 MHz" in out
 
 

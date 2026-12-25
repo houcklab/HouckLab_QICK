@@ -22,8 +22,8 @@ SIDE_RECORDS = 4
 RAW_KEYS = ("records", "reads", "side_records")  # complex64 in the file
 TARGETS = (1e-6, 1e-5)  # errors per pi/2 pulse the one-qubit study asks about
 PULSE_PHI0 = 0.20  # full scale of a flux pulse for which gates-2q quotes its white-noise target
-FLUX_TARGET = 4.5  # that target in nPhi0/rtHz: 150 dB Hz of dynamic range
-HEIGHT_TARGET = 2e-4  # rms of full scale from 1 Hz to 10 MHz (gates-2q section 7 item 2)
+FLUX_TARGET = 6.0  # that target in nPhi0/rtHz: 147 dB Hz of dynamic range
+HEIGHT_TARGET = 1.8e-4  # rms of full scale from 1 Hz to 10 MHz (gates-2q section 7 item 2)
 
 
 class BenchToneProgram(RepPeriodMixin, AveragerProgram):

@@ -586,10 +586,10 @@ def test_slow_height_noise_and_a_steady_output(tmp_path, soccfg, capsys):
 
 
 def test_target_of_a_held_level(tmp_path, soccfg, capsys):
-    """4.5 nPhi0/rtHz for 0.20 Phi0 full scale is 150 dB Hz."""
+    """6 nPhi0/rtHz for 0.20 Phi0 full scale is 147 dB Hz."""
     exp, _, _ = measure(tmp_path, soccfg, LoopBench(), out_freqs=[0], records=8)
     exp.display(exp.data)
-    assert "is -150 dBc/Hz here" in capsys.readouterr().out
+    assert "is -147 dBc/Hz here" in capsys.readouterr().out
 
 
 def test_error_against_carrier(tmp_path, soccfg, capsys):

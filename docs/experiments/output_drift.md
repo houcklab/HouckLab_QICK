@@ -27,16 +27,15 @@ day, measured on the bench with the board's own ADCs (`OutputDrift` in
 qubit. The absolute drift comes from a meter, in a run of its own ([below](#log-of-a-meter)).
 
 **Decision it serves.** How stable is a pulse height between calibrations? The two-qubit study
-(gates-2q at commit d6b75f3, sections 2, 4.8 and 7) wants this number before the mask is drawn. For a baseband pulse through one
-symmetric coupler it gives:
+(gates-2q at commit 3ff9c9d, section 7 item 2) wants this number before the mask is drawn. For a baseband pulse through one
+symmetric coupler it gives, as rms errors of the pulse height:
 
-- 0.02 % rms is the height error that costs 1e-5 per gate.
-- 0.04 to 0.05 % rms between calibrations is the drift at which that coupler loses its lead over the alternatives.
-- Both hold for two qubits 120 MHz apart. For 60 MHz the second limit is about 0.02 %, for 240 MHz about 0.01 %, unless the
-  phases after the gate are corrected for the drift.
+- Two qubits 120 MHz apart: 0.02 % costs 1e-5 per gate. The asymmetric coupler leads above 0.018 %, or above 0.028 % if the
+  phases after the gate follow the drift.
+- A link between qubits 240 MHz apart: 0.005 % costs 1e-5 and 0.017 % costs 1e-4.
 
-These are rms values, so the step compares them with the rms change since a calibration, not with the largest
-change. The measurement has to resolve 0.01 %. The one-qubit study (gates-1q, sections 5 and 9)
+So the step compares the rms change since a calibration with these marks, not the largest
+change. The study wants 0.003 % resolved. The one-qubit study (gates-1q, sections 5 and 9)
 asks for the amplitude drift over a day: 0.1 % costs 1e-6 per gate, 0.3 % costs 1e-5.
 
 These are two questions, for two outputs: the drive output at the qubit frequency, and a flux output
@@ -199,8 +198,9 @@ The PNG shows ratio and phase against time and their Allan deviation.
 4. The change within a time T (1 h and 24 h, if the run covers them) after a calibration is the larger one of
    two numbers. **Seen**: the rms difference between any point and the points up to T after it, shot noise
    removed. It needs no model, so a daily swing, a step or a new value at every point count. **Model**:
-   sqrt((slope T)^2 / 3 + walk^2 T / 2), the same average with slope and walk at their 95 % limits, for a drift too
-   slow to be seen yet. The larger one is compared with 0.01, 0.02, 0.04 and 0.1 %. It describes this run:
+   sqrt((slope T)^2 / 3 + walk^2 T / 2), the same average with slope and walk at their 95 % limits (or 1/f noise at its limit, if
+   that gives more), for a drift too
+   slow to be seen yet. The larger one is compared with 0.005, 0.01, 0.018, 0.028 and 0.1 %. It describes this run:
    another day can be worse. The largest change between two points at most T apart is printed beside it: leakage of
    the two-qubit gate depends on it (0.012 % for the symmetric coupler).
 5. Allan deviation of averages over tau, 68 % interval from the chi-square distribution with the
@@ -231,13 +231,13 @@ point every 60 s, the times of the bench steps:
 
 The first block is the ADC limit, the others are examples of bench scatter. On a real bench, expect passive parts to
 set the floor. The scatter of a point counts sqrt(2) times, because a calibration has it too: **to show 0.01 % rms it has
-to stay below 0.007 %, for 0.04 % rms below 0.028 %**. A longer run does not get below it.
+to stay below 0.007 %, for 0.018 % rms below 0.012 %, for 0.005 % rms below 0.0035 %**. A longer run does not get below it.
 
 Tested on the emulator (`tests/test_output_drift.py`): a slope of 0.05 % per day plus a walk of 0.03 %
 per root day on the output, with the ADC gain moving by more than 0.4 %. Over 20 runs the slope pulls
 have mean -0.1 and standard deviation 0.9, and the walk comes back within 6 %. With no drift the output
-passes 0.01 % for one hour and one day. A daily swing of +-0.05 % and a new value of 0.032 % rms at every
-point, both of which slope and walk alone would pass, fail at 0.04 % rms. A swing of +-0.15 % that all outputs share
+passes 0.005 % for one hour and one day. A daily swing of +-0.05 % and a new value of 0.032 % rms at every
+point, both of which slope and walk alone would pass, fail at 0.028 % rms. A swing of +-0.15 % that all outputs share
 leaves the ratio flat, and the printout shows it in the output by itself. Over 300 synthetic series the limit
 on the walk holds in 92 % of cases instead of the nominal 95 %.
 
