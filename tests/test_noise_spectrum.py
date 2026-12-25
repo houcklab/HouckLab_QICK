@@ -425,6 +425,20 @@ def test_falling_noise_is_no_photon_step(tmp_path):
     assert abs(d["photon_step_per_s"]) < 3 * d["photon_step_per_s_err"] and d["verdict"] != "above"
 
 
+@pytest.mark.parametrize("corner", [0.2236, 0.5])
+def test_noise_with_a_corner_of_its_own_gets_no_verdict(tmp_path, corner):
+    """A slow fluctuator adds the same kind of step, but not where the mode has it."""
+    d, _ = measure(tmp_path, NoisyQubit(lambda f: 4e-6 * 3000 / (1 + (f / corner) ** 2)), kappa_mhz=0.2,
+                   chi2_mhz=0.1, rabi_freqs="full")  # fmt: skip
+    assert d["photon_step_seen"] and d["corner_free_lo_mhz"] < corner < d["corner_free_hi_mhz"]
+    assert d["step_line_per_s"] == pytest.approx(7e-4 * 2 * np.pi * 0.2e6 / 5, rel=1e-6)
+    if corner == 0.5:
+        assert d["verdict"] == "undecided" and "corner at" in d["verdict_reason"]
+        assert np.isnan(d["step_above_line"])
+    else:
+        assert d["verdict"] == "above" and "corner at" not in d["warnings"]
+
+
 def lock_plan(rabi="full", **cfg):
     """[(kind, us, sign, Rabi frequency)] of the shot that the step plays."""
     soccfg = fakes.FakeSocCfg()

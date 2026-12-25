@@ -36,7 +36,9 @@ FALLING = (0.25, 0.5, 0.75, 1.0, 1.5, 2.0)  # exponents tried for noise that fal
 MIN_TESTED = 4  # Rabi frequencies from which on the step can be told from other noise
 AS_GOOD = 4.0  # by which chi^2 + 2 per parameter of a fit may exceed the best one's and still count
 DRAWS = 4000
-STEP_LINE_PER_S = 180.0  # photon step that decides between less photons and another coupler
+PHOTON_LINE = 7e-4  # thermal photons above which the wiring is worth changing (coherence, 321f0eb)
+CORNERS = np.geomspace(0.25, 4, 33)  # tried for the corner, in units of the one of the mode
+CORNER_CHI2 = 3.84  # 95 % for the corner
 DECIDED = 0.95  # probability of one side of the line
 
 
@@ -609,7 +611,8 @@ def analyze_spin_lock(record, kappa_mhz, chi2_mhz, dispersion_mhz=0.0, seed=0):
 
     The decay under a drive of Rabi frequency f is G1/2 + S(f)/4. S/4 = step / (1 + (f/corner)^2) +
     white + other noise, corner = sqrt(kappa^2 + (2chi)^2), and the echo of the same record is the
-    low end. All kinds of other noise that fit count in the step, its error and the verdict.
+    low end. All kinds of other noise that fit count in the step, its error and the verdict: more or
+    fewer than PHOTON_LINE thermal photons, which kappa and 2chi turn into a step.
     dispersion_mhz: full width of the charge dispersion; half of it is the largest detuning.
 
     Never raises on bad data: `ok` is False with a `reason`."""
@@ -620,11 +623,13 @@ def analyze_spin_lock(record, kappa_mhz, chi2_mhz, dispersion_mhz=0.0, seed=0):
     for key in ("photon_step_per_s", "n_photon", "white_per_s", "echo_rate_per_s"):
         out[key] = out[key + "_err"] = nan
     out.update(photon_step_seen=False, photon_step_limit_per_s=nan, step_above_line=nan)
+    out.update(corner_free_mhz=nan, corner_free_lo_mhz=nan, corner_free_hi_mhz=nan)
     out.update(verdict="undecided", verdict_reason="", step_tested=False)
     corner = float(np.hypot(kappa_mhz, chi2_mhz))
     k, x = 2e6 * np.pi * kappa_mhz, 2e6 * np.pi * chi2_mhz
     per_photon = k * x**2 / (k**2 + x**2)  # dephasing per thermal photon, few photons
-    out.update(step_corner_mhz=corner, dephasing_per_photon_per_s=per_photon)
+    line = PHOTON_LINE * per_photon
+    out.update(step_corner_mhz=corner, dephasing_per_photon_per_s=per_photon, step_line_per_s=line)
     if levels is None:
         return out
     u, u_err, relax, warn = levels
@@ -704,7 +709,10 @@ def analyze_spin_lock(record, kappa_mhz, chi2_mhz, dispersion_mhz=0.0, seed=0):
         with np.errstate(divide="ignore"):
             return np.where(lock, shape(np.sqrt(freq**2 + square)) * (1 - tilt), slope)
 
-    base = np.column_stack([row(lambda f: 1 / (1 + (f / corner) ** 2)), row(np.ones_like)])[good]
+    def step_and_white(at):
+        return np.column_stack([row(lambda f: 1 / (1 + (f / at) ** 2)), row(np.ones_like)])[good]
+
+    base = step_and_white(corner)
     out["step_tested"] = bool(good[lock].sum() >= MIN_TESTED)
     others = _other_noise(lock, freq, lambda a: row(lambda f: (0.1 / f) ** a), out["step_tested"])
     others = {name: (share, x[good]) for name, (share, x) in others.items()}
@@ -721,12 +729,23 @@ def analyze_spin_lock(record, kappa_mhz, chi2_mhz, dispersion_mhz=0.0, seed=0):
     out.update(n_photon=step / per_photon, n_photon_err=step_err / per_photon)
     out.update(other_noise=np.array(other), other_weight=weight, other_step_per_s=values[:, 0])
 
+    # the corner as the data have it: noise of another origin has its own
+    elsewhere = ""
+    if out["photon_step_seen"] and out["step_tested"]:
+        fits = [_fit_step(step_and_white(corner * x), others, y, c, rng) for x in CORNERS]
+        cost = np.array([f[2].min() for f in fits])
+        near = corner * CORNERS[cost < cost.min() + CORNER_CHI2]
+        out.update(corner_free_mhz=float(corner * CORNERS[np.argmin(cost)]))
+        out.update(corner_free_lo_mhz=float(near.min()), corner_free_hi_mhz=float(near.max()))
+        if not near.min() <= corner <= near.max():
+            elsewhere = (f"the step fits a corner at {out['corner_free_mhz']:.2f} MHz ({near.min():.2f} to "
+                         f"{near.max():.2f}) better than at {corner:.2f}, where this mode has it: noise of "
+                         "another origin, or kappa and 2chi are wrong")  # fmt: skip
+
     # which side of the line, or why none can be named
     warn += negative_rate(rate, rate_err)
-    above = float(np.mean(draws[:, 0] > STEP_LINE_PER_S))
-    against = (score - score.min() < AS_GOOD) & (
-        (values[:, 0] > STEP_LINE_PER_S) != (step > STEP_LINE_PER_S)
-    )
+    above = float(np.mean(draws[:, 0] > line))
+    against = (score - score.min() < AS_GOOD) & ((values[:, 0] > line) != (step > line))
     held = ""
     if out["wait_t1"] < WAIT_NO_VERDICT:
         held = f"relax_delay is only {out['wait_t1']:.1f} T1"
@@ -741,6 +760,8 @@ def analyze_spin_lock(record, kappa_mhz, chi2_mhz, dispersion_mhz=0.0, seed=0):
     elif step < -2 * step_err:
         held = ("the step is below zero by more than 2 sigma: something adds to the decay at "
                 "strong drive")  # fmt: skip
+    elif elsewhere:
+        held = elsewhere
     if held:
         out["verdict_reason"] = held
         warn.append(held)

@@ -17,8 +17,8 @@ from scipy.special import erf
 
 from qicklab.analysis.noise_spectrum import (
     CYCLES,
+    PHOTON_LINE,
     SHAPES,
-    STEP_LINE_PER_S,
     analyze_noise_spectrum,
     analyze_spin_lock,
 )
@@ -431,7 +431,7 @@ class NoiseSpectrum(ExperimentClass):
 
     def _display_spin_lock(self, d, plotDisp, figNum):
         cfg = self.cfg
-        mode = cfg["kappa_mhz"], cfg["chi2_mhz"]
+        mode = kappa, chi2 = cfg["kappa_mhz"], cfg["chi2_mhz"]
         d.update(analyze_spin_lock(self._record(d), *mode, cfg["dispersion_mhz"]))
         if not d["ok"]:
             print(f"{_LOG} no result: {d['reason']}")
@@ -445,7 +445,7 @@ class NoiseSpectrum(ExperimentClass):
         for f, rate, err in zip(d["lock_freq_mhz"], d["lock_rate_per_s"], d["lock_rate_err_per_s"]):
             print(f"  drive {f:6.3f} MHz: {_pm(rate, err)} /s")
         seen = "" if d["photon_step_seen"] else "not seen, "
-        side = f"{d['verdict']} {STEP_LINE_PER_S:.0f} /s"
+        side = f"{d['verdict']} {d['step_line_per_s']:.0f} /s"
         side += "" if d["step_tested"] else ", NOT TESTED against other noise"
         if np.isfinite(d["step_above_line"]):
             side += f", probability above {d['step_above_line']:.2f}"
@@ -455,10 +455,17 @@ class NoiseSpectrum(ExperimentClass):
             f"  photon step ({seen}corner held at {d['step_corner_mhz']:.3f} MHz) "
             f"{_pm(d['photon_step_per_s'], d['photon_step_per_s_err'])} /s, below "
             f"{d['photon_step_limit_per_s']:.0f} (95 %): {side}\n"
-            f"  photons {_pm(d['n_photon'], d['n_photon_err'], '.2g')}; white "
-            f"{_pm(d['white_per_s'], d['white_per_s_err'])} /s\n"
-            "  this is one qubit: the choice of the mask goes by the geometric mean of about eight"
+            f"  photons {_pm(d['n_photon'], d['n_photon_err'], '.2g')} against {PHOTON_LINE:.1g}, which is "
+            f"the {d['step_line_per_s']:.0f} /s; white {_pm(d['white_per_s'], d['white_per_s_err'])} /s\n"
+            "  kappa and 2chi are taken as exact: 10 % more 2chi means "
+            f"{20 * kappa**2 / (kappa**2 + chi2**2):.0f} % fewer photons. One qubit does not decide "
+            "about the wiring: use exp(mean ln(step + 30)) - 30 of about eight"
         )
+        if np.isfinite(d["corner_free_mhz"]):
+            print(
+                f"  corner if it is free: {d['corner_free_mhz']:.2f} MHz, 95 % "
+                f"{d['corner_free_lo_mhz']:.2f} to {d['corner_free_hi_mhz']:.2f}"
+            )
         if d["step_tested"]:
             order = np.argsort(-d["other_weight"])[:4]
             fits = ", ".join(

@@ -238,18 +238,21 @@ it is 0) the step then gives no verdict and no probability: correct `f_ge`, or g
    tilted axis, decays faster by T1 and sees less noise. Half of the largest effect is taken off and
    0.3 of it is added to the error. The measured Rabi frequencies narrow this down.
 
-**The verdict** `above` or `below` 180 /s needs 95 % probability, and no fit on the other side that is
+**The verdict** `above` or `below` is about 7e-4 thermal photons (coherence study, commit 321f0eb: above that the wiring is worth changing). kappa and 2chi
+turn it into a step, `step_line_per_s`: 176 /s for 0.2 and 0.1 MHz, 520 /s for 0.35 and 0.25 MHz. **Both are taken as exact:** at 0.2 and 0.1 MHz an error of 10 % in 2chi moves the
+photon number by 16 %. The verdict needs 95 % probability, and no fit on the other side that is
 about as good as the best (chi^2 plus 2 per term within 4). Otherwise it is `undecided`, and
 `verdict_reason` names the other noise that would put the step on the other side. There is no verdict and
 no probability at all when
 
 - the wait is below 3 T1, or the drive is seen to be detuned;
 - no combination fits (a narrow feature in the spectrum, or a corner that is not at kappa);
+- the step is seen and a free corner (`corner_free_mhz`, 95 % range `_lo`, `_hi`) excludes the one of this mode;
 - the step exceeds the echo dephasing, of which it is a part, by more than 2 sigma;
 - the step is below zero by more than 2 sigma.
 
-**One qubit does not decide the mask.** The rule of the coherence study (sections 0 and 5) is about the geometric
-mean of the steps of about eight qubits. With eight it calls an unchanged 370 per s low in 4 to 11 % of cases (its
+**One qubit does not decide.** The study averages about eight qubits as exp(mean of ln(step + 30)) - 30, in 1/s, because a fitted step can be zero or negative. The next mask
+does not wait for this number; it carries both variables. Only a mask with a single variable is chosen by it (above about 90 + 0.2 X per s the weaker coupler, X the unexplained rest). With eight it calls an unchanged 370 per s low in 4 to 11 % of cases (its
 simulation). A single qubit scatters more, so `above` and `below` are a statement about this qubit only.
 
 **What only `"full"` can decide.** Two Rabi frequencies and the echo are three numbers for a step, a
@@ -266,8 +269,8 @@ established. Do not choose the next mask from it.
 | Field | Meaning |
 |---|---|
 | `photon_step_per_s`, `n_photon` | step and photon number from it; may come out negative within the error |
-| `verdict`, `verdict_reason` | `above`, `below` or `undecided`, against 180 /s; why it is undecided |
-| `step_above_line` | probability that the step is above 180 /s, over all fits; NaN when there is no verdict to give |
+| `verdict`, `verdict_reason` | `above`, `below` or `undecided`, against `step_line_per_s`; why it is undecided |
+| `step_above_line` | probability that the step is above `step_line_per_s`, over all fits; NaN when there is no verdict to give |
 | `step_tested` | True with four or more Rabi frequencies: other noise was tested |
 | `other_noise`, `other_weight`, `other_step_per_s` | every fit: what else was in it, its weight, its step |
 | `photon_step_seen`, `photon_step_limit_per_s` | no fit without a step comes within 9 in chi^2; 95 % upper limit |
@@ -278,7 +281,8 @@ established. Do not choose the next mask from it.
 | `wait_t1` | as above |
 
 The step is what noise with a corner at kappa adds. Other noise that happens to have its corner there
-counts as photons. Heating of the qubit to its second level acts like white noise.
+counts as photons. "There" is not sharp: at 40 min and 250 /s, noise of another origin with its corner 1.5, 2 or 3 times too high (no photons) was
+refused in 9, 16 and 16 of 16 simulated records by the free corner; with real photons 2 of 72 were refused. Read the printed range of the corner. Heating of the qubit to its second level acts like white noise.
 
 **Precision (simulated).** Master equation of qubit and mode, populations from the compiled program, T1
 1 ms, kappa 0.2 and 2chi 0.10 MHz, 60 /s of white dephasing, `max_time` 2 ms, wait 5 ms, single-shot
