@@ -179,20 +179,6 @@ def _offsets(traces):
     return across, [steady(t["u"] - t["mu"][t["state"]]) / t["sigma"] for t in traces]
 
 
-def _offsets(traces):
-    """Distance of every read from the blob of its decoded state, across and along the line, for both
-    qubits, in noise sigma and without the slow motion of the blobs."""
-    n = len(traces[0]["u"])
-    edges = np.arange(0, n, _BLOCK)
-    sizes = np.diff(np.append(edges, n))
-
-    def steady(x):
-        return x - np.repeat(np.add.reduceat(x, edges) / sizes, sizes)
-
-    across = [steady(t["v"]) for t in traces]
-    return across, [steady(t["u"] - t["mu"][t["state"]]) / t["sigma"] for t in traces]
-
-
 def undo_common_returns(traces):
     """Take back excursions to the other blob that both qubits begin and end together: glitches.
 
