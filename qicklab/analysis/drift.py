@@ -108,6 +108,12 @@ def largest_change(fit, after_s):
     return np.sqrt((fit["slope_upper"] * after_s) ** 2 + fit["walk_upper"] ** 2 * after_s)
 
 
+def largest_rms(fit, within_s):
+    """The same limit averaged over all times up to within_s after a calibration, as rms."""
+    slope, walk = fit["slope_upper"] * within_s, fit["walk_upper"]
+    return np.sqrt(slope**2 / 3 + walk**2 * within_s / 2)
+
+
 # model-free ---------------------------------------------------------------------------------------
 
 
@@ -127,6 +133,23 @@ def seen_change(t_s, y, within_s, shot=0.0):
     range_n = np.ptp(y) if n == len(y) else np.max(maximum_filter1d(y, n) - minimum_filter1d(y, n))
     alone = 2 * norm.ppf((n - 0.375) / (n + 0.25)) * shot
     return float(np.sqrt(max(range_n**2 - alone**2, 0.0)))
+
+
+def change_rms(t_s, y, within_s, shot=0.0):
+    """Rms difference between a point and the points up to within_s after it, shot noise removed.
+
+    What a pulse height is off on average, in the time within_s after a calibration at any
+    moment of the run. No model.
+    """
+    t_s, y = np.asarray(t_s, dtype=float), np.asarray(y, dtype=float)
+    good = np.isfinite(t_s) & np.isfinite(y)
+    t_s, y = t_s[good], y[good]
+    if len(y) < 2:
+        return np.nan
+    most = min(len(y) - 1, max(1, int(round(within_s / np.median(np.diff(t_s))))))
+    lags = np.unique(np.linspace(1, most, min(most, 500)).astype(int))
+    square = np.mean([np.mean((y[k:] - y[:-k]) ** 2) for k in lags])
+    return float(np.sqrt(max(square - 2 * shot**2, 0.0)))
 
 
 def allan(y, dt_s):
@@ -153,14 +176,6 @@ def allan(y, dt_s):
         rows.append((m * dt_s, np.sqrt(var), low, high))
         m *= 2
     return tuple(np.array(rows).T) if rows else (np.array([]),) * 4
-
-
-def window_rms(t_s, y, window_s, white=0.0):
-    """Mean rms of y about its mean within windows of window_s, noise `white` of a point removed."""
-    t_s, y = np.asarray(t_s, dtype=float), np.asarray(y, dtype=float)
-    index = np.floor((t_s - t_s[0]) / window_s).astype(int)
-    var = [np.var(y[index == i], ddof=1) for i in np.unique(index) if np.sum(index == i) >= 5]
-    return float(np.sqrt(max(np.mean(var) - white**2, 0.0))) if var else np.nan
 
 
 # external log ----------------------------------------------------------------------------------------
@@ -213,8 +228,8 @@ def analyze_log(path, unit="V", bin_s=60.0):
 
     Readings are averaged over bins of bin_s seconds, the scatter inside a bin gives the error of its
     mean. Returns t_s, y (logarithm of the amplitude), shot (that error, rms), fit (fit_drift, with
-    the temperature column if there is one) and changes (as in analyze: "most" is the largest
-    change within after_s that the log allows). The drift of the meter is in all of them.
+    the temperature column if there is one) and changes (as in analyze: "rms_most" is the 95 % limit
+    on the rms change within after_s of a calibration). The drift of the meter is in all of them.
     """
     t, y, temperature = read_log(path, unit)
     index = np.floor((t - t[0]) / bin_s).astype(int)
@@ -252,27 +267,36 @@ def analyze(d, log=None):
     """Drift of the output under test against each reference, and of the references themselves.
 
     Outputs are ordered [out_ch, *ref_chs]. log: optional (t_s, value, temperature) of read_log;
-    only its temperature is used, analyze_log is for the value. Returns a list of dicts.
+    only its temperature is used, analyze_log is for the value. Returns a list of dicts. The last ones
+    ("amplitude alone", ref None) are the output without a reference, ADC and attenuator included.
     """
     results = []
     names = [int(g) for g in d["gens"]]
     pairs = [(0, k) for k in range(1, len(names))]
     pairs += [(k, 1) for k in range(2, len(names))]  # references against each other: control
     for i, f in enumerate(np.atleast_1d(d["freq_mhz"])):
-        for a, b in pairs:
-            t, amp, phase, shot = ratios(d, i, a, b)
+        for a, b in [*pairs, (0, None)]:
+            t, amp, phase, shot = ratios(d, i, a, a if b is None else b)
+            kinds = (("amplitude", amp), ("phase", phase))
+            if b is None:
+                size = np.abs(np.asarray(d["z"])[:, i, 0])
+                err = np.asarray(d["rel_err"])[:, i, 0]
+                shot = np.sqrt((err**2).sum(-1)) / err.shape[-1]
+                with np.errstate(divide="ignore"):
+                    kinds = (("amplitude alone", np.log(size).mean(-1)),)
             temp = None
             if log is not None and log[2] is not None:
                 temp = np.interp(t, log[0], log[2], left=np.nan, right=np.nan)
-            for name, y in (("amplitude", amp), ("phase", phase)):
+            for name, y in kinds:
                 fit = fit_drift(t, y, temp)
                 if not np.nanmean(shot) < MAX_SHOT:
                     fit |= {"ok": False, "error": "no usable signal on one of the two outputs"}
-                row = {"freq_mhz": float(f), "gen": names[a], "ref": names[b], "quantity": name}
+                ref = None if b is None else names[b]
+                row = {"freq_mhz": float(f), "gen": names[a], "ref": ref, "quantity": name}
                 row |= {"control": a > 0, "fit": fit, "t_s": t, "y": y}
                 row["shot"] = float(np.sqrt(np.nanmean(shot**2)))
                 row["allan"] = allan(y, float(np.median(np.diff(t))) if len(t) > 1 else 1.0)
-                size = np.abs(np.asarray(d["z"])[:, i, [a, b]])
+                size = np.abs(np.asarray(d["z"])[:, i, [a, a if b is None else b]])
                 row["level_dbfs"] = float(np.max(2 * db(np.median(size, axis=0) / ADC_FULL_SCALE)))
                 row["changes"] = _changes(fit, t, y, row["shot"])
                 results.append(row)
@@ -287,13 +311,19 @@ def _changes(fit, t, y, shot):
 
 
 def _change(fit, t, y, after, shot):
-    """The change within a time `after`: fitted, seen without a model, and the limit from both."""
+    """The change within a time `after` of a calibration: fitted, seen without a model, limits.
+
+    rms and rms_most (the larger one of rms and the limit of the model): averaged over that time.
+    seen and most: the largest change.
+    """
     model, seen = largest_change(fit, after), seen_change(t, y, after, shot)
+    rms = change_rms(t, y, after, shot)
     return {
         "after_s": after,
         "fitted": expected_change(fit, after),
         "model": model,
         "seen": seen,
-        "rms": window_rms(t, y, after, shot),
+        "rms": rms,
+        "rms_most": max(rms, largest_rms(fit, after)),
         "most": max(model, seen),
     }

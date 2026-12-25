@@ -30,12 +30,13 @@ qubit. The absolute drift comes from a meter, in a run of its own ([below](#log-
 (gates-2q at commit d6b75f3, sections 2, 4.8 and 7) wants this number before the mask is drawn. For a baseband pulse through one
 symmetric coupler it gives:
 
-- 0.02 % is the height error that costs 1e-5 per gate.
-- 0.04 to 0.05 % is the drift at which that coupler loses its lead over the alternatives.
+- 0.02 % rms is the height error that costs 1e-5 per gate.
+- 0.04 to 0.05 % rms between calibrations is the drift at which that coupler loses its lead over the alternatives.
 - Both hold for two qubits 120 MHz apart. For 60 MHz the second limit is about 0.02 %, for 240 MHz about 0.01 %, unless the
   phases after the gate are corrected for the drift.
 
-The measurement has to resolve 0.01 %. The one-qubit study (gates-1q, sections 5 and 9)
+These are rms values, so the step compares them with the rms change since a calibration, not with the largest
+change. The measurement has to resolve 0.01 %. The one-qubit study (gates-1q, sections 5 and 9)
 asks for the amplitude drift over a day: 0.1 % costs 1e-6 per gate, 0.3 % costs 1e-5.
 
 These are two questions, for two outputs: the drive output at the qubit frequency, and a flux output
@@ -44,7 +45,9 @@ with a tone of 30 to 100 MHz. The printout names the frequency and the question 
 **What the ratio cannot see.** The step measures output / reference within a fraction of a
 millisecond. A drift of the ADC, of the splitter or of anything else both signals share cancels. So does a
 drift that all outputs share: the supply, the reference current, the temperature of the chip. A
-flat ratio therefore does not prove a stable output. The absolute number needs a meter:
+flat ratio therefore does not prove a stable output. The step also prints the amplitude of the output by
+itself. That one contains the common drift, and the drift of the ADC and the attenuator. If it is flat as well, the
+output is steady, unless the ADC drifts against it by the same amount. If not, only a meter can decide:
 
 | Meter | Resolution against 0.02 % (0.0017 dB) |
 |---|---|
@@ -98,7 +101,7 @@ from qicklab.analysis import drift
 r = drift.analyze_log("meter.csv", unit="V")     # columns: time, value[, temperature]
 print(r["fit"]["slope"] * 86400, "+-", r["fit"]["slope_err"] * 86400, "per day")
 for c in r["changes"]:                            # within 1 h and within 24 h
-    print(f"within {c['after_s'] / 3600:.0f} h: at most {100 * c['most']:.2g} %")
+    print(f"within {c['after_s'] / 3600:.0f} h: at most {100 * c['rms_most']:.2g} % rms")
 ```
 
 The readings are averaged over minutes (`bin_s`), then treated as the points of a drift run
@@ -162,9 +165,10 @@ keeps everything up to the last point. The config is written before the first on
 | `fit_pair` | which quantity and pair each `fit_*` entry belongs to |
 | `fit_ok`, `fit_slope`, `fit_slope_err`, `fit_slope_upper` | 1/s for amplitude, rad/s for phase |
 | `fit_white`, `fit_walk`, `fit_walk_upper` | scatter of a point; random walk after one second |
-| `change_most` | **largest change of the output within 1 h and 24 h (columns) that this run allows**, the larger one of the next two |
-| `change_seen`, `change_model` | largest change between two points, no model; 95 % limit of slope and walk |
-| `change_rms`, `change_fitted` | rms within such a time, shot noise removed; slope and walk as fitted |
+| `change_rms_most` | **rms change within 1 h and 24 h (columns) of a calibration that this run allows**: the larger one of `change_rms` and the 95 % limit of slope and walk |
+| `change_rms` | rms change since a calibration at any moment of the run, no model, shot noise removed |
+| `change_most`, `change_seen`, `change_model` | the largest change instead of the rms: the larger one of the next two; between two points, no model; 95 % limit of slope and walk |
+| `change_fitted` | slope and walk as fitted, at the end of that time |
 
 The PNG shows ratio and phase against time and their Allan deviation.
 
@@ -179,17 +183,16 @@ The PNG shows ratio and phase against time and their Allan deviation.
    points do no harm.
 3. A slope counts above 2 standard errors and a walk above the 95 % likelihood threshold. Otherwise the
    printed number is the 95 % limit.
-4. The change within a time T (1 h and 24 h, if the run covers them) is the larger one of two numbers.
-   **Seen**: the largest difference between two points at most T apart. It needs no model, so a daily
-   swing, a step or a new value at every point count in full. The range that shot noise alone
-   gives on average is taken out in quadrature, what remains of the scatter counts as change.
-   **Model**: sqrt((slope T)^2 + walk^2 T) with both at their 95 % limits, for a drift too slow to be seen
-   yet. The larger one is compared with 0.01, 0.02, 0.04 and 0.1 %. It describes this run: another day
-   can be worse.
+4. The change within a time T (1 h and 24 h, if the run covers them) after a calibration is the larger one of
+   two numbers. **Seen**: the rms difference between any point and the points up to T after it, shot noise
+   removed. It needs no model, so a daily swing, a step or a new value at every point count. **Model**:
+   sqrt((slope T)^2 / 3 + walk^2 T / 2), the same average with slope and walk at their 95 % limits, for a drift too
+   slow to be seen yet. The larger one is compared with 0.01, 0.02, 0.04 and 0.1 %. It describes this run:
+   another day can be worse. The largest change between two points at most T apart is printed beside it: leakage of
+   the two-qubit gate depends on it (0.012 % for the symmetric coupler).
 5. Allan deviation of averages over tau, 68 % interval from the chi-square distribution with the
    smaller of the two published degrees of freedom (NIST SP 1065). White noise falls as
-   tau^-1/2, a random walk rises as tau^1/2. `window_rms` gives the rms inside windows of a given
-   length, shot noise removed.
+   tau^-1/2, a random walk rises as tau^1/2.
 6. The scatter of a point is compared with the part expected from shot noise. If it is much larger, connectors,
    vibration or interference set the limit, not the ADC. The verdict counts that scatter against the
    output, because the run cannot tell them apart. The `control` pair shows how much of it is the bench.
@@ -199,29 +202,30 @@ The PNG shows ratio and phase against time and their Allan deviation.
 The ADC is not the limit. At -6 dBFS and -149 dBFS/Hz one 10 us read has 1.6e-5 of noise, and
 200 reads of two outputs leave 1.6e-6 per point on one readout, 1.1e-6 on two (0.0001 %).
 
-Simulated series with no drift, one point per minute, shot noise 0.00012 % (median of 40):
+Simulated series with no drift, shot noise 0.00012 % (median of 40). One hour with a point every 20 s, one day with a
+point every 60 s, the times of the bench steps:
 
-| Scatter of a point | Run | Limit on the slope | Model limit on the change | Seen | **At most** | Verdict |
-|---|---|---|---|---|---|---|
-| 0.00012 % | 1 h | 0.004 % per day | 0.0003 % | 0.0002 % | 0.0003 % | below 0.01 % |
-| | 24 h | below 0.0001 % per day | 0.0001 % | 0 | 0.0001 % | below 0.01 % |
-| 0.001 % | 1 h | 0.03 % per day | 0.002 % | 0.004 % | 0.005 % | below 0.01 % |
-| | 4 h | 0.004 % per day | 0.001 % | 0.006 % | 0.006 % | below 0.01 % |
-| | 24 h | 0.0003 % per day | 0.0005 % | 0.007 % | 0.007 % | below 0.01 % |
-| 0.003 % | 1 h | 0.09 % per day | 0.007 % | 0.013 % | 0.013 % | below 0.02 % |
-| | 4 h | 0.011 % per day | 0.003 % | 0.017 % | 0.017 % | below 0.02 % |
-| | 24 h | 0.0008 % per day | 0.0012 % | 0.020 % | 0.020 % | below 0.04 % |
+| Scatter of a point | Run | Limit on the slope | Rms change since a calibration, **at most** | Largest change seen | Verdict |
+|---|---|---|---|---|---|
+| 0.00012 % | 1 h | 0.002 % per day | 0.0001 % | 0.0001 % | below 0.01 % |
+| | 24 h | below 0.0001 % per day | below 0.0001 % | 0 | below 0.01 % |
+| 0.001 % | 1 h | 0.02 % per day | 0.0014 % | 0.005 % | below 0.01 % |
+| | 24 h | 0.0002 % per day | 0.0014 % | 0.007 % | below 0.01 % |
+| 0.003 % | 1 h | 0.05 % per day | 0.004 % | 0.016 % | below 0.01 % |
+| | 24 h | 0.0008 % per day | 0.004 % | 0.020 % | below 0.01 % |
+| 0.01 % | 1 h | 0.16 % per day | 0.014 % | 0.054 % | below 0.02 % |
+| | 24 h | 0.003 % per day | 0.014 % | 0.065 % | below 0.02 % |
 
-The first block is the ADC limit, the others are examples of bench scatter. On a real bench,
-expect passive parts to set the floor: **to show 0.01 % over a day the scatter of a point has to stay
-below 0.0015 %**. The largest of many differences grows slowly with the length of the run, so a longer
-run does not get below the scatter.
+The first block is the ADC limit, the others are examples of bench scatter. On a real bench, expect passive parts to
+set the floor. The scatter of a point counts sqrt(2) times, because a calibration has it too: **to show 0.01 % rms it has
+to stay below 0.007 %, for 0.04 % rms below 0.028 %**. A longer run does not get below it.
 
 Tested on the emulator (`tests/test_output_drift.py`): a slope of 0.05 % per day plus a walk of 0.03 %
 per root day on the output, with the ADC gain moving by more than 0.4 %. Over 20 runs the slope pulls
 have mean -0.1 and standard deviation 0.9, and the walk comes back within 6 %. With no drift the output
-passes 0.01 % for one hour and one day. A daily swing of +-0.035 % and a new value of 0.03 % rms at every
-point, both of which slope and walk alone would pass, fail at 0.04 %. Over 300 synthetic series the limit
+passes 0.01 % for one hour and one day. A daily swing of +-0.05 % and a new value of 0.032 % rms at every
+point, both of which slope and walk alone would pass, fail at 0.04 % rms. A swing of +-0.15 % that all outputs share
+leaves the ratio flat, and the printout shows it in the output by itself. Over 300 synthetic series the limit
 on the walk holds in 92 % of cases instead of the nominal 95 %.
 
 ## Firmware limits

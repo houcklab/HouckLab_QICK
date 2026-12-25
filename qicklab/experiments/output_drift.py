@@ -18,8 +18,8 @@ MAX_FAILED = 5  # points lost in a row before the run stops
 ROW_KEYS = ("t_s", "z", "rel_err")  # appended to the file point by point
 NEEDS = (1e-4, 2e-4, 4e-4, 1e-3)  # amplitude drifts of interest: 0.01, 0.02, 0.04 and 0.1 %
 QUESTIONS = {  # baseband output?
-    True: "is a flux pulse steady enough for the symmetric coupler (gates-2q: 0.02 % costs 1e-5, "
-    "above 0.04 % another coupler is better; for qubits 60 or 240 MHz apart above 0.02 or 0.01 %)?",
+    True: "is a flux pulse steady enough for the symmetric coupler (gates-2q: 0.02 % rms costs 1e-5, "
+    "above 0.04 % rms another coupler is better; for qubits 60 or 240 MHz apart 0.02 or 0.01 %)?",
     False: "how long is the amplitude of a one-qubit pulse good (gates-1q: 0.1 % costs 1e-6)?",
 }
 
@@ -171,7 +171,17 @@ class OutputDrift(ExperimentClass):
         d = (self.data if data is None else data)["data"]
         self.results = drift.analyze(d)
         fig, axes = plt.subplots(2, 2, figsize=(11, 7), num=figNum, clear=True)
+        n = len(self.results)
+        blank = np.full((n, len(drift.WINDOWS_S)), np.nan)
         for j, r in enumerate(self.results):
+            self._print(r)
+            for key in ("ok", "slope", "slope_err", "slope_upper", "white", "walk", "walk_upper"):
+                d.setdefault(f"fit_{key}", np.full(n, np.nan))[j] = r["fit"][key]
+            for k, change in enumerate(r["changes"]):
+                for key in ("fitted", "model", "seen", "rms", "most", "rms_most"):
+                    d.setdefault(f"change_{key}", blank.copy())[j, k] = change[key]
+            if r["ref"] is None:
+                continue  # its drift contains the ADC's: it would set the scale of the figure
             row = 0 if r["quantity"] == "amplitude" else 1
             unit = 100 if row == 0 else 1
             label = f"{r['freq_mhz']:.0f} MHz, {r['gen']}/{r['ref']}"
@@ -182,16 +192,11 @@ class OutputDrift(ExperimentClass):
             if len(tau):
                 bars = [unit * (dev - low), unit * (high - dev)]
                 axes[row, 1].errorbar(tau, unit * dev, yerr=bars, fmt="o-", ms=3, label=label)
-            self._print(r)
-            for key in ("ok", "slope", "slope_err", "slope_upper", "white", "walk", "walk_upper"):
-                d.setdefault(f"fit_{key}", np.full(len(self.results), np.nan))[j] = r["fit"][key]
-            blank = np.full((len(self.results), len(drift.WINDOWS_S)), np.nan)
-            for k, change in enumerate(r["changes"]):
-                for key in ("fitted", "model", "seen", "rms", "most"):
-                    d.setdefault(f"change_{key}", blank.copy())[j, k] = change[key]
         d["fit_pair"] = np.array(
             [
-                f"{r['quantity']} {r['gen']}/{r['ref']} at {r['freq_mhz']:.3f} MHz"
+                f"{r['quantity']} {r['gen']}"
+                + ("" if r["ref"] is None else f"/{r['ref']}")
+                + f" at {r['freq_mhz']:.3f} MHz"
                 for r in self.results
             ]
         )
@@ -212,7 +217,10 @@ class OutputDrift(ExperimentClass):
 
     @staticmethod
     def _print(r):
-        fit, amp = r["fit"], r["quantity"] == "amplitude"
+        fit, amp = r["fit"], r["quantity"].startswith("amplitude")
+        if r["ref"] is None:
+            OutputDrift._print_alone(r)
+            return
         scale, unit = (100, "%") if amp else (1000, "mrad")
         if amp and not r["control"]:
             print(f"question: {QUESTIONS[r['freq_mhz'] < pn.BASEBAND_MHZ]}")
@@ -244,19 +252,32 @@ class OutputDrift(ExperimentClass):
         if fit["white"] > 2 * r["shot"]:
             print("    the rest comes from the output, the reference or the bench between them")
         for c in r["changes"]:
-            fitted, model, seen, rms, most = (
-                scale * c[k] for k in ("fitted", "model", "seen", "rms", "most")
-            )
+            rms, most, seen = (scale * c[k] for k in ("rms", "rms_most", "seen"))
             print(
-                f"  within {c['after_s'] / 3600:.0f} h: AT MOST {most:.2g} {unit}: largest change "
-                f"seen {seen:.2g} (rms {rms:.2g}), slope and random walk {fitted:.2g}, their 95 % "
-                f"limit {model:.2g}"
+                f"  within {c['after_s'] / 3600:.0f} h of a calibration: {rms:.2g} {unit} rms, AT MOST "
+                f"{most:.2g} {unit} rms (95 % limit of slope and random walk included); largest "
+                f"change seen {seen:.2g} {unit}"
             )
             if amp and r["level_dbfs"] > drift.CLIPS_DBFS:
                 print(f"    not judged: at {r['level_dbfs']:.1f} dBFS the ADC hides drift")
             elif amp:
                 below = [f"{100 * x:g} %" for x in NEEDS if most < 100 * x]
-                print(f"    stays below: {', '.join(below) or 'none of 0.01, 0.02, 0.04, 0.1 %'}")
+                text = ", ".join(below) or "none of 0.01, 0.02, 0.04, 0.1 %"
+                print(f"    rms RELATIVE TO THE REFERENCE stays below: {text}")
+
+    @staticmethod
+    def _print_alone(r):
+        """The output without a reference: what the ratio hides is in here, with the ADC's drift."""
+        print(f"--- amplitude of output {r['gen']} by itself, {r['freq_mhz']:.3f} MHz ---")
+        print(
+            "  a drift that output and reference share is in here and NOT in the ratios above; so"
+        )
+        print("  is the drift of the ADC and the attenuator. What decides is a meter (output_hold)")
+        for c in r["changes"]:
+            print(
+                f"  within {c['after_s'] / 3600:.0f} h of a calibration: {100 * c['rms']:.2g} % rms, "
+                f"largest change seen {100 * c['seen']:.2g} %"
+            )
 
     def save_data(self, data=None):
         """Write the results next to the points, which are in the file since they were taken."""

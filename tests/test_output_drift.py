@@ -172,11 +172,29 @@ def test_allan_deviation_of_known_noise():
     assert dev[6] / dev[4] == pytest.approx(2.0, rel=0.15)  # random walk: grows as sqrt(tau)
 
 
-def test_window_rms_removes_the_white_floor():
+def test_change_rms_of_known_shapes():
+    """Rms since a calibration at any time: T/sqrt(3) for a slope, sqrt(T/2) for a walk, sqrt(2)
+    times the rms for new values at every point and for a full swing."""
     rng = np.random.default_rng(4)
-    t = np.arange(5000) * 10.0
-    y = 3e-4 * rng.normal(size=5000) + 2e-4 * np.sqrt(2) * np.sin(2 * np.pi * t / 1000.0)
-    assert drift.window_rms(t, y, 5000.0, white=3e-4) == pytest.approx(2e-4, rel=0.1)
+    t, shot = np.arange(5001) * 10.0, 1e-4
+    noise = shot * rng.normal(size=len(t))
+    hour = 3600.0
+    assert drift.change_rms(t, 1e-7 * t + noise, hour, shot) == pytest.approx(
+        3.6e-4 / np.sqrt(3), rel=0.05
+    )
+    swing = 2e-4 * np.sin(2 * np.pi * t / 1000.0)  # rms 1.41e-4
+    assert drift.change_rms(t, swing + noise, hour, shot) == pytest.approx(2e-4, rel=0.05)
+    jumps = 3e-4 * rng.normal(size=len(t))
+    assert drift.change_rms(t, jumps + noise, hour, shot) == pytest.approx(4.24e-4, rel=0.05)
+    walks = [
+        drift.change_rms(t, np.cumsum(1e-5 * np.sqrt(10) * rng.normal(size=len(t))), hour) ** 2
+        for _ in range(40)
+    ]
+    assert np.sqrt(np.mean(walks)) == pytest.approx(1e-5 * np.sqrt(hour / 2), rel=0.1)
+    assert drift.change_rms(t, noise, hour, shot) < 0.4 * shot
+    fit = {"slope_upper": 1e-7, "walk_upper": 1e-5}
+    both = np.hypot(3.6e-4 / np.sqrt(3), 1e-5 * np.sqrt(hour / 2))
+    assert drift.largest_rms(fit, hour) == pytest.approx(both, rel=0.01)
 
 
 def test_seen_change_needs_no_model():
@@ -233,18 +251,35 @@ def test_no_drift_gives_a_limit(tmp_path, monkeypatch, capsys):
     assert "one-qubit pulse" in out and "WARNING" not in out
     r = exp.results[0]
     assert r["fit"]["white"] == pytest.approx(r["shot"], rel=0.25)  # ADC drift does not leak in
-    assert exp.data["data"]["change_most"][0, 1] < 1e-5
+    assert exp.data["data"]["change_rms_most"][0, 1] < 1e-5
 
 
-@pytest.mark.parametrize("change", [{"swing": {2: 3.5e-4}}, {"jumps": {2: 3e-4}}])
+def test_a_drift_common_to_all_outputs_is_said_to_be_hidden(tmp_path, monkeypatch, capsys):
+    """Supply, reference current: +-0.15 % on every output. The ratio is flat, the output is not."""
+    swing = {"swing": {2: 1.5e-3, 5: 1.5e-3}}
+    exp, _ = run(tmp_path, monkeypatch, swing)
+    exp.display(exp.data)
+    out = capsys.readouterr().out
+    assert out.count("rms RELATIVE TO THE REFERENCE stays below: 0.01 %") == 2
+    alone = exp.results[-1]
+    assert (alone["quantity"], alone["ref"]) == ("amplitude alone", None)
+    assert alone["changes"][1]["seen"] > 2.5e-3
+    by_itself = out.split("amplitude of output 2 by itself")[1]
+    assert "NOT in the ratios above" in by_itself and "stays below" not in by_itself
+    assert exp.data["data"]["fit_pair"][-1].startswith("amplitude alone 2 at")
+
+
+@pytest.mark.parametrize("change", [{"swing": {2: 5e-4}}, {"jumps": {2: 3.2e-4}}])
 def test_a_change_the_model_does_not_know_fails(tmp_path, monkeypatch, capsys, change):
-    """A daily swing of +-0.035 % and new values of 0.03 % rms: both beyond 0.04 %."""
+    """A daily swing of +-0.05 % and new values of 0.032 % rms: both beyond 0.04 % rms."""
     exp, _ = run(tmp_path, monkeypatch, change, interval_s=60.0, out_freqs=[50.0])
     exp.display(exp.data)
     out = capsys.readouterr().out
     r = exp.results[0]
     day = r["changes"][1]
-    assert day["model"] < 3e-4 < 6.5e-4 < day["seen"] == day["most"]  # slope and walk alone pass it
+    model = drift.largest_rms(r["fit"], DAY)
+    assert model < 3e-4 < 4.2e-4 < day["rms"] == day["rms_most"]  # slope and walk alone pass it
+    assert day["seen"] == day["most"] > 9e-4
     verdict = out.split("within 24 h")[1].split("stays below: ")[1].split("\n")[0]
     assert "0.04 %" not in verdict.replace("none of 0.01, 0.02, 0.04, 0.1 %", "none")
     assert "symmetric coupler" in out and "50.000 MHz" in out
@@ -349,6 +384,7 @@ def test_meter_log_gives_the_drift_back(tmp_path):
         hour, day = r["changes"]
         assert (hour["after_s"], day["after_s"]) == drift.WINDOWS_S
         assert 4e-4 < day["most"] < 4.8e-4 and hour["most"] < 1e-4
+        assert day["rms_most"] == pytest.approx(4e-4 / np.sqrt(3), rel=0.12)
     print("pulls of slope and temperature: ", np.mean(pulls, 0), np.std(pulls, 0))
     assert np.all(np.abs(np.mean(pulls, 0)) < 0.9) and np.all(np.std(pulls, 0) < 1.6)
     assert np.all(np.abs(pulls) < 4)
