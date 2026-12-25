@@ -222,6 +222,7 @@ nav:
       - "Device: CSTQ03": devices/CSTQ03.md
   - Developers:
       - Architecture: architecture.md
+      - Readiness 2026-12-24: dev/READINESS.md
       - 2026-10 refactor record:
           - Handoff and decisions: dev/refactor-2026-10/HANDOFF.md
           - Design: dev/refactor-2026-10/design.md

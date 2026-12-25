@@ -247,7 +247,7 @@ sigma apart, 32 sigma from the origin. In three of four records the blobs move f
   [0, 0.053]. **When the interval of fH reaches 0, no switches are hidden:** the third state is entered from visible B, its own parity,
   here 338 times per second for 83 us. An excited level near the other blob looks like this. Every excitation then looks like a parity
   switch. Two separate runs gave the same with a level at 3.6 + 0.8i sigma of a blob at 0 with the other one at 4.5 (230 switches per
-  second each way, populated at 200 per second, T1 180 us): fH 0.008 [0, 0.026] and 0.002 [0, 0.013], exchange near 200 per second.
+  second each way, populated at 200 per second, T1 180 us): fH 0.008 [0, 0.026] and 0.000 [0, 0.014], exchange near 200 per second.
 - 11 records of 35 s at one setting (80 and 1200 switches per second, fH 0.6, exchange 100 per second, k_HB 500 per second): the two rates into
   H are 48 and 100 per second, too close for this length. `unclear` 6 (two shares, 0.54 to 0.66 and 0.69 to 0.76), `hidden` 5. The
   interval held fH in 4 of the 5, the fifth is [0.47, 0.59].
