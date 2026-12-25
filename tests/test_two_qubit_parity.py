@@ -386,6 +386,23 @@ def test_unequal_rates(capsys):
     assert "without a threshold: not used" in text
 
 
+def test_the_limit_is_never_below_the_sensitivity():
+    """8000 switches with a partner by chance for 2.5 %: counts 1.9 standard deviations below that
+    level still leave a limit of two standard errors. Without sharing it holds in 19 of 20 records, with
+    a share of 4 errors the interval does."""
+    n, p0, rng = 8000, 0.025, np.random.default_rng(0)
+    error = np.sqrt(p0 / n)
+    hits = rng.binomial(n, p0, (61, 400))
+    hits[0, 0] = n * (p0 - 1.9 * error)
+    share = tp.excess_share(np.full(hits.shape, n), hits)
+    assert share["h"][0] < -1.5 * error and share["hi"][0] > 1.9 * error
+    assert np.all(share["hi"] >= 1.959 * share["noise"]) and np.mean(share["lo"] == 0) > 0.94
+    true = 4 * error
+    hits[0] = rng.binomial(n, true + (1 - true) * p0, 400)
+    share = tp.excess_share(np.full(hits.shape, n), hits)
+    assert np.mean((share["lo"] < true) & (true < share["hi"])) > 0.92
+
+
 def test_steady_switching_gives_no_episodes():
     """Two hours each: at 60 and 2000 per second switches come in pairs, at 5 per second 2 s hold too
     few of them for a rate. Then one real cluster."""

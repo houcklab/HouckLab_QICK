@@ -145,7 +145,7 @@ as it is taken: 16 bytes per shot, 1.4 GB per hour at a period of 40 us. The bia
 | `ok`, `reason`, `warnings` | False with the reason when there is no result. The figure then has empty panels that say so |
 | `separation`, `gains_hz`, `rate_hz`, `cut_share`, `used` | per record: blob separation (sigma), rates 0 -> 1 and 1 -> 0, switches per second (below), share of time cut out, False when the record is left out |
 | `mean_gains_hz`, `mean_rate_hz` | the same rates, mean of the records used |
-| `shared_h_hz`, `_lo_hz`, `_hi_hz`, `_noise_hz`, `z`, `seen` | rate of shared switches, 95 % interval, standard error if there were none, ratio of the two; `seen` is z > 3 |
+| `shared_h_hz`, `_lo_hz`, `_hi_hz`, `_noise_hz`, `z`, `seen` | rate of shared switches, 95 % interval, standard error if there were none, ratio of the two; `seen` is z > 3. The upper end is never below 1.96 standard errors |
 | `best_share_h`, `_lo`, `_hi` | the same as a share of the switches of A and of B |
 | `share_h`, `share_lo`, `share_hi`, `chance` against `windows_us` | shares for all windows, and the chance level |
 | `efficiency` | detected part of the shared switches, from the simulated twin; already divided out |
@@ -184,7 +184,8 @@ rates, which other pages quote, is 1050.
    longer than any burst and shorter than drifts of the rates, so a common drift does not count as
    sharing. The share is h = (f - f0)/(1 - f0). Only switches whose window lies fully in uncut time count,
    in the moved records too. The 95 % interval is exact for few counts and widened by the scatter that the
-   moved records show.
+   moved records show. Its upper end is at least 1.96 standard errors: counts that happen to fall below the
+   chance level do not exclude more than the record can show.
 5. **Efficiency.** Two switches between two reads cancel, and short stays are lost in the noise. For
    every record a twin with the same rates (both directions) and separations and a known shared rate is simulated
    and goes through steps 2 to 4. The result is divided by the part that comes back. A second twin holds

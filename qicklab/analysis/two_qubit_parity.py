@@ -285,7 +285,8 @@ def excess_share(valid, hits):
     one by chance, p0, as in the shifted records. Returns a dict of arrays over the windows: h, lo, hi
     (95 % interval, exact for small counts), noise (standard error of h if nothing is shared), chance
     (p0). Neighboring switches meet the same partner, so counts scatter more than a binomial; the
-    factor (spread) is taken from the scatter over the shifts.
+    factor (spread) is taken from the scatter over the shifts. hi is at least 1.96 x noise: counts
+    that happen to fall below the chance level exclude no more than the record can.
     """
     n, k = valid[0], hits[0]
     with np.errstate(divide="ignore", invalid="ignore"):
@@ -298,7 +299,8 @@ def excess_share(valid, hits):
         hi = np.where(k < n, stats.beta.ppf(0.975, k / spread + 1, (n - k) / spread), 1.0)
         noise = np.sqrt(spread * p0 * (1 - p0) / n + 1 / n**2) / (1 - p0)
         h, lo, hi = ((p - p0) / (1 - p0) for p in (k / n, lo, hi))
-    return {"h": h, "lo": np.maximum(lo, 0), "hi": np.maximum(hi, 0), "noise": noise, "chance": p0}
+    hi = np.maximum(hi, 1.96 * noise)
+    return {"h": h, "lo": np.maximum(lo, 0), "hi": hi, "noise": noise, "chance": p0}
 
 
 # ------------------------------------------------------------------------- episodes
@@ -770,7 +772,7 @@ def _burst_limits(out, bursts, detected_hz):
         found = (out[f"share_{key}"] * rate).mean(0)
         out[f"burst_per_hour_{key}"] = found[best] / out["burst_switches"]
     typical = 1.96 * noise[best] / out["burst_switches"]  # the limit when nothing is shared
-    single = np.fmax(out["burst_per_hour_hi"], typical)
+    single = out["burst_per_hour_hi"]
     with np.errstate(divide="ignore", invalid="ignore"):
         in_both = out["pairs_per_hour_hi"] / out["burst_seen"][:, 2]
         no_pair = stats.chi2.ppf(0.975, 2) / 2 / (out["live_s"] / 3600) / out["burst_seen"][:, 2]
