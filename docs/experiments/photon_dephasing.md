@@ -27,8 +27,8 @@ number, all with the qubit as the meter (`PhotonDephasing` in
 **Decision it serves.** A short echo time can come from thermal photons in the readout mode. The
 photon number that explains a given dephasing rate depends on 2chi, so an echo alone cannot say
 whether the photon number or the coupling is the thing to change. In the coherence study (next-qubit,
-commit 191a964, section 5) the photon step of the [noise spectrum](noise_spectrum.md) comes first. Above
-180 per s, a 2chi below 0.17 MHz asks for fewer photons in the mode, one above it for a weaker coupler. On a chip with a pending
+commit 191a964, section 5) the photon step of the [noise spectrum](noise_spectrum.md) comes first, as the geometric
+mean of about eight qubits. Above 180 per s, a 2chi below 0.17 MHz asks for fewer photons in the mode, one above it for a weaker coupler. On a chip with a pending
 blind comparison, run this step only after the comparison is registered or done.
 
 **Run [chi_shift](chi_shift.md) first.** It measures the mode directly, with the qubit in 0 and in

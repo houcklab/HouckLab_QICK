@@ -456,7 +456,8 @@ class NoiseSpectrum(ExperimentClass):
             f"{_pm(d['photon_step_per_s'], d['photon_step_per_s_err'])} /s, below "
             f"{d['photon_step_limit_per_s']:.0f} (95 %): {side}\n"
             f"  photons {_pm(d['n_photon'], d['n_photon_err'], '.2g')}; white "
-            f"{_pm(d['white_per_s'], d['white_per_s_err'])} /s"
+            f"{_pm(d['white_per_s'], d['white_per_s_err'])} /s\n"
+            "  this is one qubit: the choice of the mask goes by the geometric mean of about eight"
         )
         if d["step_tested"]:
             order = np.argsort(-d["other_weight"])[:4]

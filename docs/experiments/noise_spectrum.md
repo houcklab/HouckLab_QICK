@@ -248,6 +248,10 @@ no probability at all when
 - the step exceeds the echo dephasing, of which it is a part, by more than 2 sigma;
 - the step is below zero by more than 2 sigma.
 
+**One qubit does not decide the mask.** The rule of the coherence study (sections 0 and 5) is about the geometric
+mean of the steps of about eight qubits. With eight it calls an unchanged 370 per s low in 4 to 11 % of cases (its
+simulation). A single qubit scatters more, so `above` and `below` are a statement about this qubit only.
+
 **What only `"full"` can decide.** Two Rabi frequencies and the echo are three numbers for a step, a
 floor and whatever else there is. So `"hourly"` assumes that nothing but a power law is there; it cannot
 test that, and prints so next to the number (`step_tested` False).
