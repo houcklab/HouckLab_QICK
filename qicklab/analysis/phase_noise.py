@@ -77,6 +77,19 @@ def tone_spectra(z, dt_us, carrier_mhz=0.0):
     return f, _cross(u.imag, dt_us)[:, sel], _cross(u.real, dt_us)[:, sel]
 
 
+def height_noise(z, dt_us, to_hz, carrier_mhz=0.0):
+    """Mean square of the relative amplitude of a tone, as far as both readouts share it.
+
+    A time average, so every offset between 1 / (length of a record) and to_hz counts, lines and noise
+    folded by the sampling too. to_hz: what the filter or the window of a read passes. Returns
+    (mean square, standard error over records, from Hz, to Hz). One readout: its noise is in it.
+    """
+    a = _relative(z, dt_us, carrier_mhz)[0].real
+    a = a - a.mean(-1, keepdims=True)
+    p = np.mean(a[:, 0] * a[:, -1], -1)
+    return p.mean(), p.std(ddof=1) / np.sqrt(len(p)), 1e6 / (a.shape[-1] * dt_us), to_hz
+
+
 def sideband_spectra(z, dt_us, carrier_mhz):
     """Noise in the sideband with the longer reach, PM + AM together.
 
@@ -587,6 +600,7 @@ def analyze_carrier(d, i, analyzer=None):
     amp = _relative(rec["near"], dt, bb)[1]
     res["level_dbfs"] = 2 * db(amp.mean(0) / ADC_FULL_SCALE)
     f, pm, am = tone_spectra(rec["near"], dt, bb)
+    res["height"] = [height_noise(rec["near"], dt, 110e6, bb)]  # the filter falls off there
     h = response(f)
     fix = np.where(h > MIN_RESPONSE, 1 / np.maximum(h, 1e-9), np.nan)
     known = known_lines(out[j], ro[j], fs_adc, fs_dac, 0.5 / dt)
@@ -623,6 +637,7 @@ def analyze_carrier(d, i, analyzer=None):
     if reads is not None:
         period, window = float(d["read_period_us"]), float(d["read_window_us"])
         f, pm, am = tone_spectra(reads, period)
+        res["height"].insert(0, height_noise(reads, period, 0.44e6 / window))  # -3 dB of a mean
         inside = f * period * 1e-6 < READ_BAND  # above, noise folded from 1/period dominates
         fix = np.where(inside, 1 / np.sinc(f * window * 1e-6) ** 2, np.nan)
         masks = [find_lines(f, x) for x in (pm, am)]

@@ -53,16 +53,17 @@ class LoopBench:
     additive: white noise of the output, per Hz of a full-scale tone; adc: the same for each ADC.
     band: (from, to) in MHz at the output, the additive noise is only there. line: (offset Hz, dBc)
     of a phase-modulation line. mirrored: the readout adds its frequency instead of subtracting it,
-    as with tProc v1, and shows the complex conjugate.
+    as with tProc v1, and shows the complex conjugate. height: one-sided density of the relative
+    amplitude, S_a(f) in 1/Hz.
     """
 
     gain_to_adc = 0.5 * FULL_SCALE / 32767  # full-scale output reads -6 dBFS
     unit = FULL_SCALE  # reading of a full-scale tone, for the noise of the ADC
 
     def __init__(self, own=None, shared=None, tau_us=0.005, additive=0.0, adc=10**-14.9, line=None,
-                 band=None, mirrored=True):  # fmt: skip
+                 band=None, mirrored=True, height=None):  # fmt: skip
         zero = np.zeros_like
-        self.band, self.mirrored = band, mirrored
+        self.band, self.mirrored, self.height = band, mirrored, height
         self.own, self.shared = own or zero, shared or zero
         self.tau_us, self.additive, self.adc, self.line = tau_us, additive, adc, line
         self.ro_mhz, self.tone, self._block = {}, None, None
@@ -86,6 +87,13 @@ class LoopBench:
             phi += beta * np.sin(2 * np.pi * self.line[0] * t + rng.uniform(0, 2 * np.pi))
         return phi
 
+    def _size(self, n, dt_s, rng):
+        """Relative amplitude of the tone."""
+        if self.height is None:
+            return 1.0
+        m = next_fast_len(n, real=True)
+        return 1 + np.fft.irfft(colored(self.height, m, dt_s, rng)[0], m)[:n]
+
     def decimated(self, block, readout, n, dt_us, rng):
         self._see(block)
         over, skip = 4, 64
@@ -94,7 +102,7 @@ class LoopBench:
         if self._block is not block:  # first channel of a record: make what both share
             amp = self.tone.gain * self.gain_to_adc
             t = np.arange(m) * dt_s
-            tone = amp * np.exp(1j * self._phase(m, dt_s, rng))
+            tone = amp * self._size(m, dt_s, rng) * np.exp(1j * self._phase(m, dt_s, rng))
             tone = tone * np.exp(2j * np.pi * (self.tone.freq_mhz - ro) * 1e6 * t)
             full = 32767 * self.gain_to_adc
             noise = self._white(self.additive * full**2, m, dt_s, rng)
@@ -124,11 +132,12 @@ class LoopBench:
         over = max(k, int(round(block.period_us / window * k)))
         dt_s = block.period_us * 1e-6 / over
         n = block.n * over
-        if n < 32:
-            phi = np.zeros(block.n)
-        else:
+        phi, size = np.zeros(block.n), 1.0
+        if n >= 32:
             phi = self._phase(n, dt_s, rng).reshape(block.n, over)[:, :k].mean(1)
-        z = self.tone.gain * self.gain_to_adc * np.exp(1j * phi)
+            size = self._size(n, dt_s, rng) * np.ones(n)
+            size = size.reshape(block.n, over)[:, :k].mean(1)
+        z = self.tone.gain * self.gain_to_adc * size * np.exp(1j * phi)
         var = self.adc * self.unit**2 / (window * 1e-6) / 2
         shape = (block.n, len(block.readouts))
         noise = np.sqrt(var) * (rng.normal(size=shape) + 1j * rng.normal(size=shape))
@@ -499,6 +508,77 @@ def test_baseband_tone_answers_another_question(tmp_path, soccfg, capsys):
     out = capsys.readouterr().out
     assert "--- 50.0 MHz ---" in out and "height of a flux pulse" in out and "ERROR PER" not in out
     assert np.isnan(d["gate_error_most"][0]) and d["gate_error_ok"][0] == 0
+
+
+BASEBAND = {"out_freqs": [50.0], "far_detuning": 100.0, "records": 24, "read_blocks": 8}
+
+
+def _hump(f):
+    """0.3 % rms from 375 to 825 kHz: between the reads and the decimated records.
+
+    The edges lie between the lines of the simulated record, 150 kHz apart."""
+    return 9e-6 / 4.5e5 * ((f > 3.75e5) & (f < 8.25e5))
+
+
+def test_height_noise_between_the_bands_is_not_lost(tmp_path, soccfg, capsys):
+    """The spectrum has no value there, the rms has: 8 seeds."""
+    found, pulls, change = [], [], BASEBAND | {"records": 128, "read_blocks": 2}
+    for seed in range(8):
+        exp, d, _ = measure(tmp_path, soccfg, LoopBench(height=_hump), seed=seed, **change)
+        ms, err, lo, hi = pn.analyze(d)[0]["height"][-1]
+        assert lo == pytest.approx(3e5, rel=0.01) and hi == 110e6
+        found.append(ms)
+        # a record of 3.33 us loses what follows its mean: sinc^2(f T), 2 % of this noise
+        pulls.append((ms - 0.98 * 9e-6) / err)
+    print(f"{np.mean(found):.3g} for 9e-6; pull mean {np.mean(pulls):.2f}, std {np.std(pulls):.2f}")
+    assert np.mean(found) == pytest.approx(0.98 * 9e-6, rel=0.06)
+    assert abs(np.mean(pulls)) < 1.1 and np.std(pulls) < 1.6
+    exp.display(exp.data)
+    out = capsys.readouterr().out
+    assert "ABOVE the target" in out and "noise_baseband_slow" in out
+    assert "no spectrum there" in out
+    table = out.split("amplitude noise by offset")[1]
+    offsets = [line.split()[:2] for line in table.splitlines() if "nPhi0/rtHz" in line]
+    assert ["1.78", "kHz"] in offsets and ["562", "kHz"] not in offsets
+
+
+def test_slow_reads_reach_below_one_hertz(tmp_path, soccfg, capsys):
+    change = BASEBAND | {"records": 8, "read_blocks": 2, "read_period_us": 100.0}
+    exp, d, _ = measure(
+        tmp_path, soccfg, LoopBench(height=lambda f: 2.5e-7 / 1e3 * (f < 1e3)), **change
+    )
+    ms, err, lo, hi = pn.analyze(d)[0]["height"][0]
+    assert lo < 0.7 and 4.3e3 < hi < 4.5e3
+    assert ms == pytest.approx(2.5e-7, rel=0.12)
+    exp.display(exp.data)
+    out = capsys.readouterr().out
+    assert "ABOVE the target" in out and "noise_baseband_slow" not in out
+
+
+def test_slow_height_noise_and_a_steady_output(tmp_path, soccfg, capsys):
+    """0.05 % rms below 100 kHz comes back from the reads; a steady output meets the target."""
+    truth = 2.5e-7 * np.mean(np.sinc(np.linspace(0, 1e5, 200) * 0.9e-6) ** 2)  # window of a read
+    pulls, change = [], BASEBAND | {"records": 2, "read_blocks": 16}
+    for seed in range(8):
+        bench = LoopBench(height=lambda f: 2.5e-7 / 1e5 * (f < 1e5))
+        _, d, _ = measure(tmp_path, soccfg, bench, seed=seed, **change)
+        ms, err, lo, hi = pn.analyze(d)[0]["height"][0]
+        assert lo < 63 and 4.8e5 < hi < 5e5
+        pulls.append((ms - truth) / err)
+    print(f"slow height noise: pull mean {np.mean(pulls):.2f}, std {np.std(pulls):.2f}")
+    assert abs(np.mean(pulls)) < 1.1 and np.std(pulls) < 1.6
+    capsys.readouterr()
+    exp, d, _ = measure(tmp_path, soccfg, LoopBench(), **BASEBAND | {"records": 128})
+    exp.display(exp.data)
+    assert "below the target at these offsets" in capsys.readouterr().out
+    assert d["height_ms"].shape == (1, 2)
+
+
+def test_target_of_a_held_level(tmp_path, soccfg, capsys):
+    """4.5 nPhi0/rtHz for 0.20 Phi0 full scale is 150 dB Hz."""
+    exp, _, _ = measure(tmp_path, soccfg, LoopBench(), out_freqs=[0], records=8)
+    exp.display(exp.data)
+    assert "is -150 dBc/Hz here" in capsys.readouterr().out
 
 
 def test_error_against_carrier(tmp_path, soccfg, capsys):

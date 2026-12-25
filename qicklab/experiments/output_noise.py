@@ -20,7 +20,9 @@ SIDE_MHZ = 50.0  # held level: a tone this far above the readout gives the sign 
 SIDE_RECORDS = 4
 RAW_KEYS = ("records", "reads", "side_records")  # complex64 in the file
 TARGETS = (1e-6, 1e-5)  # errors per pi/2 pulse the one-qubit study asks about
-PULSE_PHI0 = 0.47  # height of a flux pulse (gates-2q), to quote amplitude noise as flux noise
+PULSE_PHI0 = 0.20  # full scale of a flux pulse for which gates-2q quotes its white-noise target
+FLUX_TARGET = 4.5  # that target in nPhi0/rtHz: 150 dB Hz of dynamic range
+HEIGHT_TARGET = 2e-4  # rms of full scale from 1 Hz to 10 MHz (gates-2q section 7 item 2)
 
 
 class BenchToneProgram(RepPeriodMixin, AveragerProgram):
@@ -292,6 +294,8 @@ class OutputNoise(ExperimentClass):
             for key in ("L", "err", "source"):
                 d[f"{k}_{key}"] = np.array([s[key] for s in specs])
         d["pm_bound"] = np.array([r["bound"] for r in self.results])
+        for j, key in enumerate(("ms", "ms_err", "from_hz", "to_hz")):
+            d[f"height_{key}"] = np.array([[part[j] for part in r["height"]] for r in self.results])
         d["level_dbfs"] = np.array([r["level_dbfs"] for r in self.results])
         for key in ("adc_floor_dbfs", "sign"):
             d[key] = np.array([r[key] for r in self.results])
@@ -327,7 +331,11 @@ class OutputNoise(ExperimentClass):
         ro = float(d["capture_ro_mhz"][0][0])
         print(f"--- held level, seen around {ro:.1f} MHz ---")
         print("question: noise a baseband output adds to a flux pulse (gates-2q section 7 item 2);")
-        print(f"  its target, 4.5 nPhi0/rtHz at a height of {PULSE_PHI0} Phi0, is -157 dBc/Hz here")
+        target = pn.db(2 * (FLUX_TARGET * 1e-9 / PULSE_PHI0) ** 2)
+        print(
+            f"  its target, {FLUX_TARGET} nPhi0/rtHz for a full scale of {PULSE_PHI0} Phi0, is "
+            f"{target:.0f} dBc/Hz here"
+        )
         print(_axis(r["sign"]))
         if not r["tone_ok"]:
             print("no usable tone at the readout frequency: check the wiring. No result.")
@@ -497,10 +505,31 @@ def _print_height(r, d, required):
     """Tone on a baseband output: noise that multiplies the height of a flux pulse."""
     am = r["am"]
     print("question: how steady is the height of a flux pulse from this output (gates-2q section")
-    print(f"  7 item 2)? Amplitude noise, and as flux noise on a pulse of {PULSE_PHI0} Phi0; its")
-    print("  target for all white flux noise is 4.5 nPhi0/rtHz")
+    print(f"  7 item 2: below {100 * HEIGHT_TARGET:.2g} % rms from 1 Hz to 10 MHz)?")
+    low = [max(ms, 0) ** 0.5 if ms > 2 * err else 0.0 for ms, err, *_ in r["height"]]
+    most = [np.sqrt(max(ms, 0) + pn.Z95 * err) for ms, err, *_ in r["height"]]
+    for a, b, (*_, f0, f1) in zip(low, most, r["height"], strict=True):
+        value = f"{100 * a:.2g} %, " if a and r["two_channels"] else ""
+        print(f"  {_hz(f0)} to {_hz(f1)}: {value}at most {100 * b:.2g} % rms (95 %)")
+    total = float(np.sqrt(np.sum(np.square(most))))
+    if total < HEIGHT_TARGET:
+        answer = "below the target at these offsets"
+    elif r["two_channels"] and max(low) > HEIGHT_TARGET:
+        answer = "ABOVE the target"
+    else:
+        answer = "not settled"
+    print(f"RMS OF THE HEIGHT: at most {100 * total:.2g} % together: {answer}")
+    if r["height"][0][2] > 2:
+        print("  slower noise: the same with read_period_us=100 (bench step noise_baseband_slow)")
+    print(
+        f"  amplitude noise by offset, and as flux noise for a full scale of {PULSE_PHI0} Phi0 "
+        f"(target {FLUX_TARGET} nPhi0/rtHz):"
+    )
     seen = pn.detected(am) & r["two_channels"]
-    for k in np.flatnonzero(np.isfinite(am["L"]))[::5]:
+    gap = am["source"] == "interpolated"
+    for lo, hi in pn._ranges(gap):
+        print(f"  {_hz(lo)} to {_hz(hi)}: no spectrum there, only the rms above")
+    for k in np.flatnonzero(np.isfinite(am["L"]) & ~gap)[::5]:
         flux = 1e9 * PULSE_PHI0 * np.sqrt(2 * (am["L"] if seen[k] else pn.upper95(am))[k])
         print(f"  {_hz(pn.GRID[k]):>9}  {_value(am, k, seen[k]):32} {flux:.2g} nPhi0/rtHz")
     added = r["additive"]["L"] + pn.Z95 * r["additive"]["err"]

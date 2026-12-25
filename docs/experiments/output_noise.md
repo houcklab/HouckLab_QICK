@@ -121,7 +121,7 @@ PLAN = [R.output_noise(out_freqs=(0,), level_ro_freq=330)]                      
 4. Use the bench session, `python -m runners.bench --data <folder>`: it opens no charge source. In a
    session of a device file, `run()` opens the source and ramps it to `bias_v` first. Its steps are
    `noise` (one carrier, 2000 MHz; `CARRIERS` at the top of `runners/bench.py`), `noise_long_cable`,
-   `noise_baseband` and `level_baseband` (flux output, `--step <name>`).
+   `noise_baseband`, `noise_baseband_slow` and `level_baseband` (flux output, `--step <name>`).
 5. Repeat with the tone on another output.
 6. Once, terminate the input of the splitter with 50 ohm instead of the output. The step then ends with
    "no usable tone ... No result", as it should. Read the line "noise with the tone off": it is the noise of
@@ -203,21 +203,25 @@ output from 1 Hz to 1 GHz at room temperature.
 |---|---|
 | held level, 1 Hz to about 10 MHz | not in the loop: baluns block it. FFT analyzer or a DC-coupled low-noise amplifier on a DC-coupled output |
 | held level, about 10 MHz to 1 GHz | `out_freqs=(0,)` with `level_ro_freq` = 120, 330, 540, 750, 960 MHz, each covers +-110 MHz |
-| noise that multiplies the level, about 2 Hz to 2.5 kHz | tone at 50 MHz, `read_period_us=100` |
-| the same, 190 Hz to 250 kHz and 0.9 to 110 MHz | tone at 50 MHz, default reads and records |
+| noise that multiplies the level, 60 Hz to 110 MHz | tone at 50 MHz, default reads and records: `noise_baseband` |
+| the same, 0.6 Hz to 4 kHz | tone at 50 MHz, `read_period_us=100`: `noise_baseband_slow` |
 
 The low edge of 10 MHz is the published band of the low-frequency balun of the ZCU216 breakout
 card (10 MHz to 1 GHz). Which balun a given output has is to be checked. The generator plays a held
 level as a tone at frequency 0: the register value is 0 and the constant pulse is a constant code.
 
 A held level is quoted relative to a tone of the same gain at `level_ro_freq`. The relative noise of
-the level is S_V/V^2 = L/2 (one-sided). For a pulse height of 0.47 Phi0 the flux noise is
-0.47 Phi0 sqrt(L/2): 4.5 nPhi0/rtHz (the target of the two-qubit study) corresponds to L = -157 dBc/Hz,
-which needs the cross-spectrum and about a hundred records.
+the level is S_V/V^2 = L/2 (one-sided). The study quotes its target for white flux noise, 4.5 nPhi0/rtHz, for
+a pulse of 0.20 Phi0 full scale. Only the ratio counts (150 dB Hz): it corresponds to L = -150 dBc/Hz,
+which needs the cross-spectrum and a few tens of records. For a pulse of 0.39 Phi0 the same ratio is 8.8 nPhi0/rtHz.
 
-Below 500 MHz the printout does not give an error per one-qubit gate. It gives the amplitude noise of
-the tone, which multiplies the height of a flux pulse, and the same as flux noise on a pulse of 0.47 Phi0,
-0.47 Phi0 sqrt(2 L_AM).
+Below 500 MHz the printout does not give an error per one-qubit gate. It gives the **rms of the height of a
+flux pulse**, which the study wants below 0.02 % of full scale from 1 Hz to 10 MHz. This is the average product of
+the amplitude deviations of the two readouts, from the reads (60 Hz to 490 kHz) and from the decimated records
+(0.3 to 110 MHz), so nothing between the two is left out, and lines count. Their overlap counts twice. The noise
+of the ADCs averages out. Below it comes the spectrum L_AM and the same as flux noise, 0.20 Phi0 sqrt(2 L_AM), without
+the offsets that have no spectrum. With slow reads all noise up to 4 kHz folds into the band: the rms stays right, the
+spectrum reads too high.
 
 ## Outputs
 
@@ -231,6 +235,7 @@ readout, sample; `reads`: output frequency, block, readout, read; both complex64
 | `pm_L`, `pm_err`, `pm_source` | phase noise L (1/Hz) as the loop shows it, standard error, where each value comes from |
 | `ssb_L`, `am_L` (and `_err`, `_source`) | one-sideband total for the leakage part; amplitude noise |
 | `pm_bound` | 95 % bound on the absolute noise, shared clock noise included |
+| `height_ms`, `height_ms_err`, `height_from_hz`, `height_to_hz` | mean square of the relative amplitude, its standard error, range of offsets: reads, then records |
 | `gate_error_most` | **error per pi/2 pulse a qubit can suffer at most (95 %)**, the sum of the next row; NaN below 500 MHz |
 | `gate_error_most_noise`, `_lines`, `_additive`, `_open` | noise at the bound; lines; noise with the tone off, for a shaped pulse; offsets without data |
 | `gate_error_r`, `_err`, `_upper`, `_r_open`, `_ok` | the error from the noise the loop shows, no lines: value, standard error, 95 % limit, part from offsets without data; `ok` = 1 only for a value above 2 standard errors with two readouts |
@@ -323,6 +328,9 @@ Time per record: each needs `4 n_ro + 4` calls to the board (12 with two readout
 with t_call the round trip of one call over the network. It is not known here. At 1 to 5 ms per
 call it would be 1000 to 5000 records per minute. A block of 16000 reads takes 16 ms plus about
 ten calls. The run prints the time it took.
+
+For the height of a flux pulse, 32 read blocks and 256 records at -6 dBFS give a 95 % limit near 0.005 % rms for a
+steady output, well below the 0.02 % of the study.
 
 Tested on the emulator (`tests/test_output_noise.py`): a simulated output with its own noise, shared
 clock noise, one line and independent ADC noise. Over 20 seeds the pulls of the error per gate have

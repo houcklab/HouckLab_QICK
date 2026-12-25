@@ -39,8 +39,10 @@ STEP = {
     "noise": R.output_noise(**RF, cable_delay_us=CABLE_DELAY_US),
     # the same with 100 m of cable (about 0.5 us): lower offsets
     "noise_long_cable": R.output_noise(**RF, cable_delay_us=0.5, out_gains=()),
-    # noise that multiplies the height of a flux pulse, then noise added to a held level
-    "noise_baseband": R.output_noise(
+    # noise that multiplies the height of a flux pulse, above and below 60 Hz, then noise added to
+    # a held level
+    "noise_baseband": R.output_noise(**BASEBAND, far_detuning=100, cable_delay_us=CABLE_DELAY_US),
+    "noise_baseband_slow": R.output_noise(
         **BASEBAND, far_detuning=100, read_period_us=100, cable_delay_us=CABLE_DELAY_US
     ),
     "level_baseband": R.output_noise(**BASEBAND | {"out_freqs": (0,)}, level_ro_freq=330),
