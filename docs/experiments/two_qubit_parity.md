@@ -147,6 +147,8 @@ as it is taken: 16 bytes per shot, 1.4 GB per hour at a period of 40 us. The bia
 | `drift_sigma` | per record: how far the blobs moved along the line between them; taken out before the decoding, 0 below 0.2 sigma |
 | `mean_gains_hz`, `mean_rate_hz` | the same rates, mean of the records used |
 | `shared_h_hz`, `_lo_hz`, `_hi_hz`, `_noise_hz`, `z`, `seen` | rate of shared switches, 95 % interval, standard error if there were none, ratio of the two; `seen` is z > 3. The upper end is never below 1.96 standard errors |
+| `doubt` | why simultaneous switches may not be shared parity switches, empty if nothing speaks for it. The step then prints SIMULTANEOUS instead of SHARED |
+| `returning`, `returning_expected`, `returns` | share of the shared switches that both qubits take back within 64 reads (NaN when none are seen); the share expected from the rates; is the first one larger beyond 3 sigma and by more than 0.25 |
 | `best_share_h`, `_lo`, `_hi` | the same as a share of the switches of A and of B |
 | `share_h`, `share_lo`, `share_hi`, `chance` against `windows_us` | shares for all windows, and the chance level |
 | `efficiency` | detected part of the shared switches, from the simulated twin; already divided out |
@@ -182,6 +184,10 @@ rates, which other pages quote, is 1050.
    for both qubits (mean over 1, 4, 16 and 64 reads, chi square of both qubits together, 1e-6 per test).
    Excursions to the other blob that both qubits make and end together are taken back when they last at most 3 reads,
    or up to 64 reads with points that do not sit on the other blobs: a parity switch lasts, a glitch returns.
+   Weak glitches that pass this test are counted. Of the shared switches the step takes those that both qubits
+   take back within 64 reads, and compares their share with the one that steady switching gives by chance. When it is
+   larger, or when the estimate of step 7 disagrees (by more than 3 standard errors and a quarter of the rate), the rate is
+   not called shared, and `doubt` says why.
 4. **Coincidences.** f is the share of the switches of A whose nearest switch of B lies within +-w. The
    chance level f0 is the same number with A moved by +-0.1, 0.2, ... 3 s inside its record. Moves are
    longer than any burst and shorter than drifts of the rates, so a common drift does not count as
@@ -350,7 +356,24 @@ With a second generator (5 sigma, blob midpoints 32 sigma from the origin, ten r
 
 **The last line is a remaining fault.** There the blobs of both qubits lie one behind the other as seen from the origin, and
 the glitch pushes both points by 3 of the 5 sigma toward the other blobs for 7 reads. 5 % of these glitches are still
-taken for shared switches. With the blobs nearer to the origin (table above) the same glitches do no harm.
+taken for shared switches. With the blobs nearer to the origin (table above) the same glitches do no harm. They stay in the
+number, but not in the verdict (next table).
+
+**Weak glitches** (third generator, blob midpoints 32 sigma from the origin, 5 glitches of 0.3 ms per second, nothing shared).
+Most of the switches that a glitch leaves are taken back by both qubits a few reads later:
+
+| Switches per second, signal during a glitch | Time | Shared rate found | Taken back (expected) | The step prints |
+|---|---|---|---|---|
+| 5 and 5, 0.9 of its size | 82 s | 0.20 [0.09, 0.38] /s, 8.5 sigma | 101 % (1 %) | SIMULTANEOUS, not shown to be shared |
+| 200 and 300, 0.85 of its size | 82 s | 1.05 [0.49, 1.6] /s, 3.9 sigma | 65 % (20 %) | the same |
+| 200 and 300, 0.9 of its size | 330 s | 0.13 /s, 1.0 sigma, below 0.40 /s | - | no shared switches seen |
+
+- The number in the first two lines is wrong, the truth is 0. The switches are marked, not removed.
+- **The rates of quiet qubits are wrong too:** 10 per second instead of 5 in the first line.
+- Real shared switches were never marked: 14 runs of 41 to 123 s with 1 to 100 shared switches per second, at 5 / 5, 200 / 300,
+  1000 / 1000, and 1 to 10 / 1000 to 2000 per second. Common bursts of 700 us are marked like glitches.
+- A mixture is marked only when more than a quarter of the shared switches return beyond the expected share. Its number is too high:
+  7.3 and 7.0 per second for 4.0 and 3.9 true ones, with 8 glitches of 0.2 ms per second at 30 switches per second (both runs marked).
 
 **One slow and one fast direction** (third generator, both qubits alike, 123 s, 138 shared events, true rate 1.12 /s):
 

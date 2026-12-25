@@ -199,9 +199,12 @@ class TwoQubitParity(ExperimentClass):
         w = d["best_window_us"]
         if d["seen"]:
             print(
-                f"  SHARED switches: {d['shared_h_hz']:.3g} [{d['shared_lo_hz']:.3g}, "
-                f"{d['shared_hi_hz']:.3g}] per second within {w:.0f} us ({d['z']:.1f} sigma)"
+                f"  {'SIMULTANEOUS' if d['doubt'] else 'SHARED'} switches: {d['shared_h_hz']:.3g} "
+                f"[{d['shared_lo_hz']:.3g}, {d['shared_hi_hz']:.3g}] per second within {w:.0f} us "
+                f"({d['z']:.1f} sigma)"
             )
+            if d["doubt"]:
+                print(f"    NOT shown to be shared parity switches: {d['doubt']}")
             print(f"    B after A by {d['order_us']:.1f} +- {d['order_err_us']:.1f} us")
         else:
             print(

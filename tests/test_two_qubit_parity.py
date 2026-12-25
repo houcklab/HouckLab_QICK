@@ -127,9 +127,9 @@ def switch_times(rng, span, up, down, kicks=()):
         state = 1 - state
 
 
-def reads(seed, rates, kicks=((), ()), lost=(), n=1_000_000, drift=0.0):
+def reads(seed, rates, kicks=((), ()), lost=(), n=1_000_000, level=0.0, drift=0.0):
     """One record of complex reads of two qubits, 5 sigma. rates: (0 -> 1, 1 -> 0) of A and of B; kicks:
-    times (us) of more switches of A and of B; lost: (begin, end) (us) without a signal;
+    times (us) of more switches of A and of B; lost: (begin, end) (us) with the signal at `level`;
     drift: sigma by which both blobs move along their line, evenly over the record."""
     rng, out, (window, period, lag) = np.random.default_rng(seed), [], TIMING
     for q, (center, along) in enumerate(FAR):
@@ -141,7 +141,7 @@ def reads(seed, rates, kicks=((), ()), lost=(), n=1_000_000, drift=0.0):
         mean = (np.interp(t + window, edges, area) - np.interp(t, edges, area)) / window
         z = center + (2.5 * mean + drift * np.linspace(0, 1, n)) * along
         for begin, end in lost:
-            z[(t > begin) & (t < end)] = 0
+            z[slice(*np.searchsorted(t, (begin, end), side="right"))] *= level
         out.append(z + rng.normal(size=n) + 1j * rng.normal(size=n))
     return out
 
@@ -420,6 +420,41 @@ def test_the_limit_is_never_below_the_sensitivity():
     hits[0] = rng.binomial(n, true + (1 - true) * p0, 400)
     share = tp.excess_share(np.full(hits.shape, n), hits)
     assert np.mean((share["lo"] < true) & (true < share["hi"])) > 0.92
+
+
+@pytest.mark.usefixtures("short_twin")
+def test_weak_common_glitches_are_not_called_shared(capsys):
+    """The signal at 0.9 for 0.3 ms, 5 times per second, moves both points 3 of 5 sigma toward the other
+    blob: the quiet qubits seem to switch together and return. Real shared switches stay."""
+    rng, quiet, records = np.random.default_rng(2), ((5, 5), (5, 5)), []
+    for seed in (1, 2):
+        begin = np.sort(rng.uniform(0, 41e6, 5 * 41))
+        records.append(reads(seed, quiet, lost=[(t, t + 300) for t in begin], level=0.9))
+    d = tp.analyze(records, *TIMING)
+    text = printed(d, capsys)
+    assert d["seen"] and "SHARED" not in text and "NOT shown to be shared" in text
+    assert d["returns"] and d["returning"] > 0.7 and d["returning_expected"] < 0.1
+    both = rng.uniform(0, 41e6, 3 * 41)
+    d = tp.analyze([reads(3, quiet, (both, both))], *TIMING)
+    assert d["seen"] and d["doubt"] == "" and "SHARED switches" in printed(d, capsys)
+    assert d["shared_lo_hz"] < 3 < d["shared_hi_hz"]
+
+
+def test_how_often_shared_switches_return_by_chance():
+    """800 s of exact switch times with 10 shared ones per second, through count() against the formula."""
+    span, period = 800e6, TIMING[1]
+    shifts = np.concatenate([[0.0], *(sign * np.arange(1, 11) * 1e5 for sign in (1, -1))])
+    ends = np.array([-np.inf, span]), np.array([0.0, np.inf])
+    for seed, rates in enumerate((((200, 200), (300, 300)), ((5, 2000), (5, 2000)))):
+        rng = np.random.default_rng(seed)
+        both = rng.uniform(0, span, 8000)
+        a, b = (switch_times(rng, span, *rate, both)[1] for rate in rates)
+        counts = [
+            tp.count(*pair, ends, np.array([1.01 * period]), shifts) for pair in ((a, b), (b, a))
+        ]
+        usual = tp.usual_returns(np.array(rates, float), 10.0, period)
+        share, _ = tp._returning(np.array(counts)[..., 0], usual)
+        assert share == pytest.approx(usual, abs=0.05), rates
 
 
 def test_blobs_that_drift_do_not_change_the_rates():

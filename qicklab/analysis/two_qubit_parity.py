@@ -42,6 +42,8 @@ _VETO_P = 1e-6  # chance that one such average of good reads is cut
 _VETO_PAD = 5  # reads cut on either side
 _RETURN = 3  # reads: a common excursion that ends this soon is a glitch
 _RETURN_P = 1e-2  # chance that a longer good one is taken for a glitch
+_RETURN_JITTER = 5  # reads by which the two ends of a weak glitch differ between the qubits
+_DOUBT_SHARE = 0.25  # of the shared switches: a smaller disagreement does not make them doubtful
 _BLOCK = 16384  # reads over which the slow motion of the blobs is subtracted
 _DRIFT_MIN = 0.2  # noise sigma: a slower motion of the blobs does not change the switches found
 _DRIFT_ROUNDS = 5  # decode and follow the blobs, at most so many times
@@ -292,18 +294,24 @@ def _room(t, blank):
 
 
 def count(t, other, blank, windows, shifts):
-    """(valid, hits, sum of the time differences of the hits), each (shifts, windows).
+    """(valid, hits, hits that return), each (shifts, windows). windows[0] is one read.
 
     For every shift the switches t are moved by it. One is valid for a window when all of the window
-    lies in uncut time, and a hit when the nearest switch of the other qubit lies inside.
+    lies in uncut time, and a hit when the nearest switch of the other qubit lies inside. A hit
+    returns when the switch before or after it, within _VETO_SPANS[-1] reads, has a partner too, at
+    most _RETURN_JITTER reads away: both qubits leave and come back.
     """
     out = np.zeros((3, len(shifts), len(windows)))
+    quick = np.diff(t) <= _VETO_SPANS[-1] * windows[0]
     for j, shift in enumerate(shifts):
-        room, d = _room(t + shift, blank), _nearest(t + shift, other)
+        room, d = _room(t + shift, blank), np.abs(_nearest(t + shift, other))
+        close, back = d <= _RETURN_JITTER * windows[0], np.zeros(len(t), bool)
+        back[:-1] |= quick & close[1:]
+        back[1:] |= quick & close[:-1]
         for m, w in enumerate(windows):
             ok = room >= w
-            hit = ok & (np.abs(d) <= w)
-            out[:, j, m] = ok.sum(), hit.sum(), d[hit].sum()
+            hit = ok & (d <= w)
+            out[:, j, m] = ok.sum(), hit.sum(), (hit & back).sum()
     return out
 
 
@@ -626,7 +634,7 @@ def analyze(records, read_us, period_us, lag_us, seed=0):
     moves = step * np.arange(1, SHIFTS + 1)
     shifts = np.concatenate([[0.0], moves, -moves])
     windows = np.geomspace(1.01 * period_us, WINDOW_MAX_US, N_WINDOWS)
-    out = {"ok": False, "reason": "", "warnings": "", "windows_us": windows}
+    out = {"ok": False, "reason": "", "warnings": "", "doubt": "", "windows_us": windows}
     rows = {"separation": [], "gains_hz": [], "drift_sigma": [], "cut_share": [], "used": []}
     counts, twin, twin_rate, twin_shared, histogram = 0.0, 0.0, 0.0, 0.0, 0.0
     products, lags = [], None
@@ -719,6 +727,7 @@ def analyze(records, read_us, period_us, lag_us, seed=0):
     _episode_shares(out, episodes, episode_counts)
     _burst_limits(out, bursts, counts[:, 0, 0, 0] / live_s)
     out["ok"] = True
+    out["doubt"] = _doubt(out)
     out["warnings"] = "; ".join(_warnings(out))
     return out
 
@@ -745,6 +754,42 @@ def _shares(out, counts, twin, rate, twin_share):
         out[f"shared_{key}_hz"] = float(np.mean(out[f"share_{key}"][:, best] * rate))
     out["z"] = out["shared_h_hz"] / out["shared_noise_hz"]
     out["seen"] = bool(out["z"] > 3)
+    usual = usual_returns(out["mean_gains_hz"], max(out["shared_h_hz"], 0), out["windows_us"][0])
+    share, sure = _returning(counts[..., best], usual)
+    out["returning"], out["returning_expected"] = share if out["seen"] else np.nan, usual
+    out["returns"] = bool(out["seen"] and sure and share - usual > _DOUBT_SHARE)
+
+
+def usual_returns(gains_hz, shared_hz, read_us):
+    """Share of really shared switches with a common switch just before or after them, as count() finds
+    it: one qubit leaves its state within _VETO_SPANS[-1] reads, and the other one happens to switch at
+    most _RETURN_JITTER reads apart (or did so in the shared switch itself), or the next shared switch
+    comes. Mean over the two qubits."""
+    read = read_us * 1e-6
+    at, near = (np.arange(_VETO_SPANS[-1]) + 0.5) * read, (2 * _RETURN_JITTER + 1) * read
+    gains = np.maximum(gains_hz, 1e-9)  # out of state 0, out of state 1
+    total, usual = gains.sum(1), 2 * gains.prod(1) / gains.sum(1)
+    chance = 0.0
+    for q in (0, 1):
+        for i, j in np.ndindex(2, 2):  # the states of this qubit and of the other one
+            # in which they are before the shared switch, or after it (the opposite ones before)
+            share = gains[q, 1 - i] * gains[1 - q, 1 - j] + gains[q, i] * gains[1 - q, j]
+            leaves = gains[q, i] * np.exp(-gains[q, i] * at) * read
+            rate = usual[1 - q] + (gains[1 - q, j] - usual[1 - q]) * np.exp(-total[1 - q] * at)
+            partner = np.where(at < near / 2, 1.0, -np.expm1(-near * rate))
+            chance += 0.5 * share / total.prod() * np.sum(leaves * partner)
+    return float(min(chance - np.expm1(-2 * shared_hz * _VETO_SPANS[-1] * read), 1.0))
+
+
+def _returning(counts, usual):
+    """(share of the shared switches that both qubits take back within _VETO_SPANS[-1] reads, is it
+    larger than the usual one beyond 3 sigma)."""
+    c = counts.sum(0)  # both qubits; (valid, hits, hits that return) x shifts
+    c = c[1:] * c[0, 0] / c[0]
+    hits, back = c[:, 0] - c[:, 1:].mean(1)
+    # every event counts in both qubits, a return with both of its ends: 4 counts that go together
+    variance = np.var(c[1, 1:] - usual * c[0, 1:]) + 4 * (max(hits, 0) * usual * (1 - usual) + 1)
+    return float(back / max(hits, 1.0)), bool(back - usual * hits > 3 * np.sqrt(variance))
 
 
 def _order(out, histogram, period_us, lag_us):
@@ -849,9 +894,26 @@ def _warnings(out):
     cut = out["cut_share"][used].mean()
     if cut > 0.05:
         yield f"{100 * cut:.0f} % of the time cut out for glitches"
+    if out["doubt"]:
+        yield out["doubt"]
+
+
+def _doubt(out):
+    """Why simultaneous switches may not be shared parity switches, empty if nothing speaks for it."""
+    why = []
     gap = out["shared_h_hz"] - out["corr_shared_hz"]
-    if abs(gap) > 3 * np.hypot(out["shared_noise_hz"], out["corr_shared_err_hz"]):
-        yield (
-            "coincidences and flip correlation disagree: bursts of switches, or a glitch that "
-            "looks like a switch and returns"
+    error = np.hypot(out["shared_noise_hz"], out["corr_shared_err_hz"])
+    if abs(gap) > max(3 * error, _DOUBT_SHARE * abs(out["shared_h_hz"])):
+        why.append("coincidences and flip correlation disagree")
+    if out["returns"]:
+        back, usual = (100 * out[key] for key in ("returning", "returning_expected"))
+        why.append(
+            f"both qubits take back {back:.0f} % of them within {_VETO_SPANS[-1]} reads, "
+            f"{usual:.0f} % expected"
         )
+    if not why:
+        return ""
+    return " and ".join(why) + (
+        ": bursts of switches, or weak glitches that look like a switch and return (they also raise "
+        "the rates of quiet qubits)"
+    )
