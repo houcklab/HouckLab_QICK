@@ -2,11 +2,12 @@
 
 The quantity taken from the data is the persistence of a pair of consecutive reads,
 p = 2 P(the later read is in the blob of the earlier one) - 1 = c exp(-2 int Gamma dt), mean over the
-two blobs, with Gamma the mean of the two switching rates and c the loss through misread blobs and
-through flips that the reads themselves cause. The pulse adds Gamma_x(t) = A u(t); c and the steady
-rate drop out of the ratio to the arm without a pulse. Quasiparticles x' = -a x - r x^2 give
-int u dt = ln(1 + b E) / b with E = (1 - exp(-a t)) / a and b = r x(0); b = 0 is the single
-exponential. Rates per second, times in us from the end of the pulse.
+two blobs, with Gamma the mean of the two switching rates (0 to 1 and 1 to 0) and c the loss through
+misread blobs and through flips that the reads themselves cause. The pulse adds Gamma_x(t) = A u(t);
+c and the steady rate drop out of the ratio to the arm without a pulse. Quasiparticles
+x' = -a x - r x^2 give int u dt = ln(1 + b E) / b with E = (1 - exp(-a t)) / a and b = r x(0); b = 0
+is the single exponential. What happens before the first read that can be used is seen only in the
+parity memory across the pulse. Rates per second, times in us from the end of the pulse.
 
 Formulas, assumptions and simulated precision: docs/experiments/parity_recovery.md.
 """
@@ -21,9 +22,16 @@ ARMS = ("on", "far", "zero")  # pulse; far-detuned pulse of the same power; puls
 MIN_SEPARATION = 2.0  # blob sigma; below it the reads are not assigned to blobs
 MIN_SHOTS = 300  # with fewer, P_FALSE does not hold (2.5 % at 100 shots)
 P_FALSE = 0.01  # chance to report an excess, or recombination, where there is none
-P_DISTURBED = 1e-3  # chance to call any read of an undisturbed record disturbed
+P_DISTURBED = 1e-3  # chance to call any read of an undisturbed record disturbed, per arm
+P_CHECK = 1e-3  # chance that a check of the result, or switches during the pulse, come from noise
 P_UNEQUAL = 1e-5  # chance to call the recoveries out of the two blobs different (Gaussian errors)
 N_RATES = 25  # recovery rates tried in the search for an excess
+_SPANS = (1, 4, 16)  # reads averaged to look for a disturbance
+# results that are given only when the model describes the excess
+FITTED = (
+    *("a_hz", "a_err_hz", "first_hz", "first_err_hz"),
+    *("amplitude_hz", "amplitude_err_hz", "b_hz", "b_max_hz"),
+)
 
 
 def assign_blobs(iq, reference):
@@ -53,23 +61,29 @@ def persistence(first, second):
     return p, (x * y - p * x**2) / var / len(x)
 
 
-def staying(labels, sides=(0, 1)):
-    """(p, influence, scale): p = 2 P(next read in the same blob) - 1, mean over the blobs in
-    `sides`, for every read but the first and the last; var(p) = scale (1 - p^2).
+def staying(labels, misread=0.0, sides=(0, 1)):
+    """(stay, count, influence) for every read but the first and the last, blobs in `sides`:
+    stay = 2 P(next read in the same blob) - 1 and the number of reads, (blobs, pairs), and the
+    influence of every shot on the mean of stay over the blobs.
 
     Only reads that lie in the same blob as the read before them count. A single misread read of
     the other blob would look like a switch out of this one, and the share of such reads changes
-    with the population of the blobs.
+    with the population of the blobs. Where the parity has just switched in many shots, above all in
+    the pulse, some misread reads pass all the same; they are taken out with the share `misread`.
     """
-    p, influence, scale = 0.0, 0.0, 0.0
+    stay, count, influence = [], [], 0.0
     for side in sides:
-        w = (labels[:, :-2] == side) & (labels[:, 1:-1] == side)
+        before = labels[:, :-2] == side
+        w = before & (labels[:, 1:-1] == side)
         n = np.maximum(w.sum(0), 1)
-        same = 2.0 * (labels[:, 2:] == side) - 1
-        mean = (same * w).sum(0) / n
-        p, influence = p + mean / len(sides), influence + (same - mean) * w / n / len(sides)
-        scale = scale + 1 / n / len(sides) ** 2
-    return p, influence, scale
+        left = 1 - n / np.maximum(before.sum(0), 1)  # share of the reads now in the other blob
+        left = np.clip((left - misread) / (1 - 2 * misread), 0, 0.9)  # and with the other parity
+        wrong = left * misread / (left * misread + (1 - left) * (1 - misread))
+        same = (2.0 * (labels[:, 2:] == side) - 1) / (1 - 2 * wrong)
+        stay.append((same * w).sum(0) / n)
+        count.append(n)
+        influence = influence + (same - stay[-1]) * w / n / len(sides)
+    return np.array(stay), np.array(count), influence
 
 
 def excess_integral(t_us, a, b):
@@ -79,31 +93,91 @@ def excess_integral(t_us, a, b):
     return 1e6 * (np.log1p(b * e) / b if b > 1e-3 else e)
 
 
+def _back_to_the_pulse(t_us, a, b=0.0):
+    """u(0) / u(t), when b is the recombination rate at t; inf when no density at 0 is high enough."""
+    grown = np.expm1(1e-6 * a * t_us)
+    left = 1 - b * grown / a
+    return (1 + grown) / left if left > 0 else np.inf
+
+
 def _interval(t_us, a, b=0.0):
     return np.diff(excess_integral(t_us, a, b)) * 1e-6
 
 
-def disturbed_reads(z_on, z_zero, labels_on, labels_zero):
-    """(number of reads after the pulse to leave out, common shift of the two blobs per read).
+def _blob_places(z, labels):
+    """(mean, variance of the mean) for both blobs and (spread, its variance) across the line, for
+    every read but the first and the last.
 
-    A tail of the pulse in the resonator, or a qubit in level 1, moves both blobs. A switch during
-    a read pulls the two blobs toward each other, which the mean over the two does not see.
+    A read counts for the blob in which the reads before and after it lie: its own label would cut
+    the cloud. In a share `other` of them the parity has switched and come back; that pulls the two
+    blobs together and is taken out, with the flips counted in the same reads.
     """
-    shift, var = np.zeros(z_on.shape[1], complex), np.zeros((2, z_on.shape[1]))
-    for sign, z, lab in ((1, z_on, labels_on), (-1, z_zero, labels_zero)):
-        for side in (0, 1):
-            w = lab == side
-            n = np.maximum(w.sum(0), 2)
-            mean = (z * w).sum(0) / n
-            d = (z - mean) * w
-            shift += sign * mean / 2
-            var += np.stack([(d.real**2).sum(0), (d.imag**2).sum(0)]) / n**2 / 4
-    stat = shift.real**2 / var[0] + shift.imag**2 / var[1]
-    bad = chi2.sf(stat, 2) < P_DISTURBED / len(stat)
+    n, mean, var, wide, wide_var, flips = [], [], [], 0.0, 0.0, []
+    for side in (0, 1):
+        w = (labels[:, :-2] == side) & (labels[:, 2:] == side)
+        n.append(np.maximum(w.sum(0), 2))
+        mean.append((z[:, 1:-1] * w).sum(0) / n[-1])
+        d = (z[:, 1:-1] - mean[-1]) * w
+        var.append(np.stack([(d.real**2).sum(0), (d.imag**2).sum(0)]) / n[-1] ** 2)
+        square = (d.imag**2).sum(0) / n[-1]
+        wide = wide + square / 2
+        wide_var = wide_var + ((d.imag**4).sum(0) / n[-1] - square**2) / n[-1] / 4
+        here = labels[:, :-1] == side
+        flips.append((here & (labels[:, 1:] != side)).sum(0) / np.maximum(here.sum(0), 1))
+    mean, away = np.array(mean), []
+    for side in (0, 1):
+        out, back, stay = flips[side][:-1], flips[1 - side][1:], 1 - flips[side]
+        away.append(out * back / (out * back + stay[:-1] * stay[1:] + 1e-12))
+    distance = (mean[1] - mean[0]) / (1 - away[0] - away[1])
+    mean = mean + distance * np.array([-away[0], away[1]])
+    return mean, np.array(var), wide, wide_var
+
+
+def disturbed_reads(z, z_zero, labels, labels_zero):
+    """(number of reads after the pulse to leave out, {what is disturbed: change per read}).
+
+    The reads start with the last one before the pulse. A tail of the pulse in the resonator or in
+    the amplifier, or a qubit in level 1, moves both blobs ("shift"), brings them closer
+    ("distance", 1 = the steady one) or widens them ("noise", relative width). The last two make
+    misread blobs, which would pass for switching. Compared with the steady arm; means over 1, 4 and
+    16 reads, so that a small but lasting change is found as well. The end of a tail lies below what
+    this test sees and is still enough to look like an excess: half as many reads again are left out.
+    """
+    on, zero = _blob_places(z, labels), _blob_places(z_zero, labels_zero)
+    steady = zero[0].mean(1)
+    gap = steady[1] - steady[0]
+    var = on[1] + zero[1].mean(2, keepdims=True) / zero[0].shape[1]  # (blob, quadrature, read)
+    moved = on[0] - steady[:, None]
+    base = zero[2].mean()
+    changes = {
+        "shift": (moved.mean(0), var.sum(0) / 4),
+        "distance": (moved[1] - moved[0], var.sum(0)),
+        "noise": (on[2] - base, on[3] + zero[3].mean() / len(zero[3])),
+    }
+    n = len(on[2])
+    limit = P_DISTURBED / (len(changes) * len(_SPANS) * n)
+    bad = {}
+    for name, (value, variance) in changes.items():
+        parts = [(value, variance)]
+        if name != "noise":
+            parts = [(value.real, variance[0]), (value.imag, variance[1])]
+        bad[name] = np.zeros(n + 1, bool)
+        for span in (k for k in _SPANS if k <= n):
+            window = np.ones(span)
+            stat = sum(np.convolve(x, window, "valid") ** 2 / np.convolve(v, window, "valid")
+                       for x, v in parts)  # fmt: skip
+            bad[name][: len(stat)] |= chi2.sf(stat, len(parts)) < limit
+    any_bad = np.any(list(bad.values()), axis=0)
     skip = 0
-    while bad[skip : skip + 2].any():  # two good reads in a row end it
+    while any_bad[skip : skip + 2].any():  # two good starts in a row end it
         skip += 1
-    return skip, shift
+    names = [name for name, flags in bad.items() if flags[:skip].any()]
+    size = {
+        "shift": np.abs(changes["shift"][0]),
+        "distance": (changes["distance"][0] / gap).real + 1,
+        "noise": np.sqrt(np.maximum(on[2] / base, 0)),
+    }
+    return skip + (skip + 1) // 2, names, size
 
 
 def background(labels, period_us):
@@ -127,29 +201,70 @@ def background(labels, period_us):
     return float(rate), float(np.sqrt(errors[1, 1])), float(np.exp(c))
 
 
+def misread_share(labels, contrast):
+    """Share of the reads found in the wrong blob, from the correlation that is missing at zero
+    distance: 1 - contrast = misread (1 - misread) / (variance of the labels)."""
+    missing = 4 * (1 - min(contrast, 1.0)) * labels.var()
+    return 0.5 * (1 - np.sqrt(max(1 - missing, 0.0)))
+
+
+def directions(labels, misread, rate, rate_err):
+    """(rates, errors) of the steady switching out of blob 0 and out of blob 1, from their mean and
+    from the population of the blobs, corrected for misread reads."""
+    shots = (labels.mean(1) - misread) / (1 - 2 * misread)
+    upper, error = np.clip(shots.mean(), 1e-6, 1 - 1e-6), shots.std() / np.sqrt(len(shots))
+    share = np.array([upper, 1 - upper])
+    return 2 * rate * share, 2 * np.hypot(rate_err * share, rate * error)
+
+
+def memory_ratio(first, on, zero):
+    """(ratio, error) of the parity memory with the pulse to that without: correlation of the reads
+    `first` = (on, zero) before the pulse with the later reads `on` and `zero`, (shots, reads)."""
+    p = []
+    for before, later in zip(first, (on, zero)):
+        before = np.repeat(before[:, None].astype(float), later.shape[1], axis=1)
+        value, influence = persistence(before, later.astype(float))
+        p.append((value.mean(), np.sqrt(np.sum(influence.mean(1) ** 2))))
+    ratio = p[0][0] / p[1][0]
+    return float(ratio), float(np.hypot(p[0][1], ratio * p[1][1]) / abs(p[1][0]))
+
+
 class _Pairs:
     """Pairs of consecutive reads of one arm next to those of the arm without a pulse.
 
-    t_us: the reads, without the one in front of the first pair. A pair of reads flips in few
-    shots, so a variance estimated pair by pair would give the largest weight to the pairs that
-    happened to flip least: it is taken from the persistence of the model instead. A misread read
-    enters one pair only, so the pairs are independent.
+    t_us: the reads, without the one in front of the first pair; amplitudes and b refer to the first
+    of them. A pair of reads flips in few shots, so a variance estimated pair by pair would give the largest weight to the pairs that
+    happened to flip least: it is taken from the persistence of the model instead, blob by blob,
+    because the rarer blob has fewer reads and the larger rate. A misread read enters one pair only,
+    so the pairs are independent.
     """
 
-    def __init__(self, arm, zero, t_us, sides=(0, 1)):
-        self.t = t_us
-        self.p, _, self.scale = staying(arm, sides)
+    def __init__(self, arm, zero, t_us, misread=0.0, sides=(0, 1)):
+        self.t = t_us - t_us[0]
+        stay, self.count, _ = staying(arm, misread, sides)
+        self.p = stay.mean(0)
         # the arm without a pulse is steady: one persistence for all of its pairs. An arm in which
         # no read changes counts as one with a single flip
-        p0, influence, _ = staying(zero, sides)
+        steady, _, influence = staying(zero, misread, sides)
         one_flip = 2 / influence.size
-        self.p0 = min(float(p0.mean()), 1 - one_flip)
+        self.steady = np.minimum(steady.mean(1, keepdims=True), 1 - one_flip)  # (blobs, 1)
+        self.p0 = float(self.steady.mean())
         self.p0_err = max(float(np.sqrt(np.sum(influence.mean(1) ** 2))), one_flip)
+        # how the excess flips divide between the blobs
+        more = np.sum((self.steady - stay) * self.count, 1, keepdims=True)
+        more = np.maximum(more / self.count.sum(1, keepdims=True), 1e-9)
+        self.split = more / more.mean()
         self.weigh(self.p0)
+
+    def errors(self, p_model):
+        """Standard errors of p when the persistence is p_model."""
+        stay = self.steady - self.split * np.maximum(self.p0 - p_model, 0)
+        variance = (1 - np.clip(stay, -1, self.steady) ** 2) / self.count
+        return np.sqrt(np.sum(variance, 0)) / len(self.count)
 
     def weigh(self, p_model):
         """Set the errors for the persistence p_model."""
-        self.error = np.sqrt(self.scale * np.maximum(1 - p_model**2, 1 - self.p0**2))
+        self.error = self.errors(p_model)
 
     def residuals(self, p0, excess):
         """Residuals / error for the integrated excess rate of every pair, plus that of p0."""
@@ -176,19 +291,21 @@ class _Pairs:
         """The largest amplitude / error over all rates that steady switching exceeds with the
         probability P_FALSE, from numbers of flips drawn at random."""
         filters, err, w0 = self._matched(rates)
-        n, flip = (1 / self.scale).round().astype(int), (1 - self.p0) / 2
-        noise = -2 * (rng.binomial(n, flip, (4000, len(n))) - n * flip) / n
+        flip = (1 - self.steady) / 2
+        drawn = rng.binomial(self.count, flip, (4000, *self.count.shape))
+        noise = np.mean(-2 * (drawn - self.count * flip) / self.count, axis=1)
         z = (noise @ filters.T + rng.normal(size=(len(noise), 1)) * w0) / err
         return float(np.quantile(z.max(1), 1 - P_FALSE))
 
 
 def _fit(pairs, amplitude, a, recombination, rounds=0):
     """Least squares over p0, ln A, ln a (and ln b): (parameters, covariance, chi square,
-    residuals). `rounds` times the weights are set from the fitted model."""
+    residuals). `rounds` times the weights are set from the fitted model. The variance of ln a is
+    infinite when the fit ends at the edge of its range: the record does not resolve the rate."""
     span = pairs.t[-1] - pairs.t[0]
     step = np.diff(pairs.t).min()
     low, high = np.log(0.05e6 / span), np.log(5e6 / step)
-    start = [pairs.p0, np.log(max(amplitude, 1.0)), np.clip(np.log(a), low, high)]
+    start = [pairs.p0, np.log(np.clip(amplitude, 1.0, 1e7)), np.clip(np.log(a), low, high)]
     lower, upper = [0, np.log(1e-2), low], [1, np.log(1e8), high]
     if recombination:
         lower, upper = [*lower, np.log(1e-2)], [*upper, np.log(1e8)]
@@ -204,7 +321,7 @@ def _fit(pairs, amplitude, a, recombination, rounds=0):
     if recombination:
         starts = [
             [*start, start[2]],
-            [start[0], start[1] + 1, max(start[2] - 2, low), start[2] + 1],
+            [start[0], start[1] + 1, max(start[2] - 2, low), min(start[2] + 1, upper[3])],
         ]
     for left in range(rounds, -1, -1):
         fits = [
@@ -216,6 +333,8 @@ def _fit(pairs, amplitude, a, recombination, rounds=0):
             pairs.weigh(best.x[0] * np.exp(-2 * excess(best.x)))
             starts = [best.x]
     cov = np.linalg.pinv(best.jac.T @ best.jac)
+    if min(best.x[2] - low, high - best.x[2]) < 0.1:
+        cov[2, 2] = np.inf
     return best.x, cov, 2 * float(best.cost), residuals
 
 
@@ -243,21 +362,40 @@ def _highest_b(fit, chi2_min):
     return float(np.exp(optimize.brentq(growth, lo, hi, xtol=0.02)))
 
 
+def _across_the_pulse(labels, n_pre, skip, out):
+    """Extra switches between the last read before the pulse and the first one that is used, from
+    the parity memory: number (mean of the two directions), 95 % interval, and is it seen."""
+    before = {arm: labels[arm][:, n_pre - 1] for arm in ARMS}
+    first = {arm: labels[arm][:, n_pre + skip, None] for arm in ARMS}
+    for arm, name in (("on", "pulse"), ("far", "far_pulse")):
+        ratio, err = memory_ratio((before[arm], before["zero"]), first[arm], first["zero"])
+        ends = np.array([ratio, ratio + 1.96 * err, ratio - 1.96 * err])
+        number = -0.5 * np.log(np.clip(ends, 1e-300, None))
+        number[ends <= 0] = np.inf
+        out[f"{name}_switches"], out[f"{name}_lo"], out[f"{name}_hi"] = number
+        out[f"{name}_seen"] = bool(1 - ratio > norm.isf(P_CHECK) * err)
+        if arm == "on":
+            out["memory_across"], out["memory_across_err"] = ratio, err
+
+
 def analyze_parity_recovery(iq, t_us, n_pre, seed=0):
     """Recovery of the parity switching rate after the pulse.
 
     iq: {arm: complex (shots, reads)} for the ARMS; t_us: read centers from the end of the pulse,
     the first n_pre of them before the pulse. Returns a flat dict of numbers, arrays and text; `ok`
-    False with a `reason` when no number should be used.
+    False with a `reason` when no number should be used. verdict: "none" (no extra switches at all),
+    "pulse" (only before the first read used), "single", "recombination", "undecided" (an excess
+    after it that recovers with a_hz), "unequal" (another recovery out of each blob) or "unclear"
+    (an excess, or a loss of memory, that the model does not describe: `reason`).
     """
     t_us = np.asarray(t_us, float)
     t = t_us[n_pre:]
     rng = np.random.default_rng(seed)
     nan = np.nan
-    out = {"ok": False, "reason": "", "detected": False, "warnings": "", "verdict": "none"}
-    out.update(dict.fromkeys(("a_hz", "a_err_hz", "amplitude_hz", "amplitude_err_hz", "b_hz",
-                              "b_max_hz", "delta_chi2", "fit_p", "far_z", "far_ratio"), nan))  # fmt: skip
-    out.update((key, np.full(2, nan)) for key in ("a_blob_hz", "a_blob_err_hz"))
+    out = {"ok": False, "reason": "", "detected": False, "warnings": "", "verdict": "unclear"}
+    out.update(dict.fromkeys((*FITTED, "delta_chi2", "fit_p", "far_z", "far_ratio"), nan))
+    blobwise = ("a_blob_hz", "a_blob_err_hz", "first_blob_hz", "first_blob_err_hz")
+    out.update((key, np.full(2, nan)) for key in blobwise)
     if len(iq["zero"]) < MIN_SHOTS:
         out["reason"] = f"{len(iq['zero'])} shots, at least {MIN_SHOTS} are needed"
         return out
@@ -269,133 +407,182 @@ def analyze_parity_recovery(iq, t_us, n_pre, seed=0):
     labels = dict(zip(ARMS, labels))
     z = dict(zip(ARMS, z))
     centers = np.array([iq["zero"][labels["zero"] == side].mean() for side in (0, 1)])
-    post = {arm: labels[arm][:, n_pre:] for arm in ARMS}
-    skip, shift = disturbed_reads(
-        z["on"][:, n_pre:], z["zero"][:, n_pre:], post["on"], post["zero"]
-    )
-    rate0, rate0_err, contrast = background(post["zero"], np.diff(t).mean())
+    rate0, rate0_err, contrast = background(labels["zero"][:, n_pre:], np.diff(t).mean())
+    misread = misread_share(labels["zero"][:, n_pre:], contrast)
+    steady, steady_err = directions(labels["zero"], misread, rate0, rate0_err)
+    from_last = np.s_[:, n_pre - 1 :]
+    checked = {
+        arm: disturbed_reads(z[arm][from_last], z["zero"][from_last],
+                             labels[arm][from_last], labels["zero"][from_last])
+        for arm in ("far", "on")
+    }  # fmt: skip
+    skip = min(max(checked[arm][0] for arm in checked), len(t))
+    names = sorted({name for arm in checked for name in checked[arm][1]})
     out.update(
         separation_sigma=separation,
         blobs_i=centers.real,
         blobs_q=centers.imag,
-        n_shots=len(post["on"]),
+        n_shots=len(iq["on"]),
         n_skipped=skip,
-        shift_sigma=np.abs(shift),
+        disturbed=", ".join(names),
+        shift_sigma=checked["on"][2]["shift"],
+        distance_ratio=checked["on"][2]["distance"],
+        noise_ratio=checked["on"][2]["noise"],
         t_us=t,
         background_hz=rate0,
         background_err_hz=rate0_err,
+        background_blob_hz=steady,
+        background_blob_err_hz=steady_err,
         contrast=contrast,
+        misread=misread,
         resolution_us=float(np.diff(t).mean()),
     )
     if len(t) - skip < 6:
-        out["reason"] = f"the pulse disturbs the first {skip} of {len(t)} reads: too few are left"
+        out["reason"] = (
+            f"the pulse disturbs the first {skip} of {len(t)} reads ({out['disturbed']}): too few "
+            "are left"
+        )
         return out
-    warnings = []
+    warnings, wrong = [], []
     # the last read before the pulse, then the reads that are used
     used = {arm: np.delete(x, np.s_[n_pre : n_pre + skip], axis=1)[:, n_pre - 1 :]
             for arm, x in labels.items()}  # fmt: skip
-    on, far = (_Pairs(used[arm], used["zero"], t[skip:]) for arm in ("on", "far"))
+    on, far = (_Pairs(used[arm], used["zero"], t[skip:], misread) for arm in ("on", "far"))
     if not on.p0 > 5 * on.p0_err:
         out["reason"] = "one read does not tell the next: no parity that lasts from read to read"
         return out
+    out["first_used_us"] = float(t[skip])
+    _across_the_pulse(labels, n_pre, skip, out)
 
     # excess per interval, for the plot
     width = np.diff(on.t) * 1e-6
     with np.errstate(divide="ignore", invalid="ignore"):
         out["excess_hz"] = -np.log(on.p / on.p0) / (2 * width)
-        spread = on.scale * np.maximum(1 - on.p**2, 1 - on.p0**2)
-        out["excess_err_hz"] = np.sqrt(spread) / np.abs(on.p) / (2 * width)
+        out["excess_err_hz"] = on.errors(on.p) / np.abs(on.p) / (2 * width)
         out["far_excess_hz"] = -np.log(far.p / far.p0) / (2 * width)
-    out["t_mid_us"] = 0.5 * (on.t[1:] + on.t[:-1])
+    out["t_mid_us"] = t[skip] + 0.5 * (on.t[1:] + on.t[:-1])
+    out["fit_excess_hz"] = np.full(len(width), nan)
 
-    rates = np.geomspace(1e6 / (on.t[-1] - on.t[0]), 1e6 / np.diff(on.t).mean(), N_RATES)
+    rates = np.geomspace(1e6 / on.t[-1], 1e6 / np.diff(on.t).mean(), N_RATES)
     amplitude, err = on.amplitude(rates)
     threshold = on.threshold(rates, rng)
     best = int(np.argmax(amplitude / err))
     out.update(
         ok=True,
         search_rates_hz=rates,
-        limit_hz=np.maximum(amplitude, 0) + norm.ppf(0.95) * err,  # 95 % limit on A at each rate
+        limit_hz=np.maximum(amplitude, 0) + norm.ppf(0.95) * err,  # 95 %, at the first read used
         z_max=float((amplitude / err)[best]),
         z_threshold=threshold,
         detected=bool((amplitude / err)[best] > threshold),
     )
-    out["limit_switches"] = float(np.max(out["limit_hz"] / rates))  # extra switches per pulse
-    if not out["detected"]:
-        return out
+    out["limit_switches"] = float(np.max(out["limit_hz"] / rates))  # from the first read used on
+    lost = lost_err = 0.0
+    if out["detected"]:
+        lost, lost_err = _fit_the_excess(out, on, far, amplitude[best], rates[best], wrong)
+        blobs = [_Pairs(used["on"], used["zero"], t[skip:], misread, (k,)) for k in (0, 1)]
+        _blob_by_blob(out, blobs, amplitude[best], rates[best], rng, warnings)
+        if out["a_hz"] > 0 and t_us[-1] - t_us[0] < 2e6 / out["a_hz"]:
+            warnings.append("the reads end within two recovery times: more reads and relax_delay")
+    else:
+        out["verdict"] = "pulse" if out["pulse_seen"] else "none"
 
+    # A parity that has switched stays switched; a level-1 population falls back. So the memory of the
+    # last read before the pulse in the last quarter of the record has to be that in the first read
+    # used, less the switches found since.
+    late = slice(-max(len(t) // 4, 1), None)
+    first = (labels["on"][:, n_pre - 1], labels["zero"][:, n_pre - 1])
+    seen, seen_err = memory_ratio(first, labels["on"][:, late], labels["zero"][:, late])
+    left = np.exp(-2 * lost)
+    expected = out["memory_across"] * left
+    spread = np.sqrt(
+        seen_err**2 + (left * out["memory_across_err"]) ** 2 + (2 * expected * lost_err) ** 2
+    )
+    out.update(memory_seen=seen, memory_seen_err=seen_err, memory_expected=float(expected))
+    if abs(seen - expected) > norm.isf(P_CHECK / 2) * spread:
+        what = (
+            "the reads fall back to the blob from before the pulse: level 1, not parity"
+            if seen > expected
+            else "the parity switches more often after the pulse than the excess found explains"
+        )
+        wrong.append(f"{what} (memory {seen:.2f} +/- {spread:.2f}, {expected:.2f} expected)")
+    if out["far_z"] > norm.isf(P_CHECK) or out["far_pulse_seen"]:
+        warnings.append("the far-detuned pulse switches the parity too: not selective in frequency")
+    if wrong:
+        out["verdict"], out["reason"] = "unclear", "; ".join(wrong)
+        out.update(dict.fromkeys(FITTED, nan))
+    out["warnings"] = "; ".join(warnings)
+    return out
+
+
+def _fit_the_excess(out, on, far, amplitude, a, wrong):
+    """The two forms of the recovery, fitted to both blobs together. Returns the extra switches
+    after the first read used and their error."""
     # the two forms are compared under one set of weights, that of the more general one
-    both = _fit(on, amplitude[best], rates[best], recombination=True, rounds=3)
-    single = _fit(on, amplitude[best], rates[best], recombination=False)
-    dof = len(on.p) - 2
+    both = _fit(on, amplitude, a, recombination=True, rounds=3)
+    single = _fit(on, amplitude, a, recombination=False)
     out["delta_chi2"] = single[2] - both[2]
     b_max = _highest_b(both, min(single[2], both[2]))
     recombines = out["delta_chi2"] > chi2.isf(2 * P_FALSE, 1)  # b >= 0: half a chi square
     x, cov, chi2_min = (both if recombines else single)[:3]
     a, height = np.exp(x[2]), np.exp(x[1])
+    b = float(np.exp(x[3])) if recombines else 0.0
+    t1 = out["first_used_us"]
+    back = _back_to_the_pulse(t1, a, b)
+    # d ln(amplitude at the end of the pulse) / d(p0, ln A, ln a, ln b)
+    slope = np.array([0, 1.0, 0, 0])[: len(x)]
+    for k in range(2, len(x)):
+        moved = np.array(x)
+        moved[k] += 1e-4
+        there = _back_to_the_pulse(t1, np.exp(moved[2]), np.exp(moved[3]) if recombines else 0.0)
+        slope[k] = np.log(there / back) / 1e-4 if np.isfinite(there / back) else np.nan
+    b_max *= _back_to_the_pulse(t1, a, b_max) if np.isfinite(b_max) else 1.0
     out.update(
         verdict="recombination" if recombines else "single" if b_max < a else "undecided",
         a_hz=float(a),
         a_err_hz=float(a * np.sqrt(cov[2, 2])),
-        amplitude_hz=float(height),
-        amplitude_err_hz=float(height * np.sqrt(cov[1, 1])),
-        b_hz=float(np.exp(both[0][3])) if recombines else 0.0,
+        first_hz=float(height),
+        first_err_hz=float(height * np.sqrt(cov[1, 1])),
+        amplitude_hz=float(height * back),
+        amplitude_err_hz=float(height * back * np.sqrt(slope @ np.nan_to_num(cov) @ slope)),
+        b_hz=b * back,
         b_max_hz=float(b_max),
-        fit_p=float(chi2.sf(chi2_min, dof - recombines)),
+        fit_p=float(chi2.sf(chi2_min, len(on.p) - 2 - recombines)),
+        fit_excess_hz=height * _interval(on.t, a, b) / (np.diff(on.t) * 1e-6),
     )
-    if out["fit_p"] < 1e-3:
-        warnings.append(f"neither form fits (p = {out['fit_p']:.1g})")
+    if out["fit_p"] < P_CHECK:
+        wrong.append(f"neither form of the recovery fits (p = {out['fit_p']:.1g})")
+    if not cov[2, 2] < 1:  # an error as large as the rate, or a fit at the edge of its range
+        wrong.append(
+            f"an excess is seen, but its recovery is not resolved: the best fit, {a:.2g} /s, has an "
+            "error at least as large"
+        )
 
     # the far-detuned pulse: same search at the rate just found
     far_a, far_err = (float(v[0]) for v in far.amplitude([a]))
     out["far_z"], out["far_ratio"] = far_a / far_err, far_a / height
-    if out["far_z"] > norm.isf(1e-3):
-        warnings.append(
-            "the far-detuned pulse raises the switching too: not selective in frequency"
-        )
+    lost = height * excess_integral(on.t[-1], a, b) * 1e-6
+    return lost, lost * min(np.sqrt(max(cov[1, 1] + cov[2, 2] - 2 * cov[1, 2], 0.0)), 1.0)
 
-    # A parity that has switched stays switched; a level-1 population falls back. The last read
-    # before the pulse against the last quarter of the record tells the two apart.
-    late = slice(n_pre + len(t) - max(len(t) // 4, 1), None)
-    p_late = {}
-    for arm in ("on", "zero"):
-        first = np.repeat(labels[arm][:, n_pre - 1 : n_pre].astype(float), len(t_us[late]), axis=1)
-        p, infl = persistence(first, labels[arm][:, late].astype(float))
-        p_late[arm] = p.mean(), np.sqrt(np.sum(infl.mean(1) ** 2))
-    seen = p_late["on"][0] / p_late["zero"][0]
-    seen_err = abs(seen) * np.hypot(*(e / p for p, e in p_late.values()))
-    b = out["b_hz"]
-    lost = height * (excess_integral(on.t[-1], a, b) - excess_integral(on.t[0], a, b)) * 1e-6
-    lost_err = lost * np.sqrt(max(cov[1, 1] + cov[2, 2] - 2 * cov[1, 2], 0.0))
-    out["memory_seen"], out["memory_seen_err"] = float(seen), float(seen_err)
-    out["memory_expected"] = float(np.exp(-2 * lost))
-    if seen - out["memory_expected"] > 3.1 * np.hypot(seen_err, 2 * lost_err * np.exp(-2 * lost)):
-        warnings.append(
-            "the reads fall back to the blob from before the pulse: level 1, not parity"
-        )
 
-    # out of each blob alone: a hidden state next to one blob delays the switches out of this blob
-    blobs = [
-        _fit(
-            _Pairs(used["on"], used["zero"], t[skip:], (side,)),
-            *(amplitude[best], rates[best]),
-            recombination=False,
-            rounds=3,
-        )
-        for side in (0, 1)
-    ]
-    ln_a, ln_err = np.array([(x[2], np.sqrt(cov[2, 2])) for x, cov, *_ in blobs]).T
+def _blob_by_blob(out, blobs, amplitude, a, rng, warnings):
+    """The excess out of each blob alone. A hidden state next to one blob delays the switches out of
+    it. A blob without an excess of its own has no recovery rate to compare."""
+    ln_a, ln_err = np.full(2, np.nan), np.full(2, np.nan)
+    for side, pairs in enumerate(blobs):
+        here, err = pairs.amplitude([a])
+        out["first_blob_hz"][side], out["first_blob_err_hz"][side] = here[0], err[0]
+        if here[0] / err[0] < pairs.threshold(np.array([a]), rng):
+            continue
+        x, cov, *_ = _fit(pairs, amplitude, a, recombination=False, rounds=3)
+        if cov[2, 2] < 1:
+            ln_a[side], ln_err[side] = x[2], np.sqrt(cov[2, 2])
+            out["first_blob_hz"][side] = np.exp(x[1])
+            out["first_blob_err_hz"][side] = np.exp(x[1]) * np.sqrt(cov[1, 1])
     out["a_blob_hz"], out["a_blob_err_hz"] = np.exp(ln_a), np.exp(ln_a) * ln_err
     if abs(ln_a[1] - ln_a[0]) > norm.isf(P_UNEQUAL / 2) * np.hypot(*ln_err):
         out["verdict"] = "unequal"
-        out.update(dict.fromkeys(("a_hz", "a_err_hz", "amplitude_hz", "amplitude_err_hz", "b_hz",
-                                  "b_max_hz"), nan))  # fmt: skip
+        out.update(dict.fromkeys(FITTED, np.nan))
         warnings.append(
             "the two blobs give different recoveries: a hidden state next to one of them; "
             "the rate out of the other blob is that of the parity"
         )
-
-    if t_us[-1] - t_us[0] < 2e6 / a:
-        warnings.append("the reads end within two recovery times: add reads")
-    out["warnings"] = "; ".join(warnings)
-    return out

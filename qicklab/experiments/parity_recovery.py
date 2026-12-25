@@ -11,7 +11,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 from qick import AveragerProgram
 
-from qicklab.analysis.parity_recovery import ARMS, analyze_parity_recovery, excess_integral
+from qicklab.analysis.parity_recovery import ARMS, analyze_parity_recovery
 from qicklab.core.acquisition import acquire_with_retry, raw_shot_buffers
 from qicklab.core.config import GAIN_MAX, check_gain
 from qicklab.core.experiment import ExperimentClass, h5_array, write_h5_provenance
@@ -21,6 +21,16 @@ from qicklab.core.readout import cover_readout_window
 _LOG = "[ParityRecovery]"
 PIN_WIDTH_US = 0.2
 MAX_PULSE_CYCLES = 2**16 - 1  # 16-bit length register of the generator
+
+
+def _number(r, name):
+    """Switches with their 95 % interval, or the limit when none are seen."""
+    lo, hi = (max(r[f"{name}_{end}"], 0.0) for end in ("lo", "hi"))
+    if not r[f"{name}_seen"]:
+        return f"at most {hi:.2g} (95 %)"
+    if not np.isfinite(hi):
+        return f"more than {lo:.2g} (95 %)"
+    return f"{r[f'{name}_switches']:.2g} [{lo:.2g}, {hi:.2g}]"
 
 
 class ParityRecoveryProgram(AveragerProgram):
@@ -181,21 +191,21 @@ class ParityRecovery(ExperimentClass):
         axs[0].errorbar(t, r["excess_hz"], yerr=r["excess_err_hz"], fmt="o", ms=3, label="pulse")
         axs[0].errorbar(t, r["far_excess_hz"], yerr=r["excess_err_hz"], fmt="s", ms=2, color="0.7",
                         label="far-detuned pulse", zorder=0)  # fmt: skip
-        if r["detected"] and r["verdict"] != "unequal":
-            edges = np.geomspace(max(t[0] / 2, 0.1), t[-1], 200)
-            u = np.diff(excess_integral(edges, r["a_hz"], r["b_hz"])) / np.diff(edges)
-            axs[0].plot(edges[1:], r["amplitude_hz"] * u, "k-", lw=1, label=r["verdict"])
+        if np.isfinite(r["a_hz"]):
+            axs[0].plot(t, r["fit_excess_hz"], "k-", lw=1, label=r["verdict"])
         axs[0].axhline(0, color="0.5", lw=0.8)
         axs[0].set_xscale("log")
         axs[0].set_xlabel("time after the pulse (us)")
-        axs[0].set_ylabel("excess switching rate (1/s)")
+        axs[0].set_ylabel("excess switching rate,\nmean of both directions (1/s)")
         axs[0].legend(fontsize=8)
-        axs[1].plot(r["t_us"], r["shift_sigma"], "o-", ms=3)
+        closer = (1 - r["distance_ratio"]) * r["separation_sigma"]
+        axs[1].plot(r["t_us"][:-1], r["shift_sigma"], "o-", ms=3, label="common shift")
+        axs[1].plot(r["t_us"][:-1], closer, "s-", ms=3, label="loss of distance")
         axs[1].set_xlabel("time after the pulse (us)")
-        axs[1].set_ylabel("common shift of the blobs (sigma)")
+        axs[1].set_ylabel("change of the blobs (sigma)")
         if r["n_skipped"]:
             axs[1].axvspan(0, r["t_us"][r["n_skipped"]], color="0.9", label="reads left out")
-            axs[1].legend(fontsize=8)
+        axs[1].legend(fontsize=8)
         fig.suptitle(f"{self.titlename}: parity switching after a pulse")
         fig.tight_layout()
         fig.savefig(self.iname)
@@ -208,34 +218,50 @@ class ParityRecovery(ExperimentClass):
         if not r["ok"]:
             print(f"{_LOG} no result: {r['reason']}")
             return
+        blob = [f"the blob at ({i:.3g}, {q:.3g})" for i, q in zip(r["blobs_i"], r["blobs_q"])]
+        rate, err = r["background_blob_hz"], r["background_blob_err_hz"]
         print(
-            f"{_LOG} separation {r['separation_sigma']:.1f} sigma, steady rate "
-            f"{r['background_hz']:.0f} +/- {r['background_err_hz']:.0f} /s (flips caused by the "
-            f"reads included), {r['n_skipped']} reads left out after the pulse"
+            f"{_LOG} separation {r['separation_sigma']:.1f} sigma. Steady switching, flips caused "
+            f"by the reads included: {rate[0]:.0f} +/- {err[0]:.0f} /s out of {blob[0]}, "
+            f"{rate[1]:.0f} +/- {err[1]:.0f} /s out of {blob[1]}\n"
+            f"  Every other rate or number of switches is the mean of the two directions (steady: "
+            f"{r['background_hz']:.0f} +/- {r['background_err_hz']:.0f} /s)"
+        )
+        if r["n_skipped"]:
+            print(f"  {r['n_skipped']} reads left out after the pulse, changed: {r['disturbed']}")
+        until = f"the first read used, {r['first_used_us']:.1f} us after the pulse"
+        far = _number(r, "far_pulse")
+        print(
+            f"  up to {until}: {_number(r, 'pulse')} extra switches per pulse; far-detuned: {far}"
         )
         if not r["detected"]:
             print(
-                f"  no excess switching (best {r['z_max']:.1f} sigma, {r['z_threshold']:.1f} "
-                f"needed): at most {r['limit_switches']:.2g} extra switches per pulse (95 %)"
+                f"  from then on: no excess (best {r['z_max']:.1f} sigma, {r['z_threshold']:.1f} "
+                f"needed), at most {r['limit_switches']:.2g} extra switches per pulse (95 %)"
             )
+        if r["verdict"] == "unclear":
+            print(f"  UNCLEAR, no recovery rate given: {r['reason']}")
         elif r["verdict"] == "unequal":
             for k in (0, 1):
                 print(
-                    f"  recovery rate out of the blob at ({r['blobs_i'][k]:.3g}, "
-                    f"{r['blobs_q'][k]:.3g}): {r['a_blob_hz'][k]:.3g} +/- "
+                    f"  recovery rate out of {blob[k]}: {r['a_blob_hz'][k]:.3g} +/- "
                     f"{r['a_blob_err_hz'][k]:.2g} /s"
                 )
-        else:
+        elif r["detected"]:
             form = {
                 "single": "single exponential (recombination weaker than trapping)",
                 "recombination": f"recombination seen, r x(0) = {r['b_hz']:.3g} /s",
                 "undecided": "single exponential assumed; recombination is not excluded",
             }[r["verdict"]]
+            side, side_err = r["first_blob_hz"], r["first_blob_err_hz"]
             print(
-                f"  recovery rate a = {r['a_hz']:.3g} +/- {r['a_err_hz']:.2g} /s, excess at the end "
-                f"of the pulse {r['amplitude_hz']:.3g} +/- {r['amplitude_err_hz']:.2g} /s; {form}, "
-                f"r x(0) < {r['b_max_hz']:.2g} /s (95 %); far-detuned pulse: "
-                f"{r['far_ratio']:.2f} of it ({r['far_z']:.1f} sigma)"
+                f"  from then on: recovery rate a = {r['a_hz']:.3g} +/- {r['a_err_hz']:.2g} /s; "
+                f"excess at the first read used {r['first_hz']:.3g} +/- {r['first_err_hz']:.2g} /s "
+                f"({side[0]:.2g} +/- {side_err[0]:.1g} out of the first blob, {side[1]:.2g} +/- "
+                f"{side_err[1]:.1g} out of the second), extrapolated to the end of the pulse "
+                f"{r['amplitude_hz']:.3g} +/- {r['amplitude_err_hz']:.2g} /s\n"
+                f"  {form}, r x(0) < {r['b_max_hz']:.2g} /s (95 %); far-detuned pulse: "
+                f"{r['far_ratio']:.2f} of the excess ({r['far_z']:.1f} sigma)"
             )
         if r["warnings"]:
             print(f"  WARNING: {r['warnings']}")

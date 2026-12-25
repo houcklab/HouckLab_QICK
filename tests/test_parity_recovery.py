@@ -10,8 +10,9 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from scipy.stats import norm
 
-from qicklab.analysis.parity_recovery import ARMS, analyze_parity_recovery
+from qicklab.analysis.parity_recovery import ARMS, _Pairs, analyze_parity_recovery
 from qicklab.core import fakes
 from qicklab.core.limits import FirmwareLimitError, check_program
 from qicklab.experiments.parity_recovery import (
@@ -227,7 +228,84 @@ def test_disturbed_reads_are_left_out(tmp_path):
 
 def test_a_level_1_population_is_not_taken_for_switching(tmp_path):
     d, _ = measure(tmp_path, Detector(amplitude_hz=0.0, level1=0.3, t1_us=60.0), seed=5)
-    assert "level 1" in d["warnings"]
+    assert d["verdict"] == "unclear" and "level 1" in d["reason"] and np.isnan(d["a_hz"])
+
+
+def telegraph(seed, shots=2000, n_reads=80, steady=(200.0, 200.0), excess=(0.0, 0.0), a_hz=1e4,
+              at_once=0.0, contrast=0.0):  # fmt: skip
+    """Reads of a parity with rates of its own for each direction (0 to 1, 1 to 0), straight to the
+    analysis. at_once: switches during the pulse; contrast: loss of blob distance right after it,
+    which decays in 50 us; both in the resonant arm only."""
+    rng, steady, excess = np.random.default_rng(seed), np.array(steady), np.array(excess)
+    t = np.append(np.arange(-3, 0) * 5.0 - 20, 0.5 + np.arange(n_reads) * 5.0) + 2.3
+    left = np.where(t > 0, np.exp(-a_hz * 1e-6 * t), 1.0)
+    out = {}
+    for arm in ARMS:
+        on = arm == "on"
+        parity = rng.random(shots) < steady[0] / steady.sum()
+        z = rng.normal(size=(shots, t.size)) + 1j * rng.normal(size=(shots, t.size))
+        for k in range(t.size):
+            if k:
+                turns = steady * (t[k] - t[k - 1]) * 1e-6
+                turns = turns + on * (excess * (left[k - 1] - left[k]) / a_hz + at_once * (k == 3))
+                flip = (turns / turns.sum())[parity.astype(int)] * -np.expm1(-turns.sum())
+                parity = parity ^ (rng.random(shots) < flip)
+            loss = contrast * np.exp(-t[k] / 50) if on and t[k] > 0 else 0.0
+            z[:, k] += 5.0 * (1 - loss) * (parity - 0.5)
+        out[arm] = z
+    return out, t
+
+
+def test_switches_during_the_pulse_are_counted(capsys):
+    """One switch per pulse before the first read, none later: not "at most 0.06 per pulse"."""
+    r = analyze_parity_recovery(*telegraph(1, at_once=1.0), 3)
+    assert r["verdict"] == "pulse" and not r["detected"] and not r["far_pulse_seen"]
+    assert r["pulse_lo"] < 1.0 < r["pulse_hi"] and r["pulse_hi"] - r["pulse_lo"] < 0.5
+    assert r["limit_switches"] < 0.5
+    ParityRecovery._report(r)
+    text = capsys.readouterr().out
+    assert "up to the first read used" in text and "from then on: no excess" in text
+    quiet = analyze_parity_recovery(*telegraph(2), 3)
+    assert quiet["verdict"] == "none" and quiet["pulse_hi"] < 0.05
+
+
+def test_blobs_that_come_closer_are_no_switching():
+    r = analyze_parity_recovery(*telegraph(3, contrast=0.2), 3)
+    assert r["verdict"] == "none" and r["disturbed"] == "distance" and 10 < r["n_skipped"] < 50
+    r = analyze_parity_recovery(
+        *telegraph(4, shots=4000, excess=(2500.0, 2500.0), a_hz=5e3, contrast=0.2), 3
+    )
+    assert r["n_skipped"] > 10 and r["verdict"] in ("single", "undecided")
+    assert abs(r["a_hz"] - 5e3) < 3.5 * r["a_err_hz"]
+
+
+def test_an_excess_in_one_direction_is_not_two_recoveries():
+    r = analyze_parity_recovery(*telegraph(5, shots=3000, excess=(2e4, 0.0)), 3)
+    assert r["verdict"] in ("single", "undecided") and abs(r["a_hz"] - 1e4) < 3.5 * r["a_err_hz"]
+    assert np.isfinite(r["a_blob_hz"]).sum() == 1 and np.nanmin(r["a_blob_err_hz"]) > 100
+    assert np.sort(r["first_blob_hz"]) == pytest.approx([0, 2e4], abs=5e3)
+
+
+def test_a_recovery_that_the_reads_do_not_resolve_has_no_rate():
+    r = analyze_parity_recovery(*telegraph(6, excess=(600.0, 600.0), a_hz=100.0), 3)
+    assert r["detected"] and r["verdict"] == "unclear" and "not resolved" in r["reason"]
+    assert np.isnan([r["a_hz"], r["a_err_hz"], r["amplitude_hz"]]).all()
+
+
+def test_the_errors_hold_when_the_two_directions_differ():
+    """50 and 2000 per second: the rare blob holds few reads. With one variance for both blobs, 5 %
+    of the runs without an effect of the pulse showed an excess."""
+    pulls = []
+    for seed in range(60):
+        iq, t = telegraph(100 + seed, shots=1000, n_reads=30, steady=(50.0, 2000.0))
+        labels = {arm: (iq[arm].real > 0).astype(np.int8)[:, 2:] for arm in ("on", "zero")}
+        amplitude, err = _Pairs(labels["on"], labels["zero"], t[3:]).amplitude([3e4])
+        pulls.append(amplitude[0] / err[0])
+    assert np.std(pulls) == pytest.approx(1.0, abs=0.3)
+    r = analyze_parity_recovery(*telegraph(7, steady=(50.0, 2000.0)), 3)
+    assert r["misread"] == pytest.approx(norm.sf(2.5), rel=0.3)  # also with 2 % of the reads in 1
+    for k, truth in zip(np.argsort(r["blobs_i"]), (50, 2000)):
+        assert abs(r["background_blob_hz"][k] - truth) < 4 * r["background_blob_err_hz"][k]
 
 
 def test_one_blob_is_no_result():

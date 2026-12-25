@@ -60,7 +60,8 @@ PLAN = [R.hidden_share(read_lengths=(15.0,), rounds=20, relax_delay=15.0)]   # o
 1. Park the charge bias where the two parities are far apart. The step does not touch the bias.
 2. Keep the time from read to read (`read length + relax_delay`) well below the dwell times, and
    above about five resonator decay times, or a read still sees the one before.
-3. Look at `warnings` first, then at the verdict, then at fH.
+3. Look at the verdict first. `unclear` means that the model does not describe the reads: `reason` says
+   where, and no fH is given.
 
 ## Wiring and instruments
 
@@ -76,31 +77,41 @@ start with (read length, gain).
 |---|---|
 | `shots_i`, `shots_q` | raw I/Q of every read, (length, gain, round, shot), float32 |
 | `window_us`, `period_us`, `t_s` | realized ADC window, time from read to read, start time of each block |
-| `verdict` | `hidden`, `none`, `level`, `failed` (with `reason`: one blob, or no maximum of the likelihood, which asks for a longer read or record) |
-| `fh`, `fh_lo`, `fh_hi` | share and its 95 % interval from the likelihood profile |
+| `verdict`, `reason` | see the table below |
+| `fh`, `fh_lo`, `fh_hi` | verdict `hidden`: share and its 95 % interval from the likelihood profile |
 | `fh_limit` | verdict `none`: 95 % upper limits on fH for an H that lies 0.25, 0.5 and 1 sigma from its blob |
-| `exchange_hz`, `dwell_us`, `rate_ab_hz`, `rate_ba_hz` | rates and dwell time, with `_err` |
-| `separation_sigma`, `hidden_shift_sigma` | distance A to B and A to H in units of the noise |
+| `rate_ab_hz`, `rate_ba_hz` (+ `_err`) | parity switches per second spent in A (into B and H together) and per second out of B. Two directional rates, no mean is taken |
+| `exchange_hz`, `dwell_us` (+ `_err`) | rate from visible B to H; dwell time in H |
+| `separation_sigma`, `hidden_shift_sigma` | distance A to B in units of the mean noise of the two, A to H in units of the noise of A |
+| `width_ratio` | width of blob B relative to A; H is as wide as A |
 | `blobs_i`, `blobs_q` | positions of A, B, H in the units of the data |
 | `lr`, `exit_lr`, `exit_ratio` | likelihood ratios of the tests below; rate H to A over rate B to A |
-| `burst_cost` | switches needed per burst relative to a read that sees every switch, for bursts of 55, 142, 700 and 4000 us |
-| `check_shape_*`, `check_memory_*`, `check_drift_*`, `warnings` | checks of the model |
+| `burst_cost` | verdicts `hidden` and `none`: switches needed per burst relative to a read that sees every switch, for bursts of 55, 142, 700 and 4000 us |
+| `check_shape_*`, `check_memory_*`, `check_drift_*` | checks of the model: probability `_p` and size of the misfit `_size` |
 
 "A" is the blob with the hidden state next to it. When there is none, A and B are in no order.
+
+| Verdict | Meaning | Numbers given |
+|---|---|---|
+| `hidden` | a third state next to A that loses its parity at the rate of B; all checks pass | fH with its interval, all rates, burst cost |
+| `none` | no third state needed; all checks pass | limits on fH, the two switching rates, burst cost |
+| `level` | a third state that goes back to A faster or more slowly than the parity switches: an excited level | its dwell time and `exit_ratio`, no fH |
+| `unclear` | a check fails, or the reads do not fix the third state, or it lives shorter than one read | `reason`, `lr`, and the switching rates of the fit without a third state |
+| `failed` | no fit: one blob, or switching rates that the record does not fix | `reason` |
 
 ## Analysis
 
 A hidden Markov model in continuous time with the states A, B, H and Gaussian noise in the I/Q plane,
-fitted by maximum likelihood to every read (not to thresholded blobs). The rates out of A are
-g_AB (1 - fH) to B and g_AB fH to H. B and H lose the parity at the same rate g_BA, and exchange at
-k_BH and k_HB. The dwell time in H is 1 / (k_HB + g_BA).
+fitted by maximum likelihood to every read (not to thresholded blobs). Blob B may be wider or narrower
+than A. The rates out of A are g_AB (1 - fH) to B and g_AB fH to H. B and H lose the parity at the
+same rate g_BA, and exchange at k_BH and k_HB. The dwell time in H is 1 / (k_HB + g_BA).
 
 - A read during which the state changes is spread over the line between the two blobs.
 - The I/Q plane is cut into cells of 0.3 sigma and the record into pieces of 250 reads that are
   filtered side by side. One setting of 1e6 reads takes about 1 min on one core.
 - fH has a likelihood-profile interval, the rates have errors from the curvature.
 
-**Three states or two.** The hidden state must raise 2 ln L by more than 15 (`LR_HIDDEN`), see
+**Three states or two.** The hidden state must raise 2 ln L by more than 25 (`LR_HIDDEN`), see
 [below](#false-alarms). Otherwise the verdict is `none` and the step gives upper limits on fH. A
 limit always assumes a displacement of H from its blob and a dwell time (10 read periods): an H that
 lies exactly on blob A and lives long is, for a short record, the same as a slower switching rate,
@@ -111,31 +122,39 @@ limit to quote.
 
 | Cause | How it differs | What the step does |
 |---|---|---|
-| Excited level next to blob A (T1 process) | goes back to A in about T1 without a parity switch; lies at the position of the excited level, often off the line A to B | frees the rate H to A. If it comes out more than 3 times faster than the parity switching (chi square above 10.8), the verdict is `level` and no fH is given |
-| Blobs that move (charge drift, phase drift) | mean position differs from block to block, with no fixed dwell time | `check_drift` |
-| A fourth state, a wrong noise shape | counts per cell differ from the model | `check_shape` |
-| A further time scale (two switching rates, resonator memory) | the residuals of consecutive reads are correlated | `check_memory` |
+| Excited level next to blob A (T1 process) | goes back to A in about T1 without a parity switch; lies at the position of the excited level, often off the line A to B | frees the rate H to A. If 2 ln L rises by more than 10.8 (0.1 % by chance), the verdict is `level`, however close the two rates are |
+| Blobs that move together or apart (charge drift, phase drift, slow noise) | mean position or distance differs from block to block, or from read to read, with no fixed dwell time | `check_drift`, `check_memory` |
+| A fourth state, noise with tails | counts per cell differ from the model; single odd reads | `check_shape`; a third state that lives shorter than one read is not accepted |
+| Blobs of unequal width | the wider blob looks like two | the width of B is fitted |
+| A further time scale (two switching rates, resonator memory) | the deviations of consecutive reads are correlated | `check_memory` |
 
-A check with p below 0.001 appears in `warnings` with the size of the misfit. In a record of 1e7 reads
-a check can fail on a misfit too small to matter: compare its size with the displacement of H.
+A check with p below 0.001 makes the verdict `unclear`, whatever the size of the misfit: simulated slow
+noise of 0.1 sigma, which correlates the reads by only 1 %, fits a hidden state with an fH of 0.33 where
+there is none. `reason` gives the size: the share of misplaced reads, the correlation between reads, or
+the rms motion of a blob in sigma. When it is a drift, analyze shorter pieces of the record, or take
+fewer `shots` per block.
 
-**Burst cost.** A burst adds n switches, spread evenly over a known interval. The cost is the n at
-which one sensor adds 0.5 nat of evidence on average, divided by the n that a reader needs who sees
-every switch. For the reference chain of the table (fH 0.757, exchange 345 per second, 15 us read
-every 71 us) the simulation gives 5.0, 4.1, 3.1, 2.4 for the four burst lengths; for fH 0.3 it gives
-2.8, 2.3, 1.8, 1.6; without a hidden state 1.7, 1.4, 1.1, 1.1. The detector study quotes 8, 5, 3.8, 2
-and "a factor 2". Its definition may differ, so compare settings with each other rather than with the
-study. The cost depends on the evidence asked of one sensor: at 1 nat a single sensor with fH 0.757
-does not reach it for the 55 us burst at any n.
+**Burst cost.** A burst adds n switches on average, spread evenly over a known interval, on top of the
+m steady ones. The evidence is the mean log-likelihood ratio, burst against steady switching. A reader
+who sees every switch collects (m + n) ln(1 + n / m) - n. The cost is the n at which the simulated
+reads give 0.5 nat per sensor, divided by the n at which that reader has them. For the reference
+chain of the table (fH 0.757, exchange 345 per second, 15 us read every 71 us) the simulation gives
+5.4, 4.1, 3.2, 2.4 for the four burst lengths; for fH 0.3 it gives 2.8, 2.4, 1.7, 1.5; without a hidden
+state 1.6, 1.4, 1.1, 1.1. A second, independent simulation and filter agrees within 6 % (5.4 and 3.2 for
+55 and 700 us; 1.7 and 1.1 without a hidden state). The detector study quotes 8, 5, 3.8, 2 and "a
+factor 2". Its definition may differ, so compare settings with each other rather than with the study.
+The cost depends on the evidence asked of one sensor: at 1 nat a single sensor with fH 0.757 does not
+reach it for the 55 us burst at any n.
 
 ### False alarms
 
 Without a hidden state its position, its dwell time and its exchange rate have no meaning, so the usual
 chi-square table does not apply to the likelihood ratio. The threshold is set on 280 simulated records
 without a hidden state (200 000 reads each, switching rates of 20 to 3700 per second, blobs 1.7 to 7
-sigma apart). The largest values were 14.4 and 14.1, none passed 15; the fall of the distribution between
-10 and 15 puts the false-alarm rate near 0.3 % per setting. A hidden state of the size in the table
-below gives values of several thousand per minute of reads.
+sigma apart, one of them 0.75 to 1.35 times as wide as the other). The largest values were 18.1 and
+14.6, and 24 lay above 10. The fall of the distribution above 10 puts the false-alarm rate at 25 far
+below 0.1 % per setting (extrapolated). A hidden state of the size in the table below gives values of
+several thousand per minute of reads.
 
 ## Precision and run time (simulated)
 
@@ -147,17 +166,29 @@ round numbers around the published 15 us record.
 | Case | fH | Exchange rate | Dwell time |
 |---|---|---|---|
 | reference | 0.010 | 1.8 % | 1.2 % |
-| H only 0.35 sigma from A | 0.016 | 2.2 % | 1.8 % |
+| H only 0.35 sigma from A | 0.017 | 2.1 % | 1.8 % |
 | H 1.1 sigma from A | 0.007 | 1.6 % | 1.0 % |
-| fH = 0.3 | 0.011 | 1.6 % | 1.3 % |
+| fH = 0.3 | 0.011 | 1.6 % | 1.2 % |
 | fH = 0.05 | 0.007 | 1.5 % | 1.2 % |
 | blobs 3 sigma apart, H 0.38 sigma from A | 0.015 | 2.1 % | 1.7 % |
-| one read every 30 us | 0.008 | 1.5 % | 1.0 % |
-| dwell time 0.1 ms | 0.034 | 1.5 % | 1.6 % |
+| one read every 30 us | 0.008 | 1.6 % | 1.0 % |
+| dwell time 0.1 ms | 0.035 | 1.6 % | 1.8 % |
 
-Over 60 simulated records of 14 s and 57 s the deviations of fH from the truth had a standard
-deviation of 1.05 quoted errors. Without a hidden state, 14 s of reads give 95 % limits on fH of
-about 0.04, 0.02 and 0.004 for an H at 0.25, 0.5 and 1 sigma.
+In 60 simulated records of 14 s with fH between 0.1 and 0.9, dwell times of 0.1 to 3 ms and H at 0.35
+to 1.2 sigma, the deviations of fH from the truth had a standard deviation of 0.9 quoted errors, and
+none was taken for a level (largest 2 ln L 6.4, 10.8 needed). Without a hidden state, 14 s of reads
+give 95 % limits on fH of about 0.13, 0.04 and 0.006 for an H at 0.25, 0.5 and 1 sigma (median of 12
+records).
+
+Records without a hidden state that can pass for one, 33 s of reads each:
+
+| Record | Verdict |
+|---|---|
+| level at 1.4 sigma from A, T1 150 to 250 us, parity 1500 to 3000 per second (H leaves 2.1 to 2.7 times faster than the parity switches) | `level`, 4 of 4 |
+| slow noise of 0.1 or 0.2 sigma that lasts 20 to 2000 reads | `unclear` (memory), 3 of 3 |
+| blob distance that changes by 2 or 10 % from block to block | `unclear` (drift), 2 of 2 |
+| blob B 1.1, 1.35 or 0.83 times as wide as A | `none`, 3 of 3 |
+| 0.2 or 1 % of the reads with noise three times wider | `unclear`, 7 of 7 |
 
 The default series (4 lengths, 10 rounds of 50 000 reads) takes 2.2 min of reads and 1.5 to 2 min of
 analysis (about 20 s for the 500 000 reads of one setting on one core).
@@ -177,4 +208,5 @@ analysis (about 20 s for the 500 000 reads of one setting on one core).
   [modified_ramsey](modified_ramsey.md)) tells the parity.
 - How H moves with the read power and length, and whether the read itself drives the exchange: an
   exchange rate that grows with the gain at constant read length says so.
-- The noise of the real chain: the model takes one Gaussian width for all states.
+- The noise of the real chain: the model takes Gaussian noise, of one width for A and H and another
+  for B.

@@ -12,7 +12,13 @@ import time
 import matplotlib.pyplot as plt
 import numpy as np
 
-from qicklab.analysis.hidden_parity import BURSTS_US, LIMIT_SHIFTS, analyze_hidden_share
+from qicklab.analysis.hidden_parity import (
+    BURSTS_US,
+    LIMIT_DWELL,
+    LIMIT_SHIFTS,
+    LR_HIDDEN,
+    analyze_hidden_share,
+)
 from qicklab.core.acquisition import acquire_with_retry
 from qicklab.core.experiment import ExperimentClass, h5_array, write_h5_provenance
 from qicklab.core.limits import check_program
@@ -103,25 +109,36 @@ class HiddenShare(ExperimentClass):
 
     @staticmethod
     def _report(length, gain, r):
-        head = f"  {length:6.2f} us, gain {gain}: "
+        head, indent = f"  {length:6.2f} us, gain {gain}: ", " " * 12
         if r["verdict"] == "failed":
             print(head + f"no result: {r['reason']}")
             return
-        cost = ", ".join(f"{c:.2g} at {t:g} us" for c, t in zip(r["burst_cost"], BURSTS_US))
+        times = r["exit_ratio"]
+        how = f"{times:.2g} times faster" if times > 1 else f"{1 / times:.2g} times more slowly"
+        limits = zip(r["fh_limit"], LIMIT_SHIFTS)
         text = {
-            "hidden": f"fH {r['fh']:.3f} [{r['fh_lo']:.3f}, {r['fh_hi']:.3f}], visible B to hidden "
-            f"{r['exchange_hz']:.0f} +/- {r['exchange_err_hz']:.0f} /s, dwell in H "
-            f"{r['dwell_us']:.0f} +/- {r['dwell_err_us']:.0f} us",
-            "none": "no hidden state; 95 % limits on fH "
-            + ", ".join(f"{f:.2g} at {s:g} sigma" for f, s in zip(r["fh_limit"], LIMIT_SHIFTS)),
-            "level": f"a third state that leaves to A {r['exit_ratio']:.0f} times faster than the "
-            f"parity switches (dwell {r['dwell_us']:.0f} us): an excited level, no fH given",
+            "hidden": f"HIDDEN state: a share fH {r['fh']:.3f} [{r['fh_lo']:.3f}, {r['fh_hi']:.3f}] "
+            f"of the switches out of A; visible B to hidden {r['exchange_hz']:.0f} +/- "
+            f"{r['exchange_err_hz']:.0f} /s, dwell in H {r['dwell_us']:.0f} +/- "
+            f"{r['dwell_err_us']:.0f} us",
+            "none": f"no hidden state seen; 95 % limits on fH for an H that lives {LIMIT_DWELL:g} "
+            "read periods: "
+            + ", ".join(f"{f:.2g} at {x:g} sigma from its blob" for f, x in limits),
+            "level": f"a third state that leaves to A {how} than the parity switches (2 ln L "
+            f"+{r['exit_lr']:.0f}), dwell {r['dwell_us']:.0f} us: a LEVEL, not a hidden parity. No fH",
+            "unclear": f"UNCLEAR, no fH: {r['reason']}. A third state gains {r['lr']:.0f} in 2 ln L "
+            f"({LR_HIDDEN:g} needed). Below: the fit without one",
         }[r["verdict"]]
-        print(head + f"separation {r['separation_sigma']:.1f} sigma, {text}")
+        print(head + text)
+        print(
+            f"{indent}separation {r['separation_sigma']:.1f} sigma, blob B {r['width_ratio']:.2f} "
+            f"times as wide as A; parity switches {r['rate_ab_hz']:.0f} +/- "
+            f"{r['rate_ab_err_hz']:.0f} /s out of A, {r['rate_ba_hz']:.0f} +/- "
+            f"{r['rate_ba_err_hz']:.0f} /s out of B"
+        )
         if np.isfinite(r["burst_cost"]).any():
-            print(f"{'':12}switches needed per burst, relative to an ideal read: {cost}")
-        if r["warnings"]:
-            print(f"{'':12}WARNING: {r['warnings']}")
+            cost = ", ".join(f"{c:.2g} at {t:g} us" for c, t in zip(r["burst_cost"], BURSTS_US))
+            print(f"{indent}switches needed per burst, relative to an ideal read: {cost}")
 
     def _plot(self, d, plot_disp, fig_num):
         while plt.fignum_exists(num=fig_num):

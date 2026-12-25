@@ -10,8 +10,10 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from scipy.signal import lfilter
 
 from qicklab.analysis import hidden_parity as hp
+from qicklab.experiments.hidden_share import HiddenShare
 from qicklab.hardware.board import BaseConfig
 from qicklab.runs.parity_studies import run_hidden_share
 from tests.sim.device import SimSoc
@@ -26,11 +28,12 @@ def generator(g_ab, fh, g_ba, k_bh, k_hb, g_ha=None):
 
 
 class Chain:
-    """States with their own I/Q position; the noise falls as 1 / sqrt(read length)."""
+    """States with their own I/Q position; the noise falls as 1 / sqrt(read length). `spoil`
+    changes the reads: (z, state at the start of each read, rng) -> z."""
 
-    def __init__(self, q, blobs, noise_1us, drift=0.0, start=0):
-        self.q, self.blobs, self.noise_1us, self.drift = q, np.asarray(blobs), noise_1us, drift
-        self.state, self.n_calls = start, 0
+    def __init__(self, q, blobs, noise_1us, spoil=None):
+        self.q, self.blobs, self.noise_1us, self.spoil = q, np.asarray(blobs), noise_1us, spoil
+        self.state = 0
 
     def _path(self, t_end, rng):
         """(jump times, states) from 0 to t_end seconds, dwell by dwell."""
@@ -59,10 +62,10 @@ class Chain:
 
         z = (integral(begin + read.length_us) - integral(begin)) / read.length_us
         sigma = self.noise_1us / np.sqrt(read.length_us)
-        self.n_calls += 1
-        wander = self.drift * np.sin(self.n_calls)
-        noise = sigma * (rng.normal(size=block.n) + 1j * rng.normal(size=block.n))
-        return (z + noise + wander)[:, None]
+        z = z + sigma * (rng.normal(size=block.n) + 1j * rng.normal(size=block.n))
+        if self.spoil:
+            z = self.spoil(z, states[np.searchsorted(times, begin, side="right") - 1], rng)
+        return z[:, None]
 
 
 def measure(tmp_path, device, seed=1, **params):
@@ -86,6 +89,23 @@ TURN = 0.02 * np.exp(0.6j) / np.sqrt(15.0)
 BLOBS = np.array([0, 4.5, 0.4 + 0.45j]) * TURN + 0.01
 
 
+def reads(q, blobs=BLOBS, spoil=None, seed=1, blocks=8, n=15_000):
+    """(I, Q) of `blocks` blocks of the chain, read for 15 us every 71 us."""
+    chain, rng = Chain(q, blobs, 0.02, spoil), np.random.default_rng(seed)
+    read = SimpleNamespace(t_us=0.3, length_us=15.0)
+    tone = SimpleNamespace(t_us=0.0, end_us=15.3, gain=1500)
+    block = SimpleNamespace(n=n, period_us=71.0, readouts=[read], pulses=[tone])
+    z = np.array([chain.shots(block, rng)[:, 0] for _ in range(blocks)])
+    return z.real, z.imag
+
+
+def fitted(*args, **kwargs):
+    return hp.analyze_hidden_share(*reads(*args, **kwargs), 15.0, 71.0)
+
+
+NO_HIDDEN = generator(**CHAIN | dict(fh=1e-9, k_bh=1e-6))
+
+
 @pytest.fixture(scope="module")
 def hidden(tmp_path_factory):
     folder = tmp_path_factory.mktemp("h")
@@ -95,7 +115,9 @@ def hidden(tmp_path_factory):
 def test_the_hidden_state_comes_back(hidden):
     d, _ = hidden
     r = {key: value[0, 0] for key, value in d.items() if np.ndim(value) >= 2}
-    assert r["verdict"] == "hidden" and r["lr"] > 10 * hp.LR_HIDDEN and r["warnings"] == ""
+    assert r["verdict"] == "hidden" and r["lr"] > 10 * hp.LR_HIDDEN and r["reason"] == ""
+    assert abs(r["rate_ab_hz"] - 230) < 3.5 * r["rate_ab_err_hz"]
+    assert abs(r["rate_ba_hz"] - 230) < 3.5 * r["rate_ba_err_hz"]
     half = 0.5 * (r["fh_hi"] - r["fh_lo"]) / 1.96
     assert abs(r["fh"] - 0.757) < 3.5 * half and half < 0.05
     assert abs(r["exchange_hz"] - 345) < 3.5 * r["exchange_err_hz"]
@@ -131,10 +153,9 @@ def test_settings_are_interleaved(tmp_path, monkeypatch):
 
 
 def test_no_hidden_state_gives_a_limit(tmp_path):
-    chain = generator(**CHAIN | dict(fh=1e-9, k_bh=1e-6))
-    d, _ = measure(tmp_path, Chain(chain, BLOBS, 0.02), seed=5, shots=20_000)
+    d, _ = measure(tmp_path, Chain(NO_HIDDEN, BLOBS, 0.02), seed=5, shots=20_000)
     assert d["verdict"][0, 0] == "none" and d["lr"][0, 0] < hp.LR_HIDDEN
-    assert np.isnan(d["fh"][0, 0]) and d["warnings"][0, 0] == ""
+    assert np.isnan(d["fh"][0, 0]) and d["reason"][0, 0] == ""
     limits = d["fh_limit"][0, 0]
     assert limits[0] > limits[1] > limits[2] > 0 and limits[2] < 0.1
 
@@ -148,17 +169,57 @@ def test_an_excited_level_is_not_a_hidden_parity(tmp_path):
     assert d["dwell_us"][0, 0] == pytest.approx(150, rel=0.25)
 
 
-def test_moving_blobs_are_flagged():
-    chain = Chain(generator(**CHAIN | dict(fh=1e-9, k_bh=1e-6)), BLOBS, 0.02)
-    rng = np.random.default_rng(1)
-    read = SimpleNamespace(t_us=0.3, length_us=15.0)
-    tone = SimpleNamespace(t_us=0.0, end_us=15.3, gain=1500)
-    block = SimpleNamespace(n=5000, period_us=71.0, readouts=[read], pulses=[tone])
-    z = np.array([chain.shots(block, rng)[:, 0] + 0.1 * abs(TURN) * np.sin(k) for k in range(20)])
-    rec = hp.Record(z.real, z.imag, 15.0, 71.0)
+def test_a_level_near_the_parity_rate_is_not_a_hidden_parity():
+    """T1 150 us next to 3000 parity switches per second: H would leave only 2.2 times faster."""
+    q = np.array([[0, 3000.0, 700.0], [3000.0, 0, 0], [1 / 150e-6, 3000.0, 0]])
+    r = fitted(q - np.diag(q.sum(1)), [BLOBS[0], BLOBS[1], (1.0 + 1.0j) * TURN + 0.01])
+    assert r["verdict"] == "level" and 1.5 < r["exit_ratio"] < 3.0 and np.isnan(r["fh"])
+    assert abs(r["rate_ab_hz"] - 3000) < 3.5 * r["rate_ab_err_hz"]
+
+
+def test_blobs_of_unequal_width_are_no_hidden_state():
+    def wider(z, state, rng):
+        extra = np.sqrt(1.35**2 - 1) * abs(TURN) * (state == 1)
+        return z + extra * (rng.normal(size=z.size) + 1j * rng.normal(size=z.size))
+
+    r = fitted(NO_HIDDEN, spoil=wider)
+    assert r["verdict"] == "none" and r["reason"] == ""
+    ratio = r["width_ratio"]
+    assert max(ratio, 1 / ratio) == pytest.approx(1.35, rel=0.03)
+
+
+def slow_noise(z, state, rng):
+    """0.2 sigma that lasts for 20 reads."""
+    a = np.exp(-1 / 20)
+    slow = lfilter([1], [1, -a], rng.normal(size=(2, z.size)) * np.sqrt(1 - a * a))
+    return z + 0.2 * abs(TURN) * (slow[0] + 1j * slow[1])
+
+
+def moving_apart(z, state, rng):
+    """The distance changes by up to 10 % from block to block."""
+    return z + 0.225 * TURN * rng.uniform(-1, 1) * np.where(state == 1, 1, -1)
+
+
+@pytest.mark.parametrize("spoil, why", [(slow_noise, "remember"), (moving_apart, "move")])
+def test_a_failed_check_leaves_no_share(spoil, why, capsys):
+    """Neither record has a hidden state; both passed for one before the checks had a say."""
+    r = fitted(NO_HIDDEN, spoil=spoil)
+    assert r["verdict"] == "unclear" and why in r["reason"] and np.isfinite(r["lr"])
+    assert np.isnan([r["fh"], r["fh_lo"], *r["fh_limit"], *r["burst_cost"]]).all()
+    assert abs(r["rate_ab_hz"] - 230) < 4 * r["rate_ab_err_hz"]
+    HiddenShare._report(15.0, 1500, r)
+    text = capsys.readouterr().out
+    assert "UNCLEAR" in text and why in text and "/s out of A" in text and "/s out of B" in text
+
+
+def test_the_size_of_a_drift():
+    def jump(z, state, rng):
+        return z + 0.14 * abs(TURN) * rng.choice([-1, 1])
+
+    rec = hp.Record(*reads(NO_HIDDEN, blocks=20, n=5000, spoil=jump), 15.0, 71.0)
     two, _ = hp.maximize(hp._start(rec), rec, hp.TWO_STATE)
-    checks = hp.check_model(two, rec, len(hp.TWO_STATE))
-    assert checks["drift"][0] < 1e-3 and checks["drift"][1] == pytest.approx(0.07, abs=0.03)
+    p, size = hp.check_model(two, rec, len(hp.TWO_STATE))["drift"]
+    assert p < 1e-3 and size == pytest.approx(0.14, abs=0.05)
 
 
 def test_the_gradient_is_the_derivative_of_the_likelihood():
@@ -169,7 +230,7 @@ def test_the_gradient_is_the_derivative_of_the_likelihood():
     theta[[1, 3, 10, 11]] = 0.3, 5.0, 0.5, -0.4
     _, grad = hp.log_likelihood(theta, rec, hp.FREE_EXIT)
     for k, p in enumerate(hp.FREE_EXIT):
-        step = np.zeros(15)
+        step = np.zeros(hp.N_PAR)
         step[p] = 1e-3
         up, down = (hp.log_likelihood(theta + s * step, rec, ())[0] for s in (1, -1))
         assert grad[k] == pytest.approx((up - down) / 2e-3, abs=1e-3 * (1 + abs(grad[k])))
