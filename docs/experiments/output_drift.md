@@ -27,13 +27,15 @@ day, measured on the bench with the board's own ADCs (`OutputDrift` in
 qubit. The log of a voltmeter or power meter can be compared afterwards.
 
 **Decision it serves.** How stable is a pulse height between calibrations? The two-qubit study
-(gates-2q, provisional) gives two numbers for a baseband pulse through one symmetric coupler:
+(gates-2q at commit d6b75f3, sections 2, 4.8 and 7) wants this number before the mask is drawn. For a baseband pulse through one
+symmetric coupler it gives:
 
-- 0.02 % is the height error that costs 1e-5 per gate (section 4.8, table of tolerances).
-- 0.04 to 0.05 % is the drift at which that coupler loses its lead over the alternatives (sections 2 and
-  7 item 2 at commit 840d0ab; it was 0.03 % in an earlier version).
+- 0.02 % is the height error that costs 1e-5 per gate.
+- 0.04 to 0.05 % is the drift at which that coupler loses its lead over the alternatives.
+- Both hold for two qubits 120 MHz apart. For 60 MHz the second limit is about 0.02 %, for 240 MHz about 0.01 %, unless the
+  phases after the gate are corrected for the drift.
 
-The measurement has to resolve 0.01 %, below both. The one-qubit study (gates-1q, sections 5 and 9)
+The measurement has to resolve 0.01 %. The one-qubit study (gates-1q, sections 5 and 9)
 asks for the amplitude drift over a day: 0.1 % costs 1e-6 per gate, 0.3 % costs 1e-5.
 
 These are two questions, for two outputs: the drive output at the qubit frequency, and a flux output

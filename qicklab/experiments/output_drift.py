@@ -19,7 +19,7 @@ ROW_KEYS = ("t_s", "z", "rel_err")  # appended to the file point by point
 NEEDS = (1e-4, 2e-4, 4e-4, 1e-3)  # amplitude drifts of interest: 0.01, 0.02, 0.04 and 0.1 %
 QUESTIONS = {  # baseband output?
     True: "is a flux pulse steady enough for the symmetric coupler (gates-2q: 0.02 % costs 1e-5, "
-    "above 0.04 % another coupler is better)?",
+    "above 0.04 % another coupler is better; for qubits 60 or 240 MHz apart above 0.02 or 0.01 %)?",
     False: "how long is the amplitude of a one-qubit pulse good (gates-1q: 0.1 % costs 1e-6)?",
 }
 
