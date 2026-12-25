@@ -135,6 +135,9 @@ class HiddenShare(ExperimentClass):
             + ", ".join(f"{f:.2g} at {x:g} sigma from its blob" for f, x in limits),
             "level": f"a third state that leaves to A {how} than the parity switches (2 ln L "
             f"+{r['exit_lr']:.0f}), dwell {r['dwell_us']:.0f} us: a LEVEL, not a hidden parity. No fH",
+            "third": f"a THIRD state that leaves to A {how} than the parity switches (2 ln L "
+            f"+{r['exit_lr']:.0f}), dwell {r['dwell_us']:.0f} us: a level, or a hidden parity with a rate of its "
+            f"own (then fH {r['free_fh']:.3f} +/- {r['free_fh_err']:.3f}). The rates do not tell which",
             "unclear": f"UNCLEAR, no fH: {r['reason']}. A third state gains {r['lr']:.0f} in 2 ln L "
             f"({LR_HIDDEN:g} needed). Below: the fit without one",
         }[r["verdict"]]
@@ -142,6 +145,11 @@ class HiddenShare(ExperimentClass):
             "no switching rates: the fit without a third state gives {:.0f} /s out of A and {:.0f} /s "
             "out of B, wrong if the third state is real"
         ).format(*r["two_state_hz"])
+        if r["verdict"] == "third":
+            rates = (
+                "parity switches out of A: {:.0f} /s if it is a level, {:.0f} /s if it is a hidden parity; "
+                "{:.0f} +/- {:.0f} /s out of B"
+            ).format(*r["range_ab_hz"], r["rate_ba_hz"], r["rate_ba_err_hz"])
         if np.isfinite(r["rate_ab_hz"]):
             rates = (
                 f"parity switches {r['rate_ab_hz']:.0f} +/- {r['rate_ab_err_hz']:.0f} /s out of A, "
@@ -156,6 +164,8 @@ class HiddenShare(ExperimentClass):
             f"{indent}taken out: blob motion of {r['block_motion_sigma']:.2g} sigma rms from block to "
             f"block, distance change of {100 * r['block_stretch']:.2g} % rms"
         )
+        if r["warnings"]:
+            print(f"{indent}WARNING: {r['warnings']}")
         if np.isfinite(r["burst_cost"]).any():
             cost = ", ".join(f"{c:.2g} at {t:g} us" for c, t in zip(r["burst_cost"], BURSTS_US))
             print(f"{indent}switches needed per burst, relative to an ideal read: {cost}")

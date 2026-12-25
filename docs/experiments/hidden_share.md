@@ -24,7 +24,7 @@ Class `HiddenShare` (`qicklab.experiments.hidden_share`), run function
 
 A short undriven read shows two blobs, A and B, that follow the charge parity. The qubit can also be
 in a state H that has the parity of B but whose point lies next to blob A. A parity switch from A
-into H is then invisible in a thresholded record. The step measures
+into H is then almost invisible in a thresholded record. The step measures
 
 - **fH**, the share of the A-to-B switches that land in H,
 - the **exchange rate** from visible B to H (parity unchanged, but the blob changes),
@@ -78,9 +78,11 @@ start with (read length, gain).
 | `shots_i`, `shots_q` | raw I/Q of every read, (length, gain, round, shot), float32 |
 | `window_us`, `period_us`, `t_s` | realized ADC window, time from read to read, start time of each block |
 | `verdict`, `reason` | see the table below |
+| `warnings` | a check that fails by too little to explain the third state, see [the checks](#checks). The quoted errors do not contain it |
 | `fh`, `fh_lo`, `fh_hi` | verdict `hidden`: share and its 95 % interval from the likelihood profile |
 | `fh_limit` | verdict `none`: 95 % upper limits on fH for an H that lies 0.25, 0.5 and 1 sigma from its blob, see [limits](#limits-on-fh) |
 | `rate_ab_hz`, `rate_ba_hz` (+ `_err`) | parity switches per second spent in A (into B and H together) and per second out of B. Two directional rates, no mean is taken. Empty (nan) when the verdict is `unclear` and a third state gains more than 250 in 2 ln L |
+| `free_fh` (+ `_err`), `range_ab_hz` | verdict `third`: the share if H is a hidden parity with a rate of its own; the switches out of A if it is a level, and if it is a hidden parity |
 | `two_state_hz` | the two rates of the fit without a third state, given with every verdict. Wrong when there is a third state: 570 and 175 per second for a true 230 and 230 in the reference chain below |
 | `block_motion_sigma`, `block_stretch` | motion of the blobs from block to block (rms, in noise sigma) and relative change of their distance (rms). Both are taken out before the fit |
 | `exchange_hz`, `dwell_us` (+ `_err`) | rate from visible B to H; dwell time in H |
@@ -98,7 +100,8 @@ start with (read length, gain).
 |---|---|---|
 | `hidden` | a third state next to A that loses its parity at the rate of B; all checks pass. When the interval of fH reaches 0, no switch is hidden, and the printout says so | fH with its interval, all rates, burst cost |
 | `none` | no third state needed; all checks pass | limits on fH, the two switching rates, burst cost |
-| `level` | a third state that goes back to its own blob faster or more slowly than the parity switches: an excited level. A is the blob it lies nearer to | its dwell time and `exit_ratio`, no fH |
+| `level` | a third state that goes back to its own blob more than 3 times faster or more slowly than the parity switches: an excited level. A is the blob it lies nearer to | its dwell time and `exit_ratio`, no fH |
+| `third` | the same, but the two rates differ by less than a factor 3. An excited level with a T1 near the parity lifetime looks like this, and so does a hidden parity that switches at a rate of its own | dwell time, `exit_ratio`, `free_fh`, both readings of the rate out of A |
 | `unclear` | a check fails, or two shares fit alike, or the search does not settle, or the reads do not fix the third state, or it lives shorter than one read | `reason` (with both shares), `lr`, `two_state_hz`. The switching rates only when no third state gains more than 250 in 2 ln L |
 | `failed` | no fit: one blob, or switching rates that the record does not fix | `reason` |
 
@@ -107,7 +110,7 @@ start with (read length, gain).
 A hidden Markov model in continuous time with the states A, B, H and Gaussian noise in the I/Q plane,
 fitted by maximum likelihood to every read (not to thresholded blobs). Blob B may be wider or narrower
 than A. The rates out of A are g_AB (1 - fH) to B and g_AB fH to H. B and H lose the parity at the
-same rate g_BA, and exchange at k_BH and k_HB. The dwell time in H is 1 / (k_HB + g_BA).
+same rate g_BA (**an assumption**, see [below](#one-rate-for-b-and-h)), and exchange at k_BH and k_HB. The dwell time in H is 1 / (k_HB + g_BA).
 
 - A read during which the state changes is spread over the line between the two blobs.
 - The I/Q plane is cut into cells of 0.3 sigma and the record into pieces of 250 reads that are
@@ -135,13 +138,16 @@ on fH.
 
 | Cause | How it differs | What the step does |
 |---|---|---|
-| Excited level next to blob A (T1 process) | goes back to A in about T1 without a parity switch; lies at the position of the excited level, often off the line A to B | frees the rate H to A. If 2 ln L rises by more than 10.8 (0.1 % by chance), the verdict is `level`, however close the two rates are |
+| Excited level next to blob A (T1 process) | goes back to A in about T1 without a parity switch; lies at the position of the excited level, often off the line A to B | frees the rate H to A. If 2 ln L rises by more than 10.8 (0.1 % by chance), the verdict is `level`, or `third` when the two rates are within a factor 3 |
 | The same level, with the names of the blobs exchanged: "H" then has the parity of the far blob and goes back to it | "H" lies nearer to B than to A | never called hidden: the free chain is fitted from there too, and A is the blob nearer to the level |
 | Blobs that move from block to block | mean position differs between blocks | taken out, see above; `unclear` when their distance changes |
 | Blobs that move within a block, slow noise | mean position differs between the fifths of a block, or from read to read, with no fixed dwell time | `check_drift`, `check_memory` |
 | A fourth state, noise with tails | counts per cell differ from the model; single odd reads | `check_shape`; a third state that lives shorter than one read is not accepted |
 | Blobs of unequal width | the wider blob looks like two | the width of B is fitted |
 | A further time scale (two switching rates, resonator memory) | the deviations of consecutive reads are correlated | `check_memory` |
+| Pickup at 60 Hz | the blobs move together, up and down within a few hundred reads | **nothing tests for it**, see [false alarms](#false-alarms) |
+
+### Checks
 
 A check with p below 0.001 makes the verdict `unclear` if the misfit can matter. A long record shows
 misfits that are far too small to make a hidden state, so with a third state the misfit is compared with
@@ -149,12 +155,15 @@ it: the verdict is `unclear` when chi square of the misfit is more than a tenth 
 third state gains. In simulated records of 35 s without a hidden state, slow noise of 0.1 or 0.2 sigma,
 reads with noise tails and a drift within the block gave ratios of 0.8 to 7.5. With a true hidden state
 (reference chain) and 0.3 % of the reads in an excited level the ratio was 0.005 and 0.015, and fH was
-right. Without a third state every misfit counts, except a motion within the blocks below 0.03 sigma.
+right. A misfit below a tenth is printed as a `WARNING`: the third state is real, but
+its numbers may be off by more than their errors. Example: a level of each parity that reads like the other blob (90 excitations per
+second, T1 0.5 ms, true fH 0.30, 400 and 650 switches per second). In 5 records of 31 s the verdict was `hidden` with fH 0.26 to 0.29
+(4 of 5 intervals missed 0.30) and 720 to 731 per second for a true 650. Without a third state every misfit counts, except a motion within the blocks below 0.03 sigma.
 `reason` gives the size: the share of misplaced reads, the correlation between reads, or the rms motion
 of a blob in sigma. When the blobs move within a block, take fewer `shots` per block and more `rounds`:
 the motion from block to block is taken out.
 
-**Burst cost.** A burst adds n switches on average, spread evenly over a known interval, on top of the
+**Burst cost.** How many more switches a burst needs than for a reader who sees every switch and counts. A burst adds n switches on average, spread evenly over a known interval, on top of the
 m steady ones. The evidence is the mean log-likelihood ratio, burst against steady switching. A reader
 who sees every switch collects (m + n) ln(1 + n / m) - n. The cost is the n at which the simulated
 reads give 0.5 nat per sensor, divided by the n at which that reader has them. For the reference
@@ -165,6 +174,23 @@ state 1.6, 1.4, 1.1, 1.1. A second, independent simulation and filter agrees wit
 factor 2". Its definition may differ, so compare settings with each other rather than with the study.
 The cost depends on the evidence asked of one sensor: at 1 nat a single sensor with fH 0.757 does not
 reach it for the 55 us burst at any n.
+
+### One rate for B and H
+
+The model gives H the switching rate of B. Nothing in the reads proves it. Simulated records of 31 s with fH 0.35, 400 switches per
+second out of A and 650 out of B, in which H loses its parity at another rate:
+
+| Rate of H over rate of B | Verdict | Result |
+|---|---|---|
+| 0.8 | `hidden` 2 of 2 | fH 0.355, 0.358 |
+| 1 | `hidden` 2 of 2 | fH 0.345, 0.362 |
+| 1.25 | `hidden` 3 of 4, `third` 1 | fH 0.315 to 0.325, 0.03 too low; 3 of 3 intervals miss, by up to 0.01 |
+| 1.5, 2 | `third` 4 of 4 | `free_fh` 0.335 to 0.362; out of A 257 to 264 per second as a level, 395 to 404 as a hidden parity |
+| 1.5, record of 12 s | `hidden` 3 of 3 | fH 0.31 to 0.34, the intervals hold (one with its edge) |
+
+`free_fh` does not use the rule and was right in all of these. With the verdict `hidden` compare `exit_ratio` with 1. With the verdict
+`third` a driven check of the parity of H decides (see [below](#what-only-hardware-can-confirm)); T1 of the qubit measured by itself helps:
+a level lives for T1.
 
 ### Two names
 
@@ -198,9 +224,14 @@ Without a hidden state its position, its dwell time and its exchange rate have n
 chi-square table does not apply to the likelihood ratio. The threshold comes from simulated records without a hidden state (200 000
 reads each). In 280 of them with the present search (half at equal rates of 20 to 2000 per second, half at unequal rates of 10 to
 3000 per second, blobs 3.5 to 6 sigma apart) the largest values were 21.1, 20.2 and 15.3, and 25 lay above 10. None reached 25, so the
-false-alarm rate is below 1.1 % per setting (95 % confidence). The fall of the distribution above 8 puts it near 0.03 %
-(extrapolated). 280 earlier records with the first version of the search, among them blobs 1.7 to 7 sigma apart and of unequal
+false-alarm rate is below 1.1 % per setting (95 % confidence). Extrapolated from the fall of the distribution it lies
+between 0.01 and 0.2 %. A run has several settings: with eight the 95 % limit for one false alarm among them is 8 %. 280 earlier records with the first version of the search, among them blobs 1.7 to 7 sigma apart and of unequal
 width, gave at most 18.1. A hidden state of the size in the table below gives values of several thousand per minute of reads.
+
+**These records had white Gaussian noise. Pickup is another matter:** 60 Hz of 0.1 sigma amplitude on all reads, no hidden state, 31 s, gave a third
+state a gain of 72 to 161 in 4 of 4 records. All 4 ended as `unclear`, but because the place of the third state was not fixed or
+two shares fitted alike, not because a check saw the pickup. With 88 % of the reads in one blob the gain was 11 (1 record). So
+do not trust a third state with 2 ln L below a few hundred before a spectrum of `shots_i` and `shots_q` shows no line at 60 Hz and its multiples.
 
 ## Precision and run time (simulated)
 
@@ -235,7 +266,7 @@ sigma apart, 32 sigma from the origin. In three of four records the blobs move f
 | 20 at unequal rates: 10 to 2500 per second, ratio 3.6 to 32, fH 0.15 to 0.89 | `hidden` 16, `unclear` 4 (two shares) | held in 16 of 16; half width 0.065 |
 | 30 with a hidden state that the record can hardly show: H at 0.25 to 1 sigma, fH 0.03 to 0.88, dwell time 5 to 20 periods, no exchange from B | `none` 16, `unclear` 10 (9 times two shares), `hidden` 4 | the limit for the true distance of H held in 16 of 16, the interval in 4 of 4 |
 | 20 without a hidden state, half at equal and half at unequal rates | `none` 19, `unclear` 1 (shape check, p = 0.0005) | limits on fH at 0.25, 0.5 and 1 sigma: 0.18, 0.055, 0.011 at equal rates, 0.21, 0.09, 0.03 over all (medians); up to 0.80, 0.36, 0.12 at 26 per second |
-| 20 with an excited level at 1.2 to 2.3 sigma, T1 60 to 500 us, populated at 30 to 300 per second, and no hidden state | `level` 10, `none` 9, `hidden` 1 | see below |
+| 20 with an excited level at 1.2 to 2.3 sigma, T1 60 to 500 us, populated at 30 to 300 per second, and no hidden state | `level` 10, `none` 9, `hidden` 1 | see below. Run before the verdict `third`: some of the 10 would now have it |
 
 - When two shares fitted alike, one of them was within 0.06 of the true one in 13 of 14 records. In the other the third state
   gained only 39 in 2 ln L.

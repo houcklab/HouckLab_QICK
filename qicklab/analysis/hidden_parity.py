@@ -57,6 +57,9 @@ LR_EXIT = 10.8  # one more rate, H to A: the 0.1 % point of chi square with one 
 STARTS = ((1.5, 0.5, 0.1), (1.5, 0.5, 0.6), (4.0, 0.5, 0.1))
 START_SHIFT = 0.6  # noise sigma from A to H at the start
 RESTART_GAIN = 5.0  # 2 ln L that a restart may gain on the maximum found before
+EXIT_NEAR = (
+    3.0  # H to A within this factor of B to A: a level and a hidden parity are not told apart
+)
 RATES_LR = 10 * LR_HIDDEN  # beyond this the switching rates of a chain without H are not given
 # A check of check_model fails when its probability is below P_MODEL and the misfit could matter. For
 # a chain with a third state: when chi square of the misfit is more than MISFIT times the 2 ln L that
@@ -906,7 +909,7 @@ def _both_names(loose, rec, lnl_loose):
 
 def _choose(rec, two, lnl_two, out):
     """(verdict, theta, ln L, free, covariance) of the chain that the likelihood asks for: "none",
-    "hidden", "level", or "unclear" when the third state is not fixed (theta None for the last)."""
+    "hidden", "level", "third" or "unclear", when the third state is not fixed (theta None for the last)."""
     part = rec.subset(SEARCH_READS // 3)
     near, far, settled = fit_three_states(part, two)
     best = max((t for t in (near, far) if t), key=lambda t: t[1])
@@ -941,8 +944,9 @@ def _choose(rec, two, lnl_two, out):
                 "states that lie close together is H"
             ).format(*shares)
     else:
-        verdict, theta, lnl = "level", loose, lnl_loose
+        theta, lnl = loose, lnl_loose
         out["exit_ratio"] = float(np.exp(loose[_EXIT]))
+        verdict = "third" if 1 / EXIT_NEAR < out["exit_ratio"] < EXIT_NEAR else "level"
     dwell_us = -1e6 / rate_matrix(theta)[2, 2]
     if cov is None:
         out["reason"] = "a third state fits better, but the record does not fix its place and rates"
@@ -961,21 +965,25 @@ def analyze_hidden_share(i, q, read_us, period_us):
 
     i, q: (blocks, reads). Returns a flat dict. verdict: "hidden" (fH with its 95 % interval),
     "none" (fh_limit, one 95 % limit for each of LIMIT_SHIFTS), "level" (a third state that leaves to
-    A, the blob it lies nearer to, at another rate than the parity switches: no hidden parity),
+    A, the blob it lies nearer to, more than EXIT_NEAR times faster or more slowly than the parity
+    switches: no hidden parity), "third" (the two rates differ, but by less than that: a level, or a hidden
+    parity with a rate of its own; free_fh and range_ab_hz give both readings),
     "unclear" (a check of the model fails, or the record does not fix the third state: `reason`; the
     numbers are those of the chain without a third state, and no switching rates are given when a
     third state fits far better) or "failed" (no fit at all: `reason`). exit_lr, swap_lr: what 2 ln L
     loses when H must leave to A as B does, with the names of the verdict and with A and H exchanged;
     when both fit (LR_EXIT) the share is not unique and the verdict is "unclear". two_state_hz: the rates out
     of both blobs in the chain without a third state, wrong when there is one. block_motion_sigma,
-    block_stretch: the motion of the blobs between blocks that was taken out first (align).
+    block_stretch: the motion of the blobs between blocks that was taken out first (align). warnings: a check
+    that fails by too little to explain the third state; the errors do not contain it.
     """
     nan = np.nan
     names = ("fh", "fh_lo", "fh_hi", "exchange_hz", "exchange_err_hz", "dwell_us", "dwell_err_us",
              "rate_ab_hz", "rate_ab_err_hz", "rate_ba_hz", "rate_ba_err_hz", "separation_sigma",
              "width_ratio", "hidden_shift_sigma", "exit_ratio", "exit_lr", "swap_lr", "lr",
-             "block_motion_sigma", "block_stretch")  # fmt: skip
-    out = {"verdict": "failed", "reason": "", **dict.fromkeys(names, nan)}
+             "free_fh", "free_fh_err", "block_motion_sigma", "block_stretch")  # fmt: skip
+    out = {"verdict": "failed", "reason": "", "warnings": "", **dict.fromkeys(names, nan)}
+    out["range_ab_hz"] = np.full(2, nan)
     for name in CHECKS:
         out[f"check_{name}_p"] = out[f"check_{name}_size"] = nan
     out["fh_limit"] = np.full(len(LIMIT_SHIFTS), nan)
@@ -991,13 +999,13 @@ def analyze_hidden_share(i, q, read_us, period_us):
     two, lnl_two = maximize(two, plain, TWO_STATE)
     out["two_state_hz"] = np.exp(two[[0, 2]])
     verdict, theta, lnl, free, cov = _choose(plain, two, lnl_two, out)
-    rec, third = plain, verdict in ("hidden", "level")
+    rec, third = plain, verdict in ("hidden", "level", "third")
     if third:  # the share of H in a block shifts its blob: once more with H
         rec, motion, stretch = align(raw, theta)
         theta, lnl = _climb(theta, rec, free, cov)
     out.update(block_motion_sigma=motion, block_stretch=stretch)
 
-    failed = []
+    failed, small = [], []
     if stretch > STRETCH_MAX:
         failed.append(
             f"the blob distance changes by {100 * stretch:.2g} % rms from block to block: the offset "
@@ -1009,13 +1017,21 @@ def analyze_hidden_share(i, q, read_us, period_us):
         p, size = checks[name]
         out[f"check_{name}_p"], out[f"check_{name}_size"] = float(p), float(size)
         matters = checks["excess"][name] > MISFIT * out["lr"] if third else size > least
-        if (
-            p < P_MODEL and matters and not out["reason"]
-        ):  # else the chain without H, known as wrong
-            failed.append(f"{says} (p = {p:.1g}, {size:.2g} {unit})")
+        if p < P_MODEL and not out["reason"]:  # else the chain without H, known as wrong
+            if matters:
+                failed.append(f"{says} (p = {p:.1g}, {size:.2g} {unit})")
+            elif third:
+                small.append(f"{says} (p = {p:.1g}, {size:.2g} {unit})")
     if failed:
         out["reason"] = "; ".join([out["reason"]] * bool(out["reason"]) + failed)
         theta, verdict = None if third else theta, "unclear"
+    elif small:
+        out["warnings"] = (
+            "the model leaves something out: "
+            + "; ".join(small)
+            + ". It is too little to make the third "
+            "state, but the quoted errors do not contain it"
+        )
     if theta is None:
         rec, theta, lnl, free = plain, two, lnl_two, TWO_STATE
         cov = covariance(theta, rec, free)
@@ -1030,7 +1046,12 @@ def analyze_hidden_share(i, q, read_us, period_us):
     if verdict == "level":  # what goes to the third state keeps its parity
         rate[0] *= 1 - expit(theta[_FH])
         slope[_FH] = -expit(theta[_FH])
-    if verdict != "unclear" or out["lr"] < RATES_LR:
+    if verdict == "third":
+        share = float(expit(theta[_FH]))
+        out.update(free_fh=share, free_fh_err=share * (1 - share) * float(se[_FH]))
+        out["range_ab_hz"] = rate[0] * np.array([1 - share, 1.0])
+        out.update(rate_ba_hz=rate[2], rate_ba_err_hz=rate[2] * se[2])
+    elif verdict != "unclear" or out["lr"] < RATES_LR:
         out.update(rate_ab_hz=rate[0], rate_ab_err_hz=rate[0] * float(np.sqrt(slope @ cov @ slope)))
         out.update(rate_ba_hz=rate[2], rate_ba_err_hz=rate[2] * se[2])
     sigma, wide = np.exp(theta[12:14]), np.exp(theta[_WIDE])

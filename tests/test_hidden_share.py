@@ -122,7 +122,11 @@ def hidden(tmp_path_factory):
 def test_the_hidden_state_comes_back(hidden):
     d, _ = hidden
     r = {key: value[0, 0] for key, value in d.items() if np.ndim(value) >= 2}
-    assert r["verdict"] == "hidden" and r["lr"] > 10 * hp.LR_HIDDEN and r["reason"] == ""
+    assert (
+        r["verdict"] == "hidden"
+        and r["lr"] > 10 * hp.LR_HIDDEN
+        and r["reason"] == r["warnings"] == ""
+    )
     assert abs(r["rate_ab_hz"] - 230) < 3.5 * r["rate_ab_err_hz"]
     assert abs(r["rate_ba_hz"] - 230) < 3.5 * r["rate_ba_err_hz"]
     half = 0.5 * (r["fh_hi"] - r["fh_lo"]) / 1.96
@@ -186,12 +190,41 @@ def test_an_excited_level_is_not_a_hidden_parity(tmp_path):
     assert d["dwell_us"][0, 0] == pytest.approx(150, rel=0.25)
 
 
-def test_a_level_near_the_parity_rate_is_not_a_hidden_parity():
+def test_a_level_near_the_parity_rate_gives_both_readings(capsys):
     """T1 150 us next to 3000 parity switches per second: H would leave only 2.2 times faster."""
     q = np.array([[0, 3000.0, 700.0], [3000.0, 0, 0], [1 / 150e-6, 3000.0, 0]])
     r = fitted(q - np.diag(q.sum(1)), [BLOBS[0], BLOBS[1], (1.0 + 1.0j) * TURN + 0.01])
-    assert r["verdict"] == "level" and 1.5 < r["exit_ratio"] < 3.0 and np.isnan(r["fh"])
-    assert abs(r["rate_ab_hz"] - 3000) < 3.5 * r["rate_ab_err_hz"]
+    assert r["verdict"] == "third" and 1.5 < r["exit_ratio"] < 3.0
+    assert np.isnan([r["fh"], r["rate_ab_hz"]]).all() and r["range_ab_hz"][0] == pytest.approx(
+        3000, rel=0.05
+    )
+    HiddenShare._report(15.0, 1500, r)
+    text = capsys.readouterr().out
+    assert (
+        "THIRD state" in text and "if it is a level" in text and "if it is a hidden parity" in text
+    )
+
+
+def test_a_hidden_state_with_a_parity_rate_of_its_own_is_not_called_a_level(no_burst):
+    """H loses its parity 1.8 times faster than B: it once was "a level, no hidden parity"."""
+    r = fitted(generator(**CHAIN, g_ha=1.8 * 230))
+    assert r["verdict"] == "third" and r["exit_ratio"] == pytest.approx(1.8, rel=0.25)
+    assert abs(r["free_fh"] - 0.757) < 3.5 * r["free_fh_err"] and r["free_fh_err"] < 0.08
+    assert r["range_ab_hz"][1] == pytest.approx(230, rel=0.12) and np.isnan(r["fh"])
+
+
+def test_a_small_misfit_is_a_warning(no_burst, capsys):
+    """An excited level of each parity, read next to the other blob: four states for three. The fit
+    calls it hidden, with a share 0.03 too low and a rate a tenth too high."""
+    q = np.array(
+        [[0, 280, 120, 90], [455, 0, 90, 195], [650, 2000, 0, 0], [2000, 400, 0, 0]], float
+    )
+    r = fitted(
+        q - np.diag(q.sum(1)), np.array([0, 4.5, 0.8 + 0.3j, 3.7 - 0.3j]) * TURN + 0.01, blocks=16
+    )
+    assert r["verdict"] == "hidden" and "remember" in r["warnings"] and r["reason"] == ""
+    HiddenShare._report(15.0, 1500, r)
+    assert "WARNING: the model leaves something out" in capsys.readouterr().out
 
 
 def test_blobs_of_unequal_width_are_no_hidden_state():
