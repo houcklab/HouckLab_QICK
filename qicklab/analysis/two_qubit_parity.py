@@ -43,6 +43,9 @@ _VETO_PAD = 5  # reads cut on either side
 _RETURN = 3  # reads: a common excursion that ends this soon is a glitch
 _RETURN_P = 1e-2  # chance that a longer good one is taken for a glitch
 _BLOCK = 16384  # reads over which the slow motion of the blobs is subtracted
+_DRIFT_MIN = 0.2  # noise sigma: a slower motion of the blobs does not change the switches found
+_DRIFT_ROUNDS = 5  # decode and follow the blobs, at most so many times
+_DRIFT_WARN = 0.7  # of the distance between the blobs: the motion is followed up to about there
 _LAG_BINS = 25  # reads on either side in the histogram of time differences
 _CORR_BLOCK_US = 5e5  # block of the flip correlation: rates may drift from block to block
 _TWIN_READS = 250_000
@@ -113,7 +116,8 @@ def decode(z, read_us, period_us, lost=None):
     state (0 / 1 per read), u and v (position along and across the line between the blobs, in noise
     sigma, u = 0 halfway), mu, sigma, separation (sigma), gains_hz (rate 0 -> 1 and 1 -> 0, each while
     in the state it leaves), rate_hz (switches per second of record, both directions together,
-    2 g01 g10 / (g01 + g10)). Raises ValueError when the cloud has one blob.
+    2 g01 g10 / (g01 + g10)), drift (range of the slow motion of both blobs along the line, in sigma,
+    taken out of u; 0 below _DRIFT_MIN). Raises ValueError when the cloud has one blob.
     """
     lost = np.zeros(len(z), bool) if lost is None else lost
     kept = z[~lost] if lost.any() else z
@@ -133,7 +137,30 @@ def decode(z, read_us, period_us, lost=None):
         before, a, b = a + b, (n01 + 0.5) / (t0 + 1), (n10 + 0.5) / (t1 + 1)
         if abs(a + b - before) < 0.003 * before:
             break
-    return _trace(u, v, mu, sigma, a, b, period_us)
+    path = np.zeros(len(u))
+    for _ in range(_DRIFT_ROUNDS):
+        trace = _trace(u, v, mu, sigma, a, b, period_us)
+        step = _slow_motion(u - mu[trace["state"]], lost)
+        if step is None:
+            break
+        u, path = np.where(lost, 0.0, u - step), path + step
+    return trace | {"drift": float(np.ptp(path) / sigma)}
+
+
+def _slow_motion(offset, lost):
+    """How far the reads have moved along the line since the first ones, on which the model rests: the
+    median distance from the blob of the decoded state per _BLOCK reads, joined by lines. None when
+    that is less than _DRIFT_MIN everywhere. A median, because glitches do not move the blobs."""
+    edges = np.arange(0, len(offset), _BLOCK)
+    good = [offset[k : k + _BLOCK][~lost[k : k + _BLOCK]] for k in edges]
+    keep = np.array([len(x) > _BLOCK // 4 for x in good])
+    if keep.sum() < 2:
+        return None
+    at = np.array([np.median(x) for x, ok in zip(good, keep) if ok])
+    at = at - np.median(at[: max(1, _MODEL_READS // _BLOCK)])
+    if np.abs(at).max() < _DRIFT_MIN:
+        return None
+    return np.interp(np.arange(len(offset)), edges[keep] + 0.5 * _BLOCK, at)
 
 
 # ------------------------------------------------------------------------- glitches
@@ -600,7 +627,7 @@ def analyze(records, read_us, period_us, lag_us, seed=0):
     shifts = np.concatenate([[0.0], moves, -moves])
     windows = np.geomspace(1.01 * period_us, WINDOW_MAX_US, N_WINDOWS)
     out = {"ok": False, "reason": "", "warnings": "", "windows_us": windows}
-    rows = {"separation": [], "gains_hz": [], "cut_share": [], "used": []}
+    rows = {"separation": [], "gains_hz": [], "drift_sigma": [], "cut_share": [], "used": []}
     counts, twin, twin_rate, twin_shared, histogram = 0.0, 0.0, 0.0, 0.0, 0.0
     products, lags = [], None
     episodes, episode_counts = np.zeros(2), 0.0
@@ -620,6 +647,7 @@ def analyze(records, read_us, period_us, lag_us, seed=0):
             traces = None
         rows["separation"].append([t["separation"] for t in traces] if traces else [np.nan] * 2)
         rows["gains_hz"].append([t["gains_hz"] for t in traces] if traces else [[np.nan] * 2] * 2)
+        rows["drift_sigma"].append([t["drift"] for t in traces] if traces else [np.nan] * 2)
         rows["cut_share"].append(np.nan)
         rows["used"].append(False)
         if not np.min(rows["separation"][-1]) >= MIN_SEPARATION:
@@ -809,6 +837,13 @@ def _warnings(out):
             yield (
                 f"qubit {name} came down to {value:.1f} sigma: near its node, few of its switches "
                 "are seen there"
+            )
+    far = (out["drift_sigma"][used] / out["separation"][used]).max(0)
+    for name, value in zip("AB", far):
+        if value > _DRIFT_WARN:
+            yield (
+                f"the blobs of qubit {name} moved by {100 * value:.0f} % of their distance within a "
+                "record: its rates may be wrong"
             )
     yield from _left_out(out)
     cut = out["cut_share"][used].mean()

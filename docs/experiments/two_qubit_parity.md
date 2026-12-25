@@ -144,6 +144,7 @@ as it is taken: 16 bytes per shot, 1.4 GB per hour at a period of 40 us. The bia
 | `stopped_by` | what ended the run early, empty if nothing did |
 | `ok`, `reason`, `warnings` | False with the reason when there is no result. The figure then has empty panels that say so |
 | `separation`, `gains_hz`, `rate_hz`, `cut_share`, `used` | per record: blob separation (sigma), rates 0 -> 1 and 1 -> 0, switches per second (below), share of time cut out, False when the record is left out |
+| `drift_sigma` | per record: how far the blobs moved along the line between them; taken out before the decoding, 0 below 0.2 sigma |
 | `mean_gains_hz`, `mean_rate_hz` | the same rates, mean of the records used |
 | `shared_h_hz`, `_lo_hz`, `_hi_hz`, `_noise_hz`, `z`, `seen` | rate of shared switches, 95 % interval, standard error if there were none, ratio of the two; `seen` is z > 3. The upper end is never below 1.96 standard errors |
 | `best_share_h`, `_lo`, `_hi` | the same as a share of the switches of A and of B |
@@ -171,7 +172,9 @@ rates, which other pages quote, is 1050.
    record in which more than 25 % of the time is cut, here or in step 3, is left out, and the number of such records is printed.
 2. **Switches.** Each record of each qubit is decoded with a two-state hidden Markov model whose blobs and
    rates are fitted to that record. A misread point is not two switches, because the model weighs it
-   against the points around it.
+   against the points around it. The blobs are fitted to the first 200,000 reads and then followed: the median distance
+   of the reads from the blob of their decoded state, in blocks of 16,384 reads (0.7 s), is taken off, and the record is decoded
+   again. The step warns when the blobs move by more than 70 % of their distance within a record.
 3. **Glitches.** A drop of an amplifier or of the pump moves the points of both qubits at once, and in
    a decoded record that looks like shared switches. The points of a parity switch stay on the line
    between the two blobs, also when it happens in the middle of a read. Times in which the points
@@ -362,6 +365,11 @@ taken for shared switches. With the blobs nearer to the origin (table above) the
 switches per second came back as 96 [91, 102] and 18 [14, 22]. At 3000 per second, 8 reads per stay, 302 and 1500 came back
 as 275 [251, 300] and 1520 [1490, 1560]. There the estimate without a threshold is too low (183 and 1070), so the step marks shared
 switches as doubtful although they are real. Read faster at such rates.
+
+**Blobs that move.** Both midpoints moved evenly by 2 of the 5 sigma within each record (two records of 41 s, 200 and 300 per
+second): found 198 and 297 per second, no shared switches. In single records with a motion of 1 to 4 sigma, or a swing of +-1.5 sigma,
+the rates stayed within 3 % and 3.3 shared switches per second came back as 3.0 to 3.2. At 6 sigma, more than the
+distance between the blobs, the rates were off by up to 7 %, with 5 false episodes in 41 s.
 
 **Sharing of episodes** (40 switches in 5 ms, one episode per second in each qubit, ten records of 41 s for each case):
 

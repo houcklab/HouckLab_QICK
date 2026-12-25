@@ -127,9 +127,10 @@ def switch_times(rng, span, up, down, kicks=()):
         state = 1 - state
 
 
-def reads(seed, rates, kicks=((), ()), lost=(), n=1_000_000):
+def reads(seed, rates, kicks=((), ()), lost=(), n=1_000_000, drift=0.0):
     """One record of complex reads of two qubits, 5 sigma. rates: (0 -> 1, 1 -> 0) of A and of B; kicks:
-    times (us) of more switches of A and of B; lost: (begin, end) (us) without a signal."""
+    times (us) of more switches of A and of B; lost: (begin, end) (us) without a signal;
+    drift: sigma by which both blobs move along their line, evenly over the record."""
     rng, out, (window, period, lag) = np.random.default_rng(seed), [], TIMING
     for q, (center, along) in enumerate(FAR):
         t = q * lag + period * np.arange(n)
@@ -138,7 +139,7 @@ def reads(seed, rates, kicks=((), ()), lost=(), n=1_000_000):
         sign = (2 * first - 1) * (-1.0) ** np.arange(len(edges) - 1)
         area = np.concatenate([[0], np.cumsum(sign * np.diff(edges))])
         mean = (np.interp(t + window, edges, area) - np.interp(t, edges, area)) / window
-        z = center + 2.5 * mean * along
+        z = center + (2.5 * mean + drift * np.linspace(0, 1, n)) * along
         for begin, end in lost:
             z[(t > begin) & (t < end)] = 0
         out.append(z + rng.normal(size=n) + 1j * rng.normal(size=n))
@@ -419,6 +420,15 @@ def test_the_limit_is_never_below_the_sensitivity():
     hits[0] = rng.binomial(n, true + (1 - true) * p0, 400)
     share = tp.excess_share(np.full(hits.shape, n), hits)
     assert np.mean((share["lo"] < true) & (true < share["hi"])) > 0.92
+
+
+def test_blobs_that_drift_do_not_change_the_rates():
+    """By 2 of the 5 sigma between them within a record; at first the rates came out 25 % too high."""
+    for drift, seed in ((2.0, 2), (3.0, 3), (0.0, 1)):
+        for z, rate in zip(reads(seed, ((200, 200), (300, 300)), drift=drift), (200, 300)):
+            d = tp.decode(z, *TIMING[:2])
+            assert d["gains_hz"] == pytest.approx([rate] * 2, rel=0.05), drift
+            assert d["drift"] == pytest.approx(drift, abs=0.25)
 
 
 def test_steady_switching_gives_no_episodes():
