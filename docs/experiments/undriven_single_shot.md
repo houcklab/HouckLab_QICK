@@ -163,7 +163,7 @@ PLAN = [R.undriven_single_shot(charge_sweep=True, voltage_start=0.0,
     second: parked below 0.7 of the largest splitting in 5 of 288. The separation × balance alone does so in 148, and the
     rules by slow fraction of 21 and 24 December 2026 in 131 and 148: a |e> cloud that lives as long as the parity
     state, or 10 % of it at any T1, passed them. **Take at least 1 s of shots per bias:** with 10k shots at 25 or 318 µs the new
-    rule missed 8 of 54. Not checked on recorded sweeps.
+    rule missed 8 of 54. On 181 recorded sweeps of Qcage Q1 (blobs 4 to 9σ apart, 4 s per bias) neither rule parks badly.
   - A sweep where BIC prefers one blob at every bias keeps the previous park (the start
     bias the first time) and says so. Before 2026-12-21 this never happened: the fit of one
     blob returned ~1.5 σ with even weights, so such a sweep parked at a random bias.

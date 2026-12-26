@@ -4,7 +4,7 @@ For the experimenter who decides on the merge of `task/audit-20261221-rfsoc` int
 measurements. Written while the refrigerator was warm. Nothing here has touched hardware: every number for a new
 measurement is simulated, on an emulator of the board's processor.
 
-State of this page: final, 2026-12-25, after a second audit whose findings are worked into the text and tables below. **The branch is safe to merge (section 1).**
+State of this page: 2026-12-26. A second audit is worked into the text and tables below, and the charge park was tried on recorded sweeps. **The branch is safe to merge (section 1).**
 Not merged and not pushed.
 
 ## 1. Can the audit branch be merged?
@@ -24,8 +24,8 @@ They found seven things worth fixing. All are fixed here, in separate commits:
 | `c1fbae26`, `e3e67d47` | 14 tests looked for files on the lab share |
 
 `bfc_code` (`a3370102`) is an ancestor of both branches, so either merge is a fast-forward. `bfc_code..8bfab626` is the audit alone (43 commits).
-The branch `task/readiness-20261224` is the audit, these fixes and the new measurements. **Merge this branch, not the audit alone:** the audit alone parks the charge bias
-about as badly as today's `bfc_code` (below). The new measurements are separate commits. They add steps and change no existing one. Two of them touch shared files: `d93540fa` lets a session run without a charge
+The branch `task/readiness-20261224` is the audit, these fixes and the new measurements. **Merge this branch, not the audit alone:** the audit alone lacks the fixes
+above, and in simulation it parks the charge bias about as badly as today's `bfc_code` (below). The new measurements are separate commits. They add steps and change no existing one. Two of them touch shared files: `d93540fa` lets a session run without a charge
 source (with an address set, the source is opened and ramped by the same calls in the same order), and `f6abee0e` adds to `cw_tones.py`.
 
 **The charge park needed two attempts.** The rule of the audit and my first fix told parity from a thermal excited state by how slowly the state changes. That fails when the
@@ -41,8 +41,21 @@ amount at every bias. Simulated sweeps with 4 or 10 % excited state, T1 0.1 to 1
 
 Take at least 1 s of shots per bias: with 10k shots at 25 or 318 us it missed 8 of 54.
 
-**The one check that could not be done:** the rule was not tried on the 29 recorded sweeps, because they are on V:. Before the next cooldown, run the park on them
-(`best_charge_bias` in `qicklab/experiments/undriven_single_shot.py`) and compare with the old choice. Until then check the first parked bias of each qubit with the parity proof.
+**On recorded sweeps the old rule was not the problem the simulation made it.** 181 sweeps of Qcage Q1 (25 to 28 November 2026, 33 biases of 0.5 mV, 20k shots at 200 us = 4 s each, a local copy),
+parked below 0.7 of the largest splitting:
+
+| Rule | Poor bias, of 181 sweeps | Lowest splitting it chose | With only the first 1 s per bias |
+|---|---|---|---|
+| today's `bfc_code` | 0 | 0.89 of the best | 1 (0.64 of the best) |
+| audit alone | 0 | 0.89 | not run |
+| this branch | 0 | 0.95 | 0 |
+
+A bias picked at random would be poor in 46 %. The two rules choose different biases in 134 sweeps, but nearly always on the same flat maximum: the two splittings agree within 5 % in 179 of 181.
+So the new rule does no harm here, and its advantage remains a result of simulation. In these sweeps the blobs are 3.8 to 9.3 sigma apart at best (median 7.5), which leaves a thermal cloud little chance.
+
+The splitting comes from a third method, a two-state HMM with one rate per sweep and free I/Q distributions. On simulated sweeps with 8 sigma it misjudged only biases within 0.07 of the limit. It is not reliable at
+3 sigma if a second slow process is present. I had also asked that the splitting repeat after 6 mV. 97 sweeps fail that, because the offset charge jumped during the sweep; they are counted, since the fits to the
+two halves of every sweep agree. A jump after the sweep spoils any park and is not in these numbers. One qubit only: **for the other qubits, and for blobs closer than about 4 sigma, check the first parked bias with the parity proof.**
 
 **The second audit.** Seven fresh agents of another model (Fable) attacked the merge, the statistics and every new step, with simulators of their own. They found no reason against the merge.
 I reproduced most of the serious findings before fixing them. These steps had given a wrong answer with confidence:
@@ -79,7 +92,7 @@ Nothing changes in the pulses of any existing step, with two exceptions (first t
 | A zero-span run with its own readout gain or phase (`drive={"pulse_gain": ..., "res_phase": ...}`) now plays them in the calibration of its separator too. Without `drive` nothing changes | zero-span parity | The record was projected with a separator taken at another gain (`b4f94ffe`) |
 | The saved `drive_bandwidth_ratio` is 0.70 of the old value. `R.modified_ramsey` refuses the same settings as before (limit 1.0). **`R.modified_ramsey_control` and the old `run_modified_ramsey` keep the number 1.0, so they now admit 1.42 times more detuning.** So does a runner with its own `max_drive_bandwidth_ratio`; the archived runner has 1.4 | modified Ramsey | same |
 | One blob reads separation 0 (it read about 1.5). Uneven blobs get other weights, labels and rates. Blob fits of long records take seconds instead of most of a minute | undriven single shot, live rate, optimizer, zero-span histograms | Fits now run to convergence |
-| The charge park goes to other biases than before: to the largest slow splitting that changes with the bias. It stays where it is when no bias shows two blobs | `charge_park_every`, optimizer | It parked on excited-state blobs or, for one blob, at random |
+| The charge park goes to other biases than before: to the largest slow splitting that changes with the bias. It stays where it is when no bias shows two blobs. For Qcage Q1 the new bias is as good as the old one (section 1) | `charge_park_every`, optimizer | In simulation it parked on excited-state blobs or, for one blob, at random |
 | The optimizer parks again when the slow part of its reference falls to half | `undriven_readout_optimize` | The bias had drifted |
 | New warning when two blobs look like a thermal excited state | undriven single shot, optimizer | |
 | The readout optimizer takes a few minutes longer, compares switching rates, and more often prints no device-file line | `undriven_readout_optimize` | A readout that changes the rate must not be recommended |
@@ -364,7 +377,8 @@ Then, in the order in which they come up:
 - **Not examined by the second audit:** the CPMG and XY analysis and the "hourly" form of `noise_spectrum`; the signs of the compiled programs against real hardware; the tables that turn a tail into
   an error per gate; a temperature series from file to fit.
 - `hidden_share` was rewritten most often: two confident wrong answers came out only after the first reviews. Repeat a result at a second read length before it decides anything.
-- The parking rule was not run on recorded sweeps (section 1).
+- The parking rule was run on recorded sweeps of one qubit only, where the old rule is right too (section 1). No recorded sweep shows the failure it was written for.
+- In 7 of these sweeps, six of them on the morning of 28 November, one blob of Qcage Q1 is itself split in two. In the one I followed (06:13) the parts are about 2.3 sigma apart at every bias and switch roughly 20 times per second. Cause unknown.
 - **Times are shots only.** Program loading and data transfer come on top and are not known.
 - The two gate studies were still being edited on the evening of 25 December. The marks of row 3 changed on both days: compare them with gates-2q, section 7, before the bench day.
 - The detector report and the open questions were read through a filter. A measurement named only in a masked line would be missing here.
