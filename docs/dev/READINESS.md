@@ -45,7 +45,7 @@ Take at least 1 s of shots per bias: with 10k shots at 25 or 318 us it missed 8 
 (`best_charge_bias` in `qicklab/experiments/undriven_single_shot.py`) and compare with the old choice. Until then check the first parked bias of each qubit with the parity proof.
 
 **The second audit.** Seven fresh agents of another model (Fable) attacked the merge, the statistics and every new step, with simulators of their own. They found no reason against the merge.
-I reproduced the serious findings before fixing them. These steps had given a wrong answer with confidence:
+I reproduced most of the serious findings before fixing them. These steps had given a wrong answer with confidence:
 
 | Commit | What was wrong | Now |
 |---|---|---|
