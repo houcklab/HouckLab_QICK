@@ -4,47 +4,8 @@ For the experimenter who decides on the merge of `task/audit-20261221-rfsoc` int
 measurements. Written while the refrigerator was warm. Nothing here has touched hardware: every number for a new
 measurement is simulated, on an emulator of the board's processor.
 
-State of this page: **merge on hold, 2026-12-25.** The tables below were written for code `7babdafb`. A second audit (seven fresh agents, model Fable) then
-found faults in it; the code is now at `646d577a`. Read section 0 first: where it disagrees with a table below, section 0 is right. Not merged and not pushed.
-
-## 0. After the second audit
-
-**Before the merge, two runs are missing on `646d577a`:** the golden (both drivers) and the full test suite. `6669d848` changes an existing step
-(`undriven_readout_optimize`), so the golden of `ae46be0a` does not cover it. The tests of every changed step passed one by one. The audit found no reason against the
-fast-forward itself. If both runs pass, the verdict of section 1 (safe to merge) stands.
-
-Fixed, one commit each. "Auditor" numbers were reproduced here before the fix:
-
-| Commit | What was wrong | Now |
-|---|---|---|
-| `6669d848` | charge park: a slow excited state was still taken for parity at long T1 | follows the slow signal that changes with the bias: 5 of 288 simulated sweeps poor, 131 to 148 with the older rules. Replaces the 72-sweep table in section 1. Not run on recorded sweeps |
-| `3f36b5a3`, `ec3407d3`, `e0f90782` | drift: 1/f noise taken for a random walk; jitter of a meter left out | both counted; give `read_log` the zero of the meter |
-| `6557c745`, `383058f6` | output noise and drift against old limits | height noise judged to 10 MHz; the limits of gates-2q at 3ff9c9d: 0.018 % fast, 0.028 % slow |
-| `77b5bead` | RB: an error that differs from shot to shot looked smaller and coherent | averaged over shots; errors about a sixth larger |
-| `a045f442` | recovery: a 5 % disturbance gave a false recovery in 7 of 18 | 0 of 40 |
-| `3f9693c9` | two qubits: common switches 150 us apart were called glitches | reported as `later_hz` |
-| `da34d0e8` | hidden share: a hidden parity with a rate of its own was called a level; failed checks passed silently | verdict `third` with both readings; a warning |
-| `4c331959` | `ef_calibration` said ok on a 1-2 line split by parity; at 30 MHz the anharmonicity was 15 MHz off | fails below 70 % moved, warns below 85 % |
-| `b2d105f0` | level populations refused right data when level 3 reads like 0 or 1 | 0 of 31 refused |
-| `b6bc574c` | line response called a chain with a 3 us tail good | no verdict |
-| `646d577a` and the one before | photon step against a fixed 180 per s; noise with another corner taken for photons; wrong sign of 2chi with one tone frequency | against 7e-4 photons; refused; refused |
-
-**Out of date below:**
-
-- Section 1: "No commit of this branch touches tests/regression" holds only for `8bfab626..646d577a`; six audit commits do (9c4382e9, 819d8db7, 7fc38999, a4529943, 6c1591c3, 991a2339).
-- Section 1.1: `R.modified_ramsey_control` and `run_modified_ramsey` keep their limit of 1.0 while the ratio scale fell to 0.70, so they accept 1.4 times more detuning than before.
-- Row 1: the next coherence mask carries both variables and does not wait. 2chi comes first (it sets the coupler), then the photon number decides about the wiring at 7e-4.
-- Row 3: marks 0.018 % (fast) and 0.028 % (slow), 0.005 % and 0.017 % for pairs 240 MHz apart; the study asks to resolve 0.003 %. White noise below -147 dBc/Hz. A loop sees only noise that multiplies the level.
-- Row 6: **the repeat at half the readout power is required for both readouts.** 0.15 to 0.25 % of excitation per window passes every test and moves p1 = 0.2 % out of its interval.
-- Row 8: `third` is a new verdict; the false-alarm rate holds for white noise only, look for 60 Hz lines first.
-- Row 9: the limit holds for recovery times between one read and the read span; a "pulse" verdict can also be a population of level 1.
-- Row 10: "0.02 % in 1 h" is one standard error; seen needs 0.06 %.
-- Bench sheet: measure the delay of a long cable (100 m is about 0.39 us, not 0.5). A part below 5 ns in the first line-response file can be the converter: that is no fault of the loop.
-- Cooldown sheet, day 2 row 1: the guess of the anharmonicity must be within 30 MHz, not 40. Day 3 row 7 writes about 11.5 GB.
-- `output_noise.md` still quotes the older flux numbers in places (4.5 nPhi0 per root Hz, 150 dB Hz; now 6 and 147) and a height limit for the full band instead of 10 MHz.
-
-**Still weak:** everything new is simulated only. The errors of kappa and 2chi in `photon_dephasing` are up to 1.3 times too small. The photon number takes kappa and 2chi as exact. A floor of the
-population series can be a wrong thermometer. The fixes of this section were checked by their author and by the auditors' simulators, not by another fresh reader.
+State of this page: final, 2026-12-25, after a second audit whose findings are worked into the text and tables below. **The branch is safe to merge (section 1).**
+Not merged and not pushed.
 
 ## 1. Can the audit branch be merged?
 
@@ -54,7 +15,7 @@ They found seven things worth fixing. All are fixed here, in separate commits:
 
 | Commit | What was wrong |
 |---|---|
-| `99b010c9` | The charge park could settle at a parity node when the qubit's T1 is above about 0.45 ms. **The only one that picks a wrong operating point without a message. Reduced, not removed, see below** |
+| `99b010c9` | The charge park could settle at a parity node when the qubit's T1 is above about 0.45 ms. **The only one that picks a wrong operating point without a message.** This fix was not enough; `6669d848` replaces it, see below |
 | `23bbc173` | The optimizer advised more `confirm_shots`, but its rate fit never used more than 400k of them |
 | `4a620f70` | Two confirmation records with rates of 100 and 600 Hz counted as "same rate" |
 | `7e30490e` | A slow shot period (above 250 us) could be reported as a thermal excited state |
@@ -63,33 +24,50 @@ They found seven things worth fixing. All are fixed here, in separate commits:
 | `c1fbae26`, `e3e67d47` | 14 tests looked for files on the lab share |
 
 `bfc_code` (`a3370102`) is an ancestor of both branches, so either merge is a fast-forward. `bfc_code..8bfab626` is the audit alone (43 commits).
-The branch `task/readiness-20261224` is the audit, these fixes and the new measurements. **Merge this branch, not the audit alone.** The new measurements
-are separate commits. They add steps and change no existing one. Two of them touch shared files: `d93540fa` lets a session run without a charge
+The branch `task/readiness-20261224` is the audit, these fixes and the new measurements. **Merge this branch, not the audit alone:** the audit alone parks the charge bias
+about as badly as today's `bfc_code` (below). The new measurements are separate commits. They add steps and change no existing one. Two of them touch shared files: `d93540fa` lets a session run without a charge
 source (with an address set, the source is opened and ramped by the same calls in the same order), and `f6abee0e` adds to `cw_tones.py`.
 
-**One fix reduces its fault but does not remove it.** The charge park (`99b010c9`) tells parity from a thermal excited state by how slowly the state changes, and
-that stops working at long T1. Of 72 simulated sweeps with 3 to 6 % excited state, this many were parked at a poor bias:
+**The charge park needed two attempts.** The rule of the audit and my first fix told parity from a thermal excited state by how slowly the state changes. That fails when the
+excited state lives as long as the parity state, or when 10 % of the shots are in it. `6669d848` follows the slow signal that *changes with the bias*, because an excited state adds the same
+amount at every bias. Simulated sweeps with 4 or 10 % excited state, T1 0.1 to 1.5 ms, 150 to 900 switches per second, parked where the splitting is below 0.7 of the largest:
 
-| T1 | audit alone | with the fix |
+| Rule | Poor bias, of 288 sweeps |
+|---|---|
+| before the audit (separation and balance only) | 148 |
+| audit alone (`b2aaf626`) | 131 |
+| first fix (`99b010c9`) | 148 |
+| this branch (`6669d848`) | **5** |
+
+Take at least 1 s of shots per bias: with 10k shots at 25 or 318 us it missed 8 of 54.
+
+**The one check that could not be done:** the rule was not tried on the 29 recorded sweeps, because they are on V:. Before the next cooldown, run the park on them
+(`best_charge_bias` in `qicklab/experiments/undriven_single_shot.py`) and compare with the old choice. Until then check the first parked bias of each qubit with the parity proof.
+
+**The second audit.** Seven fresh agents of another model (Fable) attacked the merge, the statistics and every new step, with simulators of their own. They found no reason against the merge.
+I reproduced the serious findings before fixing them. These steps had given a wrong answer with confidence:
+
+| Commit | What was wrong | Now |
 |---|---|---|
-| 0.18 ms | 15 | 8 |
-| 0.3 ms | 12 | 5 |
-| 0.5 ms | 27 | 14 |
-| 0.8 ms | 27 | 26 |
+| `6669d848` | charge park, above | |
+| `4c331959` | `ef_calibration` said "ok" on a 1-2 line split by the charge parity. At 30 MHz the anharmonicity was 15 MHz off | fails if the pulse moves less than 70 % of level 1, warns below 85 % |
+| `da34d0e8` | hidden share: a hidden parity that switches at a rate of its own was called an excited level | verdict `third` with both readings |
+| `3f9693c9` | two qubits: common switches 150 us apart were called glitches | their rate is reported (`later_hz`): 3.5 to 5.4 per second for a true 4 |
+| `a045f442` | recovery: a 5 % disturbance of the readout looked like a recovery in 7 of 18 runs | 0 of 40 |
+| `b6bc574c` | line response called a chain with a 3 us tail good | no verdict |
+| `646d577a` | photon step: a line of 180 per s from an older study; other noise passed for photons | judged at 7e-4 photons; refused if a free corner does not fit the mode |
+| `ef2055fa` | 2chi of the wrong sign and size in 2 of 40 runs with a single tone frequency | refused when both signs fit. The default of three frequencies was not affected |
+| `77b5bead` | RB read an error that differs from shot to shot 13 to 40 % low, or as coherent | averaged over the shots |
+| `3f36b5a3`, `ec3407d3` | drift: 1/f noise taken for a random walk (limit ten times too high); the jitter of a meter left out | both counted |
+| `b2d105f0` | level populations refused right data when level 3 reads like 0 or 1 | 0 of 31 refused |
+| `6557c745`, `ec5e5890` | output noise: height judged over too wide a band, older limits | up to 10 MHz, and a mean density for the faster noise |
 
-**On a qubit with T1 above 0.4 ms check every parked bias with the parity proof.**
+**Golden regression.** Passed with both drivers on `4c26f32b`, from a clean export. The commits after it change only the printout, the test and the page of `output_noise`, which no golden label plays, and
+documents. Six commits of the *audit* rewrote parts of the golden, each with its reason in the message (9c4382e9, 819d8db7, 7fc38999, a4529943, 6c1591c3, 991a2339). No commit after `8bfab626` touches `tests/regression`.
 
-The one check that could not be done: the new parking rule (`99b010c9`) was tested on 850 simulated sweeps, not on the 29 recorded ones, because they
-are on V:. Before the next cooldown, run the park on them (`best_charge_bias` in `qicklab/experiments/undriven_single_shot.py`) and compare with the old choice.
-Sweeps in which no bias reaches a slow fraction of 0.35, such as nucell Q1 on 17 to 19 November, are parked as before.
-
-**Golden regression.** Passed with both drivers on `ae46be0a`, and before that on `99b010c9`, `0f8041be` and `1f15142b`. It was not run on the tip: in the
-package only `hidden_share` changed after `ae46be0a` (two files), and no golden label plays that step. No commit of this branch touches `tests/regression`.
-
-**Other tests.** On `08c610c8`: 2729 tests passed in two processes (28 min). One commit followed, `7babdafb`, again only in `hidden_share`. On it I ran the 25
-tests of that step, 458 tests of the registry, generated docs, layering, imports, agent docs, recipes and session runner, the strict build of the website, compileall and ruff:
-all passed. The full suite was not repeated on it. The 13 calls of the run sheet in section 4 run through as a dry run
-on the fake board, with fewer shots and with gate times that the drive of the nucell device file allows.
+**Other tests.** The full suite passed on `4c26f32b`: 2771 tests, none skipped (three processes). After `ec5e5890` I repeated the tests of `output_noise`, the bench session, the registry, the layering, the generated docs and
+the website: all passed. The 13 calls of the run sheet in section 4 run through as a dry run on the fake board, with fewer shots and with gate times that the drive of the nucell device file allows. There is no qubit signal
+on the fake board, so this shows that they compile and end properly, not that they measure.
 
 ### 1.1 What is different the day after the merge
 
@@ -99,9 +77,11 @@ Nothing changes in the pulses of any existing step, with two exceptions (first t
 |---|---|---|
 | The `tau_offset` control plays a slightly different delay (2.309 to 2.316 us in one example), and fewer or other controls count as valid nulls | symmetric modified Ramsey | Its prediction assumed a Gaussian 1.41 times too wide |
 | A zero-span run with its own readout gain or phase (`drive={"pulse_gain": ..., "res_phase": ...}`) now plays them in the calibration of its separator too. Without `drive` nothing changes | zero-span parity | The record was projected with a separator taken at another gain (`b4f94ffe`) |
-| The saved `drive_bandwidth_ratio` is 0.70 of the old value. `R.modified_ramsey` refuses the same settings as before (limit 1.0). A runner with its own `max_drive_bandwidth_ratio` now admits 1.42 times more detuning; the archived runner has 1.4 | modified Ramsey | same |
+| The saved `drive_bandwidth_ratio` is 0.70 of the old value. `R.modified_ramsey` refuses the same settings as before (limit 1.0). **`R.modified_ramsey_control` and the old `run_modified_ramsey` keep the number 1.0, so they now admit 1.42 times more detuning.** So does a runner with its own `max_drive_bandwidth_ratio`; the archived runner has 1.4 | modified Ramsey | same |
 | One blob reads separation 0 (it read about 1.5). Uneven blobs get other weights, labels and rates. Blob fits of long records take seconds instead of most of a minute | undriven single shot, live rate, optimizer, zero-span histograms | Fits now run to convergence |
-| The charge park stays where it is when no bias shows two blobs, and prefers slow (parity-like) splitting | `charge_park_every`, optimizer | A one-blob sweep parked at random |
+| The charge park goes to other biases than before: to the largest slow splitting that changes with the bias. It stays where it is when no bias shows two blobs | `charge_park_every`, optimizer | It parked on excited-state blobs or, for one blob, at random |
+| The optimizer parks again when the slow part of its reference falls to half | `undriven_readout_optimize` | The bias had drifted |
+| New warning when two blobs look like a thermal excited state | undriven single shot, optimizer | |
 | The readout optimizer takes a few minutes longer, compares switching rates, and more often prints no device-file line | `undriven_readout_optimize` | A readout that changes the rate must not be recommended |
 | With `yoko_fixed=True` no step moves the bias. With it off nothing changes | every step | It held only in some steps |
 | `pr_period` says "not periodic" more often | parity proof | A drift or a step passed as a 2e period |
@@ -125,15 +105,15 @@ lists such questions in its section 7.
 - `undriven_readout_optimize` saves its voltage as NaN when the bias is held (`current_voltage` in the config is right), and
   `modified_ramsey_control` held away from a sweet spot never runs its null.
 - `fit_parity_period` can return a third or a quarter of the true period with only 8 to 10 bias steps per period. The runners' 0.5 mV grid is finer than that.
-- Telling parity from a thermal excited state by the 500 us lag stops working at T1 of about 0.5 ms (table above).
+- Without a sweep of the bias, two blobs of parity and of a thermal excited state cannot be told apart by the 500 us lag once T1 is above about 0.5 ms. The park no longer depends on it.
 - Ctrl-C during the optimizer's closing fit loses the confirmation values. The raw shots survive with `save_shots`.
 - From the audit, for you to decide: is 1.3 the right limit for a changed rate; how to treat an inverted occupation; SynthHD channel 1; the placeholders `f_ge=3754.5, df=1`
   in the Qcage runner.
 
 ## 2. What the studies ask to have measured
 
-Sources, read on 2026-12-24 and again at 22:40 because they were still changing: next-qubit `coherence` (commit 191a964), `gates-1q` (51330b0),
-`gates-2q` (d6b75f3, provisional), next-detector (c5962d5) and the knowledge base's `open-questions.md` (e226464). The last
+Sources. They changed while I worked; last read on 2026-12-25 at 21:30: next-qubit `coherence` (commit 321f0eb), `gates-1q` (fb8df4b: sections 1, 5 and 9),
+`gates-2q` (832349e: sections 4.3, 4.8 and 7). Read on 2026-12-24: next-detector (c5962d5) and the knowledge base's `open-questions.md` (e226464). The last
 two were read through a filter that masks numbers next to the two blind chips.
 
 ### 2.1 Where the reports do not support the expected order
@@ -145,9 +125,10 @@ two were read through a filter that masks numbers next to the two blind chips.
   the carrier, drives leakage.
 - **The first measurement of the one-qubit report is the tune-up with randomized benchmarking**, on any transmon with T1 above about
   50 us. It decides whether the main route works.
-- **Baseband drift does decide the coupler, and it is the first thing to measure for the two-qubit study:** it needs no chip and has to be known before the
-  mask. The simple symmetric coupler leads as long as the pulse height holds to 0.04 or 0.05 % rms between calibrations. Above that the asymmetric one is better. That
-  limit holds for two qubits 120 MHz apart; for 60 and 240 MHz it is about 0.02 and 0.01 %. The report changed its mind on this three times today.
+- **The baseband output does decide the coupler, and it is the first thing to measure for the two-qubit study:** it needs no chip and has to be known before the
+  mask. For two qubits 120 MHz apart the simple symmetric coupler leads as long as the pulse height holds to 0.018 % rms (fast changes) or 0.028 % (slow ones that the phases follow) and
+  the noise density stays below 6 to 10 nPhi0/rtHz. For 240 MHz, 0.005 % and 1.7 nPhi0/rtHz already cost 1e-5. The study wants 0.003 % resolved. It has changed these numbers on both days.
+- **The next coherence mask no longer waits for the photon step.** It carries both variables. 2chi comes first, because it sets the coupler; the photon number then decides about the wiring.
 - **At radio frequency the drift decides much less**: only how often a gate is retuned.
 - **Missing from the expected list:** the noise spectrum of the qubits under CPMG and XY sequences. The coherence report asks for it in
   its first step, with 2chi and the photon number.
@@ -163,16 +144,16 @@ of the next cooldown.
 
 | # | Measurement | Decision it changes | Step | Status | Time, precision (simulated) | Wiring, instrument | Order and approval |
 |---|---|---|---|---|---|---|---|
-| 1 | Photon step of the noise spectrum, 2chi, linewidth | Next coherence mask: geometric mean of the step over about eight qubits below 180 per s, go to a lower E_C; above it fewer photons (2chi below 0.17 MHz) or a weaker coupler | `chi_shift`, [`photon_dephasing`](../experiments/photon_dephasing.md), [`noise_spectrum`](../experiments/noise_spectrum.md) with `rabi_freqs` | built, simulated only (`chi_shift`: in use) | 2chi to 3 kHz in 6 min. Step at T1 1 ms with "full": 19 to 25 per s in 40 min, 12 to 15 in 160 min; at T1 100 us 50 to 80. A true 250 per s is called "above 180" in 29 of 40 records of 40 min, a true 90 "below" in all. **Only "full" may enter the mean** | readout and drive | Blind. Wants eight 90 MHz qubits, so other chips than the next two; a parity detector does not answer it |
-| 2 | Tune-up, then RB, leakage RB and purity RB against gate time and idle time | Whether 20 to 26 ns gates work with our electronics, and what limits them | `ef_calibration`, [`gate_tuneup`](../experiments/gate_tuneup.md), [`clifford_rb`](../experiments/clifford_rb.md) | built, simulated only | 3.5 min per gate time at T1 100 us: error within 1 % of the best this pulse can do (worst 2 %) at -200 MHz anharmonicity; at -100 MHz 1 % (worst 5 %) at 20.9 ns, 4 % (8 %) at 16.3 ns. RB at 1e-4: 1.1 % in 5 min; at 1e-5: 2.0 % in 47 min. A gate at 1e-2 reads right to 25 %. **No leakage number unless state 2 was prepared, and a wrong one if the anharmonicity is off by more than 3 MHz** (`ef_calibration` first) | readout and drive. From the pi pulses in the device files, a 20.9 ns gate fits all six Qcage qubits with 5 to 19 dB to spare and one of six nucell qubits; the other five lack 2 to 31 dB. Not between 3.2 and 3.8 GHz (image) | Blind. T1 above about 50 us |
-| 3 | Baseband output: height over 24 h, noise 1 Hz to 1 GHz | **Which coupler goes on the first two-qubit mask:** the symmetric one if the height holds to 0.04 % rms (0.02 or 0.01 % for qubits 60 or 240 MHz apart) and its noise to 0.02 % rms, else the asymmetric one | [`output_drift`](../experiments/output_drift.md), [`output_hold`](../experiments/cw_tones.md#output_hold), bench steps `*_baseband` | built, simulated only; `output_hold` and the log analysis not reviewed | drift: 24 h, 0.0014 % rms if a point scatters by 0.001 %. Noise: minutes, below 0.0045 % rms from 60 Hz to 110 MHz; white part against -150 dBc/Hz | loop with a tone at 50 MHz: shows a drift of one output against the others and **can only rule the symmetric coupler out**. To rule it in: **held level on a DC-coupled output, 6.5-digit voltmeter on its 1 V range**; its noise below 10 MHz: FFT analyzer | Bench, now. Two nights: loop, then voltmeter |
+| 1 | 2chi and linewidth, then the photon step of the noise spectrum | 2chi sets the weaker coupler of the next coherence mask (0.6 of the present coupling at 0.10 MHz, 0.45 at 0.30 MHz). With the step it gives the thermal photon number: **above 7e-4 the wiring is changed**, below little is left to gain | `chi_shift`, [`photon_dephasing`](../experiments/photon_dephasing.md), [`noise_spectrum`](../experiments/noise_spectrum.md) with `rabi_freqs` | built, simulated only (`chi_shift`: in use) | 2chi to 4 kHz in 6 min. Step at T1 1 ms with "full": 19 to 25 per s in 40 min, 12 to 15 in 160 min; at T1 100 us 50 to 80. The limit is 176 per s for 0.2 / 0.1 MHz. A true 250 per s is called above it in 29 of 40 records of 40 min (20 of 24 in a second simulator), a true 90 below in all 40. An error of 10 % in 2chi moves the photon number by 16 %. **Only "full" may enter the mean** | readout and drive | Blind. One qubit does not decide: about eight, averaged as exp(mean of ln(step + 30)) - 30. Other chips than the next two; a parity detector does not answer it |
+| 2 | Tune-up, then RB, leakage RB and purity RB against gate time and idle time | Whether 20 to 26 ns gates work with our electronics, and what limits them | `ef_calibration`, [`gate_tuneup`](../experiments/gate_tuneup.md), [`clifford_rb`](../experiments/clifford_rb.md) | built, simulated only | 3.5 min per gate time at T1 100 us: error within 1 % of the best this pulse can do (worst 2 %) at -200 MHz anharmonicity; at -100 MHz 1 % (worst 5 %) at 20.9 ns, 4 % (8 %) at 16.3 ns. RB at 1e-4: 1.3 % in 5 min; at 1e-5: 2.3 % in 47 min. A gate at 1e-2 reads right to 25 %. **No leakage number unless state 2 was prepared, and a wrong one if the anharmonicity is off by more than 3 MHz** (`ef_calibration` first; it warns when parity splits the 1-2 line by 10 MHz and fails from 15 MHz) | readout and drive. From the pi pulses in the device files, a 20.9 ns gate fits all six Qcage qubits with 5 to 19 dB to spare and one of six nucell qubits; the other five lack 2 to 31 dB. Not between 3.2 and 3.8 GHz (image) | Blind. T1 above about 50 us |
+| 3 | Baseband output: height over 24 h, noise 1 Hz to 1 GHz | **Which coupler goes on the first two-qubit mask:** the symmetric one if the height holds to 0.018 % rms (fast) or 0.028 % (slow) and the density stays below 6 nPhi0/rtHz (at 0.20 Phi0 full scale), else the asymmetric one. For 240 MHz apart 0.005 % and 1.7 nPhi0/rtHz | [`output_drift`](../experiments/output_drift.md), [`output_noise`](../experiments/output_noise.md#baseband-output), [`output_hold`](../experiments/cw_tones.md#output_hold), bench steps `*_baseband` | built, simulated only | drift: 24 h, 0.0014 % rms if a point scatters by 0.001 %. Noise: minutes, height below 0.0025 to 0.0037 % rms up to 10 MHz, mean density 1 to 110 MHz below 1.3 nPhi0/rtHz (256 records) | loop with a tone at 50 MHz: sees only what multiplies the level, shows a drift of one output against the others and **can only rule the symmetric coupler out**. To rule it in: **held level on a DC-coupled output, 6.5-digit voltmeter on its 1 V range**; its noise below 10 MHz: FFT analyzer | Bench, now. Two nights: loop, then voltmeter |
 | 4 | Step response, compression, phase shift of the drive chain | Predistortion or not; how much amplitude a gate may use | [`line_response`](../experiments/line_response.md) | built, simulated only | seconds; -68 dB or better 5 to 50 ns after the pulse, 0.001 dB, 0.007 degree | cable loop to our own ADC; with an amplifier in the chain a third file | Bench, now |
 | 5 | Phase noise 10 kHz to 260 MHz, noise density, spurs | Whether a 1e-6 gate is possible at all with this converter | [`output_noise`](../experiments/output_noise.md), `hold_tone` for the analyzer | built, simulated only | minutes. A clean output gives an error per gate of at most 4e-7 with 64 records, 2.4e-7 with 256 (95 %, 13 ns gate). One readout alone cannot show 1e-6 | loop with splitter and band-pass for 1 to 200 MHz, delay measured. **10 kHz to 1 MHz: phase-noise analyzer with its own reference** | Bench, now |
-| 6 | Populations of 0, 1, 2; rate 1 to 2; temperature series; after bursts | Shield and clamping before the next chip; the heating term of the gate budget | [`level_populations`](../experiments/level_populations.md) | built, simulated only | 10 min: p1 to 0.0003, p2 to 0.0001 (0.0004 if state 2 reads like 1); p2 absent: below 4e-5 (9e-4). **If state 2 reads like 1, a readout that excites the qubit looks like population:** compare two readout powers | readout and drive; thermometer reading typed in | Blind. Changing the temperature is a separate approval; TWPA only below 100 mK |
+| 6 | Populations of 0, 1, 2; rate 1 to 2; temperature series; after bursts | Shield and clamping before the next chip; the heating term of the gate budget | [`level_populations`](../experiments/level_populations.md) | built, simulated only | 10 min: p1 to 0.0003, p2 to 0.0001 (0.0004 if state 2 reads like 1); p2 absent: below 4e-5 (9e-4). **A readout that excites 0.15 to 0.25 % per window passes every check and moves p1 = 0.2 % out of its interval: the repeat at half the readout power is required, for every readout** | readout and drive; thermometer reading typed in | Blind. Changing the temperature is a separate approval; TWPA only below 100 mK |
 | 7 | Amplitude drift at radio frequency over a day | How often a gate must be retuned (0.1 % costs 1e-6. Published: 0.07 % in 16 h for a QICK board, 0.15 to 0.45 % in 24 h for another controller) | `output_drift` | built, simulated only | 0.0014 % rms in 1 h or 24 h, if a point scatters by 0.001 % | loop, two other outputs as references, baluns that pass 2 GHz. **Drift common to all outputs: power meter** | Bench, now, the third night |
-| 8 | Share of parity switches hidden in a short read | Read power and length of the detector | [`hidden_share`](../experiments/hidden_share.md) | built, simulated only | 1 min per setting: 0.01 in the share. Absent: 95 % limits in 14 s of 0.18, 0.055 and 0.011 (medians) for a hidden state 0.25, 0.5 and 1 sigma from its blob; at slow or unequal rates up to 0.8, 0.36 and 0.12. **In 5 of 40 records of 14 s with a clear hidden state two shares fitted alike: no number then** | readout | Blind |
-| 9 | Recovery of the switching rate after a timed pulse | Read spacing (below 1/a). The detector report expects no change of layout | [`parity_recovery`](../experiments/parity_recovery.md) | built, simulated only | 68 s: 2 to 10 % at a = 6e4 per s; absent: below 0.08 extra switches in 20 s, 0.02 in 5 min. Switches during the pulse are counted separately | readout; strong pulse on the readout line | Blind. Approve the pulse power |
-| 10 | Two qubits read in turn | How many qubits must agree; whether false episodes are common | [`two_qubit_parity`](../experiments/two_qubit_parity.md) | built, simulated only | common switches: to 0.02 % of all in 1 h. Common episodes below 0.6 %: one night, **only if both qubits switch about once per second.** At 200 per second the search misses most bursts of 10 switches, and no run time answers the question. The step prints after its first record which burst lengths it can see | **readout 1 cabled**: splitter behind the last amplifier | Blind. Cabling |
+| 8 | Share of parity switches hidden in a short read | Read power and length of the detector | [`hidden_share`](../experiments/hidden_share.md) | built, simulated only | 1 min per setting: 0.01 in the share. Absent: 95 % limits in 14 s of 0.18, 0.055 and 0.011 (medians) for a hidden state 0.25, 0.5 and 1 sigma from its blob; at slow or unequal rates up to 0.8, 0.36 and 0.12. **In 5 of 40 records of 14 s with a clear hidden state two shares fitted alike: no number then.** A third state whose two rates differ by less than a factor 3 is `third`: a level or a hidden parity, both readings are printed. Look for 60 Hz lines first | readout | Blind |
+| 9 | Recovery of the switching rate after a timed pulse | Read spacing (below 1/a). The detector report expects no change of layout | [`parity_recovery`](../experiments/parity_recovery.md) | built, simulated only | 68 s at a = 6e4 per s: 2 to 10 % at 5 sigma, 4 to 27 % at 3.5 sigma; absent: below 0.08 extra switches in 20 s, 0.02 in 5 min, for recoveries between one read and the length of the reads. Switches during the pulse are counted separately; a few percent of level 1 look the same | readout; strong pulse on the readout line | Blind. Approve the pulse power |
+| 10 | Two qubits read in turn | How many qubits must agree; whether false episodes are common | [`two_qubit_parity`](../experiments/two_qubit_parity.md) | built, simulated only | common switches: standard error 0.02 % of all in 1 h, so a true 0.06 % is seen and the 95 % limit is 0.04 % at best. All rates swinging together leave up to 0.9 %. Common episodes below 0.6 %: one night, **only if both qubits switch about once per second.** At 200 per second the search misses most bursts of 10 switches, and no run time answers the question. The step prints after its first record which burst lengths it can see | **readout 1 cabled**: splitter behind the last amplifier | Blind. Cabling |
 
 The hourly loop of the coherence study (all qubits in turn for 24 h) needs no new code. It follows a step that a `"full"` record of the same cooldown has
 established: with two Rabi frequencies the step cannot be told from heating by the drive, which made a true 250 per s read "below" in the simulation. Linewidth
@@ -183,7 +164,7 @@ import dataclasses, time
 from qicklab.core.session import run
 from qicklab.runs import recipes as R
 from runners.CSTQ03_qcage_fab2026_09_session import SESSION          # the runner of your chip
-MODES = {1: (0.21, 0.10), 2: (0.20, 0.11)}              # qubit: linewidth, 2chi in MHz, from chi_shift
+MODES = {1: (0.21, 0.10), 2: (0.20, 0.11)}              # placeholders! linewidth, 2chi in MHz, from chi_shift of YOUR chip
 t0 = time.time()
 for hour in range(24):
     for q, (kappa, chi2) in MODES.items():
@@ -193,6 +174,7 @@ for hour in range(24):
     time.sleep(max(0, t0 + 3600 * (hour + 1) - time.time()))
 ```
 
+The step suits modes with a linewidth of a few 0.1 MHz. The Qcage chip has 1.3 to 3.5 MHz and 2chi of -2.3 to -2.9 MHz: there the corner lies above the strongest drive, and the step looks like white noise.
 At T1 1 ms a record of 2000 shots takes 6 min per qubit. Each holds T1, echo and both Rabi frequencies.
 
 ### 2.3 Named in the reports, not built
@@ -204,6 +186,7 @@ At T1 1 ms a record of 2000 shots takes 6 min per qubit. Each holds T1, echo and
 | Junction-energy and junction-ratio spread, second harmonic of the junctions | frequency plan; whether the asymmetric coupler can be designed. Wanted before the mask, like row 3 | probe station; the harmonic needs a cold flux-tunable transmon of the same process |
 | Predistorted pulses in the gate | coherent error by 3 to 7 dB in two papers | `line_response` prints the correction in the study's form. Applying it is worth code only if the bench or the idle-time scan shows a tail |
 | Gate-time scan on a low-E_C and a high-E_C transmon | whether control errors scale with gate time times anharmonicity | the same steps on two qubits |
+| Two-cosine pulse with five parameters and its tune-up (gates-1q, sections 1 and 5, in its present form since 25 December) | only the 1e-6 goal; the 1e-5 gate does not need it | our gates have the three-parameter pulse. The study says its procedure is ready to be ported. Third candidate |
 | Amplified leakage: one pi/2 pulse repeated 100 to 300 times, the phase between them scanned, then state 2 | whether half of the leakage at 48 ns comes from the pulse or from heating | **the next one worth building.** New in the report since 15:06, and its formula for this pulse is not derived yet. `gate_sequence.play_sequences` can play it: a list of gates that differ in `vz_deg`. Until then leakage RB against gate time and idle time answers the question more slowly |
 | T1 against frequency within 25 MHz of the 0-1 and the 1-2 line (Stark shift) | whether heating follows the loss at the 1-2 line | needs a calibrated Stark tone next to a T1. Second candidate |
 | Images of the converter output, noise in its low-noise and high-linearity modes | output mode, low-pass filter | spectrum analyzer; `output_noise` sees only 260 MHz around the carrier. The converter modes are not reachable from this package. **A qubit below 3.44 GHz must be driven in zone 1 (`qubit_nqz=1`, the default): zone 2 would add about 1e-5 per gate, says the report** |
@@ -253,17 +236,17 @@ Parts:
 |---|---|---|
 | before | merge; `python -m runners.bench --data <folder> --dry-run`; `python -m pytest tests/test_bench_session.py` | all steps "ok" |
 | 0:00 | `python -m qicklab.hardware.rfsoc --connect` and keep the printout | section 5, first table: generator type, program memory, readouts, tiles, outputs. Stop if the program memory or the generator type differs |
-| 0:20 | output 1, balun, 10 dB, cable below 0.3 m, 10 dB, balun, readout 0. `--step line` | the printed ADC noise near -150 dBFS/Hz: if not, every dBFS number is off by the difference. Then the ADC level, -12 to -4 dBFS. No tail or echo in the short cable. If there is one, fix the loop first |
-| 0:40 | put filters, attenuators and cables of the drive line in, change the last attenuator by 6 to 10 dB, `--step line --reference <h5>`. With an amplifier in the line take three files ([how](../experiments/line_response.md#how-to-run)) | verdict line for the chain; the correction if a tail is found |
+| 0:20 | output 1, balun, 10 dB, cable below 0.3 m, 10 dB, balun, readout 0. `--step line` | the printed ADC noise near -150 dBFS/Hz: if not, every dBFS number is off by the difference. Then the ADC level, -12 to -4 dBFS. No tail or echo in the short cable. If there is one, fix the loop first; a part shorter than about 5 ns may be the converter itself and is no fault of the loop |
+| 0:40 | put filters, attenuators and cables of the drive line in, change the last attenuator by 6 to 10 dB, `--step line --reference <h5>`. With an amplifier in the line take three files ([how](../experiments/line_response.md#how-to-run)) | verdict line for the chain; the correction if a tail is found. NO VERDICT if a tail is longer than 200 ns. A 3 us tail below about 0.7 % is not seen at all |
 | 1:00 | the short cable again | same result as at 0:20 |
 | 1:15 | splitter behind the band-pass filter, equal cables to readouts 0 and 1, 20 dB first. **Measure the delay of this loop (filter and splitter included) on the network analyzer and write it into `CABLE_DELAY_US`**, 0.0045 to 0.006 is likely. `--step noise` | ADC level -8 to -3 dBFS; the headline, an upper limit at a qubit; the offsets that decide it; lines |
 | 2:00 | splitter input terminated, the same step. It ends with "no usable tone": that is right | only the line "noise with the tone off", and the part common to both readouts from the snippet in [output_noise](../experiments/output_noise.md#how-to-run), step 6 |
-| 2:15 | 10 m, then 100 m of cable: `--step noise_long_cable`, with its `cable_delay_us` at 0.05 and 0.5. 100 m loses about 20 dB at 2 GHz: take attenuators out until -8 to -3 dBFS | only the offsets it settles, 3 to 17 MHz and 0.3 to 1.7 MHz. Its headline is no result |
+| 2:15 | 10 m, then 100 m of cable, **their delay measured on the network analyzer and written into `cable_delay_us`** (about 0.04 to 0.05 and 0.39 to 0.5 us, by the type of cable): `--step noise_long_cable`. 100 m loses about 20 dB at 2 GHz: take attenuators out until -8 to -3 dBFS | only the offsets it settles, 3 to 17 MHz and 0.3 to 1.7 MHz. Its headline is no result |
 | 3:00 | phase-noise analyzer on output 1: `--step hold_tone --mhz 1500`, then 2000 and 2350. 10 kHz to 30 MHz, **own reference, not locked to the board**. Save as CSV | merge with `phase_noise.analyze(..., analyzer=...)`, no board needed. Limit -141 dBc/Hz for 1e-6 and -131 for 1e-5 at 13 ns |
-| 4:00 | output 2 with the 50 MHz parts: `--step noise_baseband`, `noise_baseband_slow`, then `level_baseband` | "RMS OF THE HEIGHT" against 0.02 % |
-| 5:00 | outputs **2**, 5 and 6 into the combiner, attenuator after it, one readout, no band-pass. Cover the cables. `--step drift_hour_baseband` | scatter of a point below 0.007 % for a limit of 0.01 % rms, below 0.028 % for 0.04 %; each output -10 to -6 dBFS |
-| 6:00 to next day | the same wiring, `--step drift_day_baseband` | rms change relative to the reference against 0.01, 0.02 and 0.04 %, and the line of the output **by itself**. The `control` pair shows the floor of the loop |
-| second night | **the one that settles the coupler:** DC-coupled output with a load, `--step hold_level_baseband`, voltmeter on its 1 V range, one reading per minute into a CSV, then `drift.analyze_log("<csv>")`. By day the FFT analyzer on the same level | rms change against 0.02 and 0.04 %. A 34401A is good for 0.004 % of 0.3 V over 24 h on the 1 V range, 0.015 % on the 10 V range |
+| 4:00 | output 2 with the 50 MHz parts: `--step noise_baseband`, `noise_baseband_slow`, then `level_baseband` | "RMS OF THE HEIGHT" against 0.018 % (0.005 % for 240 MHz) and "MEAN DENSITY" against 3.3 and 1.7 nPhi0/rtHz |
+| 5:00 | outputs **2**, 5 and 6 into the combiner, attenuator after it, one readout, no band-pass. Cover the cables. `--step drift_hour_baseband` | scatter of a point below 0.007 % for a limit of 0.01 % rms, below 0.0035 % for 0.005 %; each output -10 to -6 dBFS |
+| 6:00 to next day | the same wiring, `--step drift_day_baseband` | rms change relative to the reference against 0.005, 0.018 and 0.028 %, and the line of the output **by itself**. The `control` pair shows the floor of the loop |
+| second night | **the one that settles the coupler:** DC-coupled output with a load, `--step hold_level_baseband`, voltmeter on its 1 V range, one reading per minute into a CSV, then `drift.analyze_log("<csv>", zero=<reading at gain 0>)`. By day the FFT analyzer on the same level | rms change against 0.018 and 0.028 %. A 34401A is good for 0.004 % of 0.3 V over 24 h on the 1 V range, 0.015 % on the 10 V range |
 | third night | outputs 1, 5 and 6 with baluns for 2 GHz: `--step drift_hour`, then `drift_day`; or `hold_tone` with a power meter | 0.1 % |
 
 If only two hours are free: the two `line` runs, one `noise` run, and `drift_hour_baseband` followed by `drift_day_baseband` left running overnight.
@@ -305,14 +288,14 @@ Day 2, any transmon with T1 above 50 us (3.5 h of shots for one qubit, plan 5 h)
 
 | Order | Step | Time | Go on if |
 |---|---|---|---|
-| 1 | `R.ef_calibration(anharm_mhz=-200, relax_delay=500)`. `anharm_mhz` is required, a guess within 40 MHz | 25 s | "failed" is not printed; f01 was measured; state 2 has its own blob |
+| 1 | `R.ef_calibration(anharm_mhz=-200, relax_delay=500)`. `anharm_mhz` is required, a guess within 30 MHz | 25 s | neither "failed" nor a warning is printed. It fails when the pulse moves less than 70 % of level 1, which is what a 1-2 line split by parity does; f01 was measured; state 2 has its own blob |
 | 2 | `R.gate_tuneup(gate_cycles=(9, 10, 11, 21), ef="<ef>", relax_delay=500)`: 21, 23, 26 ns and the 48 ns reference | 14 min | status "tuned" or "unchanged" for at least one short gate. The step refuses a gate that needs more than the full gain: take attenuation out of the drive line, or a longer gate |
 | 3 | `R.clifford_rb(gates="<json of 2>", t1_us=100, t2_us=100, relax_delay=500)` | 5 min per gate time at 1e-4 | total error against the coherence limit **of the same run**; the notes line. An incoherent error above the limit is slow frequency noise, a parity splitting or heating, not the pulse |
 | 4 | 2 and 3 with `idle_cycles=4`, then 10 and 20 (9, 23, 47 ns), one gate time | 9 min each | error grows only as T1 and echo predict. If not: a tail or heating |
-| 5 | `R.level_populations(ef="<ef>", t1_us=100, shots=80000)`, again with half the readout power | 10 min each | the coarse test passes (no "no result"), errors of the pulses below 5 %, same populations at both powers |
+| 5 | `R.level_populations(ef="<ef>", t1_us=100, shots=80000)`, **again with half the readout power, always** | 10 min each | the coarse test passes (no "no result"), errors of the pulses below 5 %, same populations at both powers. Without the second run there is no result |
 | 6 | `R.photon_dephasing(kappa_mhz=0.2, shots=4000)` | 6 min | 2chi agrees with `chi_shift` |
 | 7 | `R.noise_spectrum(max_time=200, shots=8000)` | 7 min | "no model fits" is not printed |
-| 8 | `R.noise_spectrum(rabi_freqs="full", kappa_mhz=0.2, chi2_mhz=0.1, dispersion_mhz=0.04, max_time=2000, relax_delay=5000, shots=5000)`. `dispersion_mhz` is 0 if not given: enter the real charge dispersion | 40 min at T1 1 ms | **For the 180 per s decision only near T1 1 ms.** At T1 100 us the step comes out with an error of 50 to 80 per s. The mask goes by the geometric mean of about eight qubits, never by one |
+| 8 | `R.noise_spectrum(rabi_freqs="full", kappa_mhz=0.2, chi2_mhz=0.1, dispersion_mhz=0.04, max_time=2000, relax_delay=5000, shots=5000)`. `dispersion_mhz` is 0 if not given: enter the real charge dispersion | 40 min at T1 1 ms | **For the decision at 7e-4 photons only near T1 1 ms.** At T1 100 us the step comes out with an error of 50 to 80 per s. Look at the printed range of the corner. The wiring goes by the average of about eight qubits, never by one |
 | 9 | `R.level_populations(ef="<ef>", t1_us=100, burst_freq=3100, burst_gains=(4000, 8000, 16000), burst_length=20, shots=80000)`, again with the tone twice as far away; then `burst_length=300`, and one gain with `burst_length=30000, shots=3000` | 22 min; 9 min for the last | heat stays when the tone is twice as far away; excitation by the tone itself falls to a quarter. "p1 RISES, HEAT OR THE TONE ITSELF" needs that second frequency |
 | later | 2 and 5 again at other mixing-chamber temperatures: `mxc_mk=<reading>, series="warmup"` **from the first cold run on**. The fit of the series needs three temperatures | 1 h plus settling each | separate approval |
 
@@ -320,13 +303,13 @@ Day 3, a parity detector:
 
 | Order | Step | Time | Go on if |
 |---|---|---|---|
-| 1 | `R.undriven_readout_optimize()`, which parks the charge bias first | about 20 min | blob separation above 3 sigma, rate unchanged at half the power. **If T1 is above 0.4 ms, check the parked bias with the parity proof** (section 1) |
-| 2 | `R.hidden_share(read_lengths=(5, 10, 15, 25), shots=85000)`, then `gains=(...)` at one length | 4 min each | verdict `hidden` or `none`. "NO hidden parity switches" under `hidden`: the share is 0, the third state is an excited level near the other blob. `level` is an excited level, `unclear` says which check failed: no share then. "Two shares fit alike": take five times the reads, then another length or gain. Choose the read with the lowest burst cost |
+| 1 | `R.undriven_readout_optimize()`, which parks the charge bias first | about 20 min | blob separation above 3 sigma, rate unchanged at half the power. **Check the first parked bias of each qubit with the parity proof** (section 1) |
+| 2 | `R.hidden_share(read_lengths=(5, 10, 15, 25), shots=85000)`, then `gains=(...)` at one length | 4 min each | verdict `hidden` or `none`. "NO hidden parity switches" under `hidden`: the share is 0, the third state is an excited level near the other blob. `level` is an excited level, `third` can be either (both readings are printed; a T1 measured by itself helps), `unclear` says which check failed: no share then. "Two shares fit alike": take five times the reads, then another length or gain. Choose the read with the lowest burst cost |
 | 3 | `R.parity_recovery(inject_gain=8000, inject_length=2, shots=5000)` | 1 min | the readout is back to normal before the first read used, and the TWPA with it. The default is a pulse of 20 us at nearly full output: **do not start with it** |
 | 4 | the same with `inject_gain=30000, inject_length=20, shots=22000`; at half the gain; with a longer `read_period` | 5 min each | far-detuned arm shows no excess. Verdict `pulse`: the recovery is over before the first usable read. If nothing is seen, raise `inject_length` (up to 151 us); the gain is at its end |
 | 5 | rows 1 and 2 for the second qubit too: `partner` is read at the frequency and gain of the device file | | both have two blobs at the *same* bias |
-| 6 | `R.two_qubit_parity(partner=2, duration_s=3600)` | 1 h, 1.4 GB | both separations above 3 sigma. **The burst line comes after the first record, half a minute to a minute into the run:** "nearly blind" for the lengths you care about means stop. SIMULTANEOUS instead of SHARED: amplifier glitches, not parity |
-| 7 | the same with `duration_s=8 * 3600` | one night, then 70 min of analysis | the reads are in the file before the analysis starts |
+| 6 | `R.two_qubit_parity(partner=2, duration_s=3600)` | 1 h, 1.4 GB | both separations above 3 sigma. **The burst line comes after the first record, half a minute to a minute into the run:** "nearly blind" for the lengths you care about means stop. SIMULTANEOUS instead of SHARED: amplifier glitches, not parity. A second rate for "later" switches: real common switches up to 1 ms apart |
+| 7 | the same with `duration_s=8 * 3600` | one night, then 70 min of analysis; 11.5 GB | the reads are in the file before the analysis starts |
 
 ## 5. What only hardware can confirm
 
@@ -363,6 +346,7 @@ Then, in the order in which they come up:
   One shot of a run, in the timing model of the emulator.
 - `t2_echo` with several pi pulses waits as long at the ends as between the pulses. That is not the CPMG timing its page suggests. `noise_spectrum` plays CPMG.
 - `add_DRAG` of qick has the sign and scale of its own convention; no step uses it.
+- A constant tone in `cw_tones.py` (`ConstantTone`) does not cut its length to what one pulse can hold, as the two-tone program beside it does.
 - The registry test wants every program class in the file of its experiment; programs shared by two steps are noted in words only.
 - `tests/refactor/equivalence.py` creates and prunes git worktrees while it runs.
 - The docs check warns about the name `center` in `undriven_single_shot.md`.
@@ -374,20 +358,15 @@ Then, in the order in which they come up:
 - **The lab share.** Before I fixed the tests, 14 tests and 16 dry runs asked whether files exist on V: (`os.path.exists` through the data folder of a
   device file). Nothing there was opened, listed or written. That was against the limits of this task. Since `c1fbae26` the tests refuse
   such paths. The guard of this session does not catch `os.stat` calls, which is how they went through.
-- **Not reviewed by a second pair of eyes.** Two rounds of independent review were allowed. Everything after `f56a737f` answers the second round. I checked it with
-  tests and, for the parity and RB steps, with the reviewers' simulators at new rates and seeds, but no fresh agent has read it:
-  - Bench: `output_hold` and `drift.analyze_log` (new), the measured rms of the pulse height, the loop delay with filter and splitter, the drift
-    verdict as an rms, "no verdict" of `line_response` when the ADC would have to compress.
-  - Gates: the check of `relax_delay` by successive shots, saving an interrupted RB run, the warning for a guessed 1-2 pulse, board times.
-  - `level_populations`: the verdict for a rise that the tone itself could have made.
-  - `hidden_share`: the search for the hidden state, motion of the blobs, the limits, and the refusal when two shares fit alike. **The largest rewrite of the list.** The last
-    fault, a confident 0.85 for a true 0.215, came out only in the closing statistics, after both reviews. That is a reason to have this step read once more before its number
-    decides anything.
-  - `two_qubit_parity`: the simulated twin at unequal rates, moving blobs, the mark for glitches, the burst line after the first record.
-  - `parity_recovery`: which reads are left out after the pulse, and the correction for what is left of the disturbance.
-- The parking rule was not run on recorded sweeps, and it does not solve the case of a T1 above 0.4 ms (section 1).
+- **What has been read by whom.** The audit's last commits: two fresh agents. The new steps: two rounds of review, then all of it (up to `381b867b`) by seven agents of another model.
+  **The fixes after that, from `6669d848` on, were read by nobody but me.** I checked each with the auditors' simulators or new tests. The largest are the verdict `third` of `hidden_share`, the
+  averaging over shots in `clifford_rb`, the share moved in `ef_calibration` and the free corner of the photon step.
+- **Not examined by the second audit:** the CPMG and XY analysis and the "hourly" form of `noise_spectrum`; the signs of the compiled programs against real hardware; the tables that turn a tail into
+  an error per gate; a temperature series from file to fit.
+- `hidden_share` was rewritten most often: two confident wrong answers came out only after the first reviews. Repeat a result at a second read length before it decides anything.
+- The parking rule was not run on recorded sweeps (section 1).
 - **Times are shots only.** Program loading and data transfer come on top and are not known.
-- The design reports were edited all day; I followed them until 22:40. Row 3 and the first rows of 2.3 may still move.
+- The two gate studies were still being edited on the evening of 25 December. The marks of row 3 changed on both days: compare them with gates-2q, section 7, before the bench day.
 - The detector report and the open questions were read through a filter. A measurement named only in a masked line would be missing here.
 - The rank in 2.2 is a judgment. No value was computed for a decision.
 - Simulations leave out: jumps of T1 within a record, amplitude noise and drift of the drive, heating by long drives, two-level systems at the drive
@@ -403,10 +382,11 @@ What the reviews left standing, by step:
 | `output_drift` | Blind to a drift that all outputs share. A disturbance with the period of `interval_s` looks constant |
 | `gate_tuneup` | Needs a readout contrast well above 0.4 at 200 shots. An interrupted tune-up saves nothing. The quoted error of the final gate error should be about a third larger. At T1 300 us, 50 shots tuned only 4 of 12: do not go below 200. The 48 ns reference: 12 simulated runs at T1 100 us, all within 0.2 % of the best, one of them "not converged" |
 | `clifford_rb` | The 95 % limit on leakage fails in 12 % of cases when 2e-3 per gate really leaks. An interrupted run is saved without a result. A gate that ended as "not converged" goes into the hand-over file, and RB does not repeat that word |
-| `ef_calibration` | Its error bars were tested in three runs only |
-| `level_populations` | If 2 reads like 1, it cannot see that the readout excites the qubit. A T1 that is really 60 % of the one given is often only warned about |
-| `noise_spectrum` | Noise falling as f^-0.3 adds about 70 per s to the photon step. The warning for a wrong linewidth fired in 3 of 8 records of 1.5 min. The hourly version cannot test for heating by the drive |
-| `photon_dephasing` | One entry of the precision table came out differently for the reviewer (0.163 against 0.149 MHz) |
+| `ef_calibration` | 95 % intervals held in 87 to 100 % of 30 to 40 simulated runs per case. The check of f01 with pulse trains was not audited |
+| `line_response` | Slow tails: no verdict above 200 ns, and nothing seen of a 3 us tail below about 0.7 %. A part below 5 ns in a single file can be the converter |
+| `level_populations` | A readout that excites up to about 0.5 % per window passes its checks, more if 2 reads like 1: only the run at half the power shows it. The floor of a temperature series can also be a thermometer that reads too low. A T1 that is really 60 % of the one given is often only warned about |
+| `noise_spectrum` | kappa and 2chi are taken as exact. Noise of another origin with a corner up to 1.5 times the one of the mode passes as photons in 7 of 16 records. Noise falling as f^-0.3 adds about 70 per s to the photon step. The warning for a wrong linewidth fired in 3 of 8 records of 1.5 min. The hourly version cannot test for heating by the drive |
+| `photon_dephasing` | Its errors are up to 1.3 times too small. One entry of the precision table came out differently for the reviewer (0.163 against 0.149 MHz) |
 | `hidden_share` | The threshold for a hidden state: none of 280 simulated records without one reached it (largest gain 21, threshold 25), so false alarms are below 1.1 % per setting (95 %). **The share is not unique when as many switches enter the hidden state from one parity as from the other:** `unclear` in 5 of 40 clear and 9 of 30 weak records of 14 s. A level population of 1 to 2 % can make the verdict `unclear`, and the search misses some weak, short-lived excited levels (they are never called hidden). The limits hold for a hidden state that lives 5 read periods or longer. They held in 16 of 16 records with a weak hidden state, which only shows that at most 17 % of them are too low. The precision of 0.01 per minute is from the first version of the analysis, without drift |
-| `parity_recovery` | False alarms: 1 to 2 % when nothing happens. When the pulse leaves the blobs a little closer or wider for some 30 us, 7 of 240 runs, up to 7 % for the shortest tail. An excess less than 2 above the threshold after reads were left out needs a second run |
+| `parity_recovery` | False alarms: 1 to 2.5 % when nothing happens. A verdict `pulse` can be a few percent of level 1, and a recovery slower than the shot looks like a higher steady rate. When the pulse leaves the blobs a little closer or wider for some 30 us, 7 of 240 runs, up to 7 % for the shortest tail. An excess less than 2 above the threshold after reads were left out needs a second run |
 | `two_qubit_parity` | Glitches of the amplifier that look like switches are marked, not removed: with 8 of them per s the rate read 7 per s for a true 4, and the rates of quiet qubits come out up to twice too high. Real bursts shorter than about 1 ms are marked in the same way. At 3000 switches per s both ways real sharing is called doubtful. Nearly blind to bursts when the qubits switch 200 times per s |
