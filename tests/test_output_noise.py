@@ -4,6 +4,7 @@ The simulated bench makes sampled waveforms (tone, phase and amplitude noise, a 
 noise) and passes them through the public decimation filter; it never uses the analysis formulas.
 """
 
+import re
 from dataclasses import fields
 
 import numpy as np
@@ -551,6 +552,23 @@ def test_white_noise_above_10_mhz_does_not_count_for_the_height(tmp_path, soccfg
     exp.display(exp.data)
     out = capsys.readouterr().out
     assert "ABOVE the target" not in out and "stops at the baluns" in out
+
+
+@pytest.mark.parametrize("floor", [0.0, 3.3])
+def test_mean_density_of_the_height_noise(tmp_path, soccfg, capsys, floor):
+    """A white floor at the mark of the two-qubit study comes back; without one the limit is below 1.7."""
+    level = (floor * 1e-9 / 0.20) ** 2
+    bench = LoopBench(height=lambda f: level * np.ones_like(f))
+    exp, _, _ = measure(tmp_path, soccfg, bench, **BASEBAND | {"records": 256})
+    exp.display(exp.data)
+    line = re.search(
+        r"MEAN DENSITY 1 to 110 MHz: (?:([\d.]+), )?at most ([\d.]+)", capsys.readouterr().out
+    )
+    value, most = line.groups()
+    if floor:
+        assert abs(float(value) - floor) < 0.4 and floor - 0.2 < float(most) < 4.1
+    else:
+        assert value is None and float(most) < 1.7
 
 
 def test_slow_reads_reach_below_one_hertz(tmp_path, soccfg, capsys):

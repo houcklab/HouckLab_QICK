@@ -21,9 +21,10 @@ SIDE_MHZ = 50.0  # held level: a tone this far above the readout gives the sign 
 SIDE_RECORDS = 4
 RAW_KEYS = ("records", "reads", "side_records")  # complex64 in the file
 TARGETS = (1e-6, 1e-5)  # errors per pi/2 pulse the one-qubit study asks about
-PULSE_PHI0 = 0.20  # full scale of a flux pulse for which gates-2q quotes its white-noise target
-FLUX_TARGET = 6.0  # that target in nPhi0/rtHz: 147 dB Hz of dynamic range
-HEIGHT_TARGET = 1.8e-4  # rms of full scale from 1 Hz to 10 MHz (gates-2q section 7 item 2)
+PULSE_PHI0 = 0.20  # full scale of a flux pulse for which gates-2q quotes its white-noise marks
+FLUX_TARGET = 6.0  # nPhi0/rtHz above which the symmetric coupler loses its lead: 147 dB Hz
+FLUX_MARKS = "3.3 nPhi0/rtHz costs 1e-5 for qubits 120 MHz apart, 1.7 for 240 MHz"
+HEIGHT_TARGET = 1.8e-4  # rms of full scale from 1 Hz up (gates-2q at 832349e, section 7 item 2)
 
 
 class BenchToneProgram(RepPeriodMixin, AveragerProgram):
@@ -514,9 +515,12 @@ def _print_height(r, d, required):
     am = r["am"]
     print("question: how steady is the height of a flux pulse from this output (gates-2q section")
     print(
-        f"  7 item 2: below {100 * HEIGHT_TARGET:.2g} % rms from 1 Hz to 10 MHz for qubits 120 MHz"
+        f"  7 item 2: below {100 * HEIGHT_TARGET:.2g} % rms for qubits 120 MHz apart; 240 MHz apart"
     )
-    print("  apart; 240 MHz apart 0.005 % costs 1e-5 and 0.017 % costs 1e-4)?")
+    print(
+        "  0.005 % costs 1e-5 and 0.017 % costs 1e-4. The study counts to about 1 MHz, this step to"
+    )
+    print("  10 MHz, so it is on the safe side)?")
     print(
         "  Only noise that multiplies the level: noise added below about 10 MHz stops at the baluns,"
     )
@@ -538,7 +542,7 @@ def _print_height(r, d, required):
         print("  slower noise: the same with read_period_us=100 (bench step noise_baseband_slow)")
     print(
         f"  amplitude noise by offset, and as flux noise for a full scale of {PULSE_PHI0} Phi0 "
-        f"(target {FLUX_TARGET} nPhi0/rtHz):"
+        f"(limit {FLUX_TARGET} nPhi0/rtHz; {FLUX_MARKS}):"
     )
     seen = pn.detected(am) & r["two_channels"]
     gap = am["source"] == "interpolated"
@@ -547,6 +551,14 @@ def _print_height(r, d, required):
     for k in np.flatnonzero(np.isfinite(am["L"]) & ~gap)[::5]:
         flux = 1e9 * PULSE_PHI0 * np.sqrt(2 * (am["L"] if seen[k] else pn.upper95(am))[k])
         print(f"  {_hz(pn.GRID[k]):>9}  {_value(am, k, seen[k]):32} {flux:.2g} nPhi0/rtHz")
+    use = np.isfinite(am["L"]) & ~gap & (pn.GRID > 1e6) & (pn.GRID < 110e6)
+    if np.any(use):
+        w = am["err"][use] ** -2.0
+        mean, err = np.sum(w * am["L"][use]) / np.sum(w), np.sum(w) ** -0.5
+        most = 1e9 * PULSE_PHI0 * np.sqrt(2 * max(mean + pn.Z95 * err, 0))
+        value = 1e9 * PULSE_PHI0 * np.sqrt(2 * max(mean, 0))
+        value = f"{value:.2g}, " if r["two_channels"] and mean > 2 * err else ""
+        print(f"  MEAN DENSITY 1 to 110 MHz: {value}at most {most:.2g} nPhi0/rtHz (95 %)")
     added = r["additive"]["L"] + pn.Z95 * r["additive"]["err"]
     print(
         f"  noise with the tone off: < {pn.db(max(added, 1e-30)):.1f} dBc/Hz (95 %), "

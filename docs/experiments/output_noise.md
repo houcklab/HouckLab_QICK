@@ -203,8 +203,15 @@ must not be locked to the analyzer for this measurement.
 
 ### Baseband output
 
-The two-qubit study (gates-2q, section 7 item 2, provisional) asks for the noise of a baseband
-output from 1 Hz to 1 GHz at room temperature.
+The two-qubit study (gates-2q at commit 832349e, section 7 item 2) asks for the noise of a baseband
+output from 1 Hz to 1 GHz at room temperature, in two numbers: the rms of the pulse height up to about 1 MHz, and the density above it.
+
+| Qubits | rms of the height that costs 1e-5 | density that costs 1e-5 | the asymmetric coupler is better |
+|---|---|---|---|
+| 120 MHz apart | 0.02 % | 3.3 nPhi0/rtHz | above 0.018 % rms, or above 6 to 10 nPhi0/rtHz |
+| 240 MHz apart | 0.005 % (0.017 % costs 1e-4) | 1.7 nPhi0/rtHz (3.0 costs 3e-5) | |
+
+The densities hold for a pulse of 0.20 Phi0 full scale.
 
 | Part | How |
 |---|---|
@@ -218,16 +225,16 @@ card (10 MHz to 1 GHz). Which balun a given output has is to be checked. The gen
 level as a tone at frequency 0: the register value is 0 and the constant pulse is a constant code.
 
 A held level is quoted relative to a tone of the same gain at `level_ro_freq`. The relative noise of
-the level is S_V/V^2 = L/2 (one-sided). The study quotes its target for white flux noise, 4.5 nPhi0/rtHz, for
-a pulse of 0.20 Phi0 full scale. Only the ratio counts (150 dB Hz): it corresponds to L = -150 dBc/Hz,
-which needs the cross-spectrum and a few tens of records. For a pulse of 0.39 Phi0 the same ratio is 8.8 nPhi0/rtHz.
+the level is S_V/V^2 = L/2 (one-sided). Only the ratio of noise to pulse counts: for a pulse of 0.20 Phi0, 6 nPhi0/rtHz is L = -147 dBc/Hz,
+3.3 is -153 and 1.7 is -158. For a pulse of 0.39 Phi0 the same L is 1.95 times as many nPhi0. -153 and lower need the cross-spectrum.
 
 Below 500 MHz the printout does not give an error per one-qubit gate. It gives the **rms of the height of a
-flux pulse**, which the study wants below 0.02 % of full scale from 1 Hz to 10 MHz. This is the average product of
+flux pulse** up to 10 MHz. The study counts to about 1 MHz, so this is on the safe side: a white floor of 3.3 nPhi0/rtHz alone gives 0.006 % here. It is the average product of
 the amplitude deviations of the two readouts, from the reads (60 Hz to 490 kHz) and from the decimated records
-(0.3 to 110 MHz), so nothing between the two is left out, and lines count. Their overlap counts twice. The noise
+(0.3 to 10 MHz), so nothing between the two is left out, and lines count. Their overlap counts twice. The noise
 of the ADCs averages out. Below it comes the spectrum L_AM and the same as flux noise, 0.20 Phi0 sqrt(2 L_AM), without
-the offsets that have no spectrum. With slow reads all noise up to 4 kHz folds into the band: the rms stays right, the
+the offsets that have no spectrum, and the **mean density from 1 to 110 MHz**, which is the number for the marks above. The loop sees noise that multiplies the level, and noise
+added near the 50 MHz tone. Noise added below 10 MHz stops at the baluns. With slow reads all noise up to 4 kHz folds into the band: the rms stays right, the
 spectrum reads too high.
 
 ## Outputs
@@ -336,8 +343,14 @@ with t_call the round trip of one call over the network. It is not known here. A
 call it would be 1000 to 5000 records per minute. A block of 16000 reads takes 16 ms plus about
 ten calls. The run prints the time it took.
 
-For the height of a flux pulse, 32 read blocks and 256 records at -6 dBFS give a 95 % limit near 0.005 % rms for a
-steady output, well below the 0.02 % of the study.
+For a flux pulse, with 32 read blocks at -6 dBFS (95 % limits for a steady output, 6 and 3 simulated runs):
+
+| Records | rms of the height to 10 MHz | density at 2 to 10 MHz, one bin | mean density 1 to 110 MHz |
+|---|---|---|---|
+| 256 | 0.0025 to 0.0037 % | 2.9 to 6.4 nPhi0/rtHz | below 1.3 nPhi0/rtHz |
+| 1024 | 0.0018 to 0.0021 % | 2.3 to 2.8 | below 0.9 |
+
+A true white floor of 3.3 nPhi0/rtHz came out as 3.2 to 3.5 with 256 records.
 
 Tested on the emulator (`tests/test_output_noise.py`): a simulated output with its own noise, shared
 clock noise, one line and independent ADC noise. Over 20 seeds the pulls of the error per gate have
@@ -345,7 +358,7 @@ mean -0.2 and standard deviation 1.1. For the spectrum bins it is -0.1 and 1.3 (
 alone was taken for output noise in 1 of 20 runs at 2 sigma. With clock noise of -126 dBc/Hz up to 5 MHz
 (6e-7 per pulse) the loop shows less than the truth and the headline more. Both signs of the
 frequency axis give the same result, and the cost of a line agrees with a simulated pulse sequence
-within 20 %.
+within 20 % at 5 and 40 MHz; a separate check over more cases found -23 to +40 %.
 
 ## Firmware limits
 

@@ -48,7 +48,7 @@ flat ratio therefore does not prove a stable output. The step also prints the am
 itself. That one contains the common drift, and the drift of the ADC and the attenuator. If it is flat as well, the
 output is steady, unless the ADC drifts against it by the same amount. If not, only a meter can decide:
 
-| Meter | Resolution against 0.02 % (0.0017 dB) |
+| Meter | Resolution against 0.018 % (0.0016 dB); the study wants 0.003 % |
 |---|---|
 | RF power meter | display 0.001 dB (0.012 % in amplitude). Zero and gain drift with temperature decide, keep the sensor at constant temperature and check it against a second one |
 | 6.5-digit voltmeter (34401A data sheet, 24 h, 23 +- 1 C) | 1 V range: 0.0020 % of the reading + 6 uV, which is 0.004 % of a 0.3 V level: enough. 10 V range: 40 uV, 0.015 % of 0.3 V: not enough. Needs a DC-coupled output and a held level |
