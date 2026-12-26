@@ -207,7 +207,8 @@ values are for 2chi = 0.10 and 0.30 MHz.
 
 So 2chi = 0.10 and 0.30 MHz are apart by 25 standard deviations after a minute and a half. In 40
 repetitions the scatter was 0.9 to 1.2 times the quoted errors, and none of them claimed a residual
-dephasing that was not there. With 0.02 thermal photons the limit held in 37 of 40.
+dephasing that was not there. With 0.02 thermal photons the limit held in 37 of 40. A second, independent simulator (T1 150 us, 4000 shots, 32 runs each at
+kappa / 2chi of 0.30 / 0.15, 0.20 / 0.30 and 0.10 / 0.40 MHz) found no bias and a scatter of 0.9 to 1.3 times the quoted errors: **take the errors of kappa, 2chi and the photon number 1.3 times larger.**
 
 ## Firmware limits
 
