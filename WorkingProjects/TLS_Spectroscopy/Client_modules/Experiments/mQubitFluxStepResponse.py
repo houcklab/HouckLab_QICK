@@ -310,14 +310,14 @@ class QubitFluxStepResponse(ExperimentClass):
         self.composition_damping = float(composition_damping)
         self.trace_tracking_mode = str(trace_tracking_mode).strip().lower()
         if self.trace_tracking_mode not in {
-            "consensus_v1",
+            "consensus_v1", "ripple_template_v1",
             "image_template_causal",
             "image_v26",
             "ridge",
             "independent_slices",
         }:
             raise ValueError(
-                "trace_tracking_mode must be 'consensus_v1', 'image_template_causal', "
+                "trace_tracking_mode must be 'ripple_template_v1', 'consensus_v1', 'image_template_causal', "
                 "'image_v26', 'ridge', or 'independent_slices'."
             )
         self.trace_polarity = self._resolve_trace_polarity(
@@ -393,7 +393,25 @@ class QubitFluxStepResponse(ExperimentClass):
         self.resonator_lookup_csv = resonator_lookup_csv
         self.resonator_if = int(_build_resonator_curve(
             {**self.meta_dict, "resonator_fit_parameters": cfg.get("resonator_fit_parameters")},
-            np.asarray([self.dc_offset]), resonator_lookup_csv)[0])
+            np.asarray([self.baseline_dc_offset if cfg.get("readout_after_park", False)
+                        else self.dc_offset]), resonator_lookup_csv)[0])
+        if self.trace_tracking_mode == "ripple_template_v1" and self.flux_tail_compensation is not None:
+            from WorkingProjects.TLS_Spectroscopy.Client_modules.Helpers.step_response.native import validate_applied_correction
+            from WorkingProjects.TLS_Spectroscopy.Client_modules.Helpers.step_response.ripple_tracker import reference_template_on_grid
+            from WorkingProjects.TLS_Spectroscopy.Client_modules.Helpers.step_response.pulse import validate_timing
+            prior = self.flux_tail_compensation
+            validate_timing(dict(cfg, baseline_rearm_us=self.baseline_rearm_time_ns/1000.,
+                                 read_pulse_freq=self.resonator_if/1e6), prior)
+            validate_applied_correction(prior, baseline_dc=self.baseline_dc_offset,
+                                        target_dc=self.dc_offset, flux_channel=cfg["ff_ch"])
+            reference = prior["metadata"].get("ripple_frequency_reference")
+            if not reference:
+                raise ValueError("P3b requires a saved P3a ripple reference")
+            target = self._compute_expected_frequencies()[1]
+            if not np.isclose(reference["target_frequency_ghz"], target, rtol=0, atol=1e-9):
+                raise ValueError("P3b flux fit changed the reference target frequency")
+            reference_template_on_grid(self.f_vec / 1e6, reference,
+                                       anchor_mhz=reference["template_anchor_mhz"])
 
         self.data = {
             'qubit': self.element,
@@ -639,31 +657,41 @@ class QubitFluxStepResponse(ExperimentClass):
         self.data["fit_frequency_axis_ghz"] = frequency_axis_ghz
         self.data["fit_frequency_window_mask"] = expected_window_mask.tolist()
 
-        if self.trace_tracking_mode == "consensus_v1":
+        if self.trace_tracking_mode in ("consensus_v1", "ripple_template_v1"):
             from WorkingProjects.TLS_Spectroscopy.Client_modules.Helpers.step_response.native import analyze_native_map
-            if np.count_nonzero(expected_window_mask) < 2:
-                raise ValueError("consensus trace window needs at least two frequency points")
-            analysis = analyze_native_map(
-                frequency_axis_ghz[expected_window_mask], self.t_vec,
-                np.asarray(iq_magnitude_dbm)[expected_window_mask, :],
-                None if iq_phase is None else np.asarray(iq_phase)[expected_window_mask, :],
-                baseline_frequency_ghz, target_frequency_ghz,
-                branch_preference=(self.trace_shoulder if self.trace_shoulder in
-                                   {"auto", "lower", "upper", "midpoint"} else "auto"),
-                polarity=self.trace_polarity,
-                max_jump_mhz=self.trace_max_jump_mhz,
-                min_support_fraction=max(0.80, self.trace_min_supported_fraction),
-            )
+            if self.trace_tracking_mode == "ripple_template_v1":
+                from WorkingProjects.TLS_Spectroscopy.Client_modules.Helpers.step_response.native import analyze_ripple_map
+                reference = (None if self.flux_tail_compensation is None else
+                             self.flux_tail_compensation["metadata"]["ripple_frequency_reference"])
+                analysis = analyze_ripple_map(
+                    frequency_axis_ghz, self.t_vec, iq_magnitude_dbm, target_frequency_ghz,
+                    polarity=self.trace_polarity, min_support_fraction=self.trace_min_supported_fraction,
+                    reference=reference)
+            else:
+                if np.count_nonzero(expected_window_mask) < 2:
+                    raise ValueError("consensus trace window needs at least two frequency points")
+                analysis = analyze_native_map(
+                    frequency_axis_ghz[expected_window_mask], self.t_vec,
+                    np.asarray(iq_magnitude_dbm)[expected_window_mask, :],
+                    None if iq_phase is None else np.asarray(iq_phase)[expected_window_mask, :],
+                    baseline_frequency_ghz, target_frequency_ghz,
+                    branch_preference=(self.trace_shoulder if self.trace_shoulder in
+                                       {"auto", "lower", "upper", "midpoint"} else "auto"),
+                    polarity=self.trace_polarity,
+                    max_jump_mhz=self.trace_max_jump_mhz,
+                    min_support_fraction=max(0.80, self.trace_min_supported_fraction),
+                )
             self.data.update(analysis)
             trace_result = {
                 "selected_frequency_ghz": analysis["extracted_qubit_frequency_ghz"],
                 "extracted_if_frequency_hz": analysis["extracted_qubit_frequency_ghz"] * 1e9,
                 "extracted_fwhm_hz": np.full(len(self.t_vec), np.nan),
                 "supported": analysis["trace_supported"],
-                "method": ["consensus_v1" if ok else "consensus_v1_unsupported"
+                "method": [self.trace_tracking_mode if ok else self.trace_tracking_mode + "_unsupported"
                            for ok in analysis["trace_supported"]],
                 "trace_score": analysis["trace_score"],
                 "shoulder_mode": analysis["trace_branch"],
+                "polarity": analysis.get("ripple_frequency_reference", {}).get("polarity"),
             }
             trace_signal_source = analysis["trace_signal_source"]
         elif self.trace_tracking_mode == "image_template_causal":
@@ -771,17 +799,19 @@ class QubitFluxStepResponse(ExperimentClass):
             extracted_supported,
         )
 
+        correction_frequency = fpd.mask_unsupported_trace(
+            self.data.get("correction_frequency_ghz", extracted_qubit_frequency_ghz), extracted_supported)
         step_denominator_ghz = target_frequency_ghz - baseline_frequency_ghz
         if abs(step_denominator_ghz) < 1e-12:
             measured_step_response = np.full(len(self.t_vec), np.nan)
             ideal_step_response = np.full(len(self.t_vec), np.nan)
         else:
             measured_step_response = (
-                extracted_qubit_frequency_ghz - baseline_frequency_ghz
+                correction_frequency - baseline_frequency_ghz
             ) / step_denominator_ghz
             ideal_step_response = np.ones(len(self.t_vec), dtype=float)
 
-        effective_dc_offset = self._frequency_to_local_flux_branch(extracted_qubit_frequency_ghz)
+        effective_dc_offset = self._frequency_to_local_flux_branch(correction_frequency)
         voltage_step_denominator = self.dc_offset - self.baseline_dc_offset
         if abs(voltage_step_denominator) < 1e-15:
             measured_voltage_step_response = np.full(len(self.t_vec), np.nan)
@@ -872,13 +902,13 @@ class QubitFluxStepResponse(ExperimentClass):
         if not self.fit_rise_decay_bump_dc_correction:
             return None
 
-        if (self.trace_tracking_mode == "consensus_v1" and
+        if (self.trace_tracking_mode in ("consensus_v1", "ripple_template_v1") and
                 not self.data.get("trace_quality_accepted", False)):
             raise RuntimeError(
                 "Measured-trace quality gate withheld correction JSON: " +
                 "; ".join(self.data.get("trace_quality_reasons", ("unknown reason",)))
             )
-        if self.trace_tracking_mode == "consensus_v1" and self.flux_tail_compensation is not None:
+        if self.trace_tracking_mode in ("consensus_v1", "ripple_template_v1") and self.flux_tail_compensation is not None:
             if not self.compose_with_applied_flux_tail_compensation:
                 raise ValueError("A corrected 3B trace requires residual composition with its prior")
             from WorkingProjects.TLS_Spectroscopy.Client_modules.Helpers.step_response.native import validate_applied_correction
@@ -1162,6 +1192,12 @@ class QubitFluxStepResponse(ExperimentClass):
             "composition_damping": fit_result.get("composition_damping"),
             "source_compensation": fit_result.get("source_compensation"),
         }
+        if self.trace_tracking_mode == "ripple_template_v1":
+            metadata["ripple_frequency_reference"] = self.data["ripple_frequency_reference"]
+            metadata["p3_timing"] = {key: self.cfg.get(key) for key in (
+                "qubit_length", "read_length", "baseline_rearm_us", "readout_after_park",
+                "p3_matched", "flux_predistortion_recovery_us")}
+            metadata["p3_read_mhz"] = self.resonator_if / 1e6
         self.data["rise_decay_bump_dc_compensation_json"] = fpd.save_predistortion_json(
             filter_json_path,
             fit_result,
@@ -1205,7 +1241,7 @@ class QubitFluxStepResponse(ExperimentClass):
         cfg["start"] = self.f_vec[0] / 1e6
         cfg["expts"] = len(self.f_vec)
         cfg["step"] = ((self.f_vec[-1] - self.f_vec[0]) / max(len(self.f_vec) - 1, 1)) / 1e6
-        cfg["reps"] = self.shots
+        cfg["shots"] = cfg["reps"] = self.shots
         cfg["ff_gain"] = self.dc_offset
         cfg["ff_park_gain"] = self.baseline_dc_offset
         cfg["baseline_rearm_us"] = self.baseline_rearm_time_ns / 1e3
@@ -1226,7 +1262,7 @@ class QubitFluxStepResponse(ExperimentClass):
             print("*" * 78)
         print(f"[3] readout {'at PARK' if cfg['readout_after_park'] else 'AT the held flux'}, "
               f"read_pulse_freq = {cfg['read_pulse_freq']:.4f} MHz [IF source: {_if_src}] at "
-              f"dc={self.dc_offset:+.0f}; qubit spec {self.f_vec[0]/1e6:.1f}-{self.f_vec[-1]/1e6:.1f} "
+              f"dc={self.baseline_dc_offset if cfg['readout_after_park'] else self.dc_offset:+.0f}; qubit spec {self.f_vec[0]/1e6:.1f}-{self.f_vec[-1]/1e6:.1f} "
               f"MHz @ gain {cfg.get('qubit_gain')}")
         if self.flux_tail_compensation is not None:
             cfg["flux_tail_compensation"] = self.flux_tail_compensation
@@ -1337,7 +1373,7 @@ class QubitFluxStepResponse(ExperimentClass):
         try:
             self._extract_trace_from_map(iq_magnitude_dbm, iq_phase)
         except Exception as exc:
-            if self.trace_tracking_mode != "consensus_v1":
+            if self.trace_tracking_mode not in ("consensus_v1", "ripple_template_v1"):
                 raise
             self.data["trace_quality_accepted"] = False
             self.data["trace_quality_reasons"] = (f"trace extraction failed: {exc}",)
@@ -1347,7 +1383,7 @@ class QubitFluxStepResponse(ExperimentClass):
             self.pickle_data()
             return {'config': cfg, 'data': self.data}
         self._fit_predistortion_from_step_response()
-        if self.trace_tracking_mode == "consensus_v1":
+        if self.trace_tracking_mode in ("consensus_v1", "ripple_template_v1"):
             def persist_consensus():
                 self.data.update({'time': datetime.now().strftime('%Y-%m-%d %H:%M:%S')})
                 self.pickle_data()
@@ -1506,6 +1542,7 @@ class QubitFluxStepResponse(ExperimentClass):
                 effective_dc_correction_to_target,
                 ideal_step_response,
                 trace_supported,
+                self.data.get("correction_frequency_ghz", extracted_frequency_ghz),
             ]
         )
         csv_header = (
@@ -1514,7 +1551,7 @@ class QubitFluxStepResponse(ExperimentClass):
             "frequency_minus_median_MHz,extracted_if_frequency_Hz,"
             "extracted_fwhm_Hz,measured_step_response,"
             "measured_voltage_step_response,effective_dc_offset_V,"
-            "effective_dc_correction_to_target_V,ideal_step_response,trace_supported"
+            "effective_dc_correction_to_target_V,ideal_step_response,trace_supported,correction_frequency_GHz"
         )
         np.savetxt(csv_path, csv_data, delimiter=",", header=csv_header, comments="")
         self.data["frequency_drift_csv"] = csv_path

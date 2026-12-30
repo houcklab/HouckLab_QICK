@@ -74,3 +74,91 @@ def analyze_native_map(frequency_ghz, time_ns, magnitude_dbm, phase_rad,
         "trace_quality_edge_margin_mhz": quality.edge_margin_mhz,
         "extracted_qubit_frequency_ghz": trace.frequency_ghz,
     }
+
+
+def analyze_ripple_map(frequency_ghz, time_ns, magnitude_dbm, target_ghz, *,
+                       polarity="bright", min_support_fraction=0.80, reference=None):
+    """Track actual spectral peaks; reference only their relative motion for inversion.
+
+    The finite late-time median is assigned to the flux model's target. This is
+    an explicit convention, NOT a measurement of the bare qubit frequency or
+    proof that the step has settled. Reuse the saved reference for P3b, so an
+    offset remaining after correction cannot disappear through reanchoring.
+    """
+    from .ripple_tracker import Settings, track_map
+
+    time_us = np.asarray(time_ns, dtype=float) / 1000.0
+    frequency_mhz = np.asarray(frequency_ghz, dtype=float) * 1000.0
+    config = Settings(minimum_coverage=max(0.80, min_support_fraction))
+    anchor = None
+    if reference is not None:
+        if (reference.get("method") != "finite_tail_median_v1" or
+                not np.isclose(reference["target_frequency_ghz"], target_ghz,
+                               rtol=0, atol=1e-9)):
+            raise ValueError("Applied ripple reference does not match the target frequency")
+        anchor = float(reference["template_anchor_mhz"])
+        if not np.isfinite(reference["offset_ghz"]):
+            raise ValueError("Applied ripple reference has no finite offset")
+        polarity = reference["polarity"]
+    candidates = [track_map(time_us, frequency_mhz, magnitude_dbm,
+                            polarity=p, anchor_mhz=anchor, settings=config,
+                            template_reference=reference)
+                  for p in (["bright", "dark"] if polarity == "auto" else [polarity])]
+    result = max(candidates, key=lambda r: (r["quality_accepted"], r["coverage"],
+                                            np.nanmedian(r["registration_correlation"])))
+    measured = result["frequency_mhz"] / 1000.0
+    reasons = list(result["quality_reasons"])
+    missing = np.flatnonzero(~result["supported"])
+    max_gap = 0.0
+    for group in np.split(missing, np.flatnonzero(np.diff(missing) > 1) + 1):
+        if group.size:
+            left, right = max(0, group[0]-1), min(len(time_us)-1, group[-1]+1)
+            cadence = float(np.median(np.diff(time_us[left:right+1])))
+            gap = float(time_us[group[-1]] - time_us[group[0]] + cadence)
+            max_gap = max(max_gap, gap)
+            allowed_gap = max(10.0, 2.0 * cadence)
+            if gap > allowed_gap:
+                reasons.append(f"unsupported gap {gap:g} us > {allowed_gap:g} us")
+    if reference is None:
+        start = time_us[-1] - config.tail_fraction * (time_us[-1] - time_us[0])
+        tail = (time_us >= start) & result["supported"]
+        count = int(np.count_nonzero(tail))
+        required = max(3, int(np.ceil(.8 * np.count_nonzero(time_us >= start))))
+        if count < required:
+            reasons.append("insufficient_late_reference")
+        center = float(np.median(measured[tail])) if count >= required else float("nan")
+        reference = {
+            "method": "finite_tail_median_v1",
+            "interval_us": [float(start), float(time_us[-1])],
+            "supported_points": count,
+            "measured_reference_ghz": center,
+            "reference_spread_mhz": float(np.std(result["frequency_mhz"][tail])) if count else None,
+            "target_frequency_ghz": float(target_ghz),
+            "offset_ghz": float(target_ghz - center),
+            "template_anchor_mhz": float(result["anchor_mhz"]),
+            "template_frequency_mhz": result["frequency_axis_mhz"].tolist(),
+            "template_profile": result["template"].tolist(),
+            "tracking_settings": result["settings"],
+            "polarity": result["polarity"],
+            "absolute_qubit_frequency_calibrated": False,
+            "note": "Finite late-time reference; candidate corrects relative drift, not absolute DC calibration.",
+        }
+    aligned = measured + reference["offset_ghz"]
+    return {
+        "trace_algorithm_version": result["method"],
+        "trace_tracking_mode": "ripple_template_v1",
+        "trace_signal_source": "magnitude",
+        "trace_branch": f"template_peak_{result['branch_index']}",
+        "trace_supported": result["supported"],
+        "trace_ambiguity": result["registration_ambiguous"],
+        "trace_score": result["registration_correlation"],
+        "trace_quality_accepted": not reasons,
+        "trace_quality_reasons": reasons,
+        "trace_quality_coverage": result["coverage"],
+        "trace_quality_max_gap_us": max_gap,
+        "ripple_tracking": result,
+        "ripple_frequency_reference": reference,
+        "measured_ripple_frequency_ghz": measured,
+        "extracted_qubit_frequency_ghz": measured,
+        "correction_frequency_ghz": aligned,
+    }

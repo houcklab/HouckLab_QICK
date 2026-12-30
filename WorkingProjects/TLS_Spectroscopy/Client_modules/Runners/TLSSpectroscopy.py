@@ -46,7 +46,8 @@ from WorkingProjects.TLS_Spectroscopy.Client_modules.active_reset_OPX.production
 
 LIVE_PLOTS = True
 import matplotlib
-matplotlib.use("TkAgg" if LIVE_PLOTS else "Agg", force=True)
+if __name__ == "__main__":
+    matplotlib.use(os.environ.get("MPLBACKEND", "TkAgg" if LIVE_PLOTS else "Agg"), force=True)
 import matplotlib.pyplot as plt
 import gc
 
@@ -69,6 +70,7 @@ FLUX_FIT_PARAMS = [
 
 # TL candidate sweet spot from the new device's resonator fit.
 BASELINE_DC_OFFSET = -5756
+P3_FLUX_FIT_PARAMS = None  # Set to the frozen P2 fit when FLUX_FIT_PARAMS advances to P4.
 TARGET_DC_OFFSET = -14750
 FLUX_TAIL_COMPENSATION_GAIN = 1.0
 
@@ -99,10 +101,11 @@ P1_RESONATOR = {
 }
 
 P2_QUBIT_SPEC_FULL = {
-    "run": True,
+    "run": False,
     "advanced_fit": False,
     "shots": 100,
     "relax_delay_us": 300.0,
+    "settle_us": 20.,
     "spec_amp": 32000,
     "spec_len_us": 0.5,
     "freq_min": 4500,
@@ -117,6 +120,17 @@ P2_QUBIT_SPEC_FULL = {
 P3_STEP_RESPONSE = {
     "run_fit": False,
     "run_correct": False,
+    "run_full_pulse": False,
+    "fit_correction": True,  # False for an uncorrected diagnostic only.
+    "correction_json": None,  # Pin the reviewed P3a/P3b JSON.
+    "t_vec_us": [*range(1, 20), *range(25, 101, 5), *range(120, 501, 20)],
+    "full_pulse": {
+        "shots_corrected": 100, "shots_uncorrected": 75, "shots_park": 100,
+        "uncorrected_mhz": None,  # (low, high, step), inclusive. Defaults to P3a grid.
+        "park_mhz": None,  # Explicit absolute MHz window from park spectroscopy.
+        "pre_step_us": [-68, -62, -56, -50, -44, -38, -32, -26],
+        "return_us": [5, 8, 12, 16, 20, 24, 28, 32, 36, 40, 45, 50],
+    },
     "shots": 200,
     "spec_amp": 25000,
     "spec_len_us": 0.5,
@@ -127,13 +141,13 @@ P3_STEP_RESPONSE = {
     "t_min_us": 1.0,
     "t_max_us": 400.0,
     "t_step_us": 4.0,
-    "correction_fit_start_us": 100.0,
+    "correction_fit_start_us": None,
     "correction_time_origin_us": 0.0,
-    "baseline_rearm_us": 100.0,
+    "baseline_rearm_us": 2500.0,
     "piecewise_min_multiplier": 0.5,
     "piecewise_max_multiplier": 1.5,
     "piecewise_desired_response": "unity",
-    "readout_after_park": False,
+    "readout_after_park": True,
     "fit_residual_composition": False,
     "residual_composition_damping": 0.5,
     "live_plot": True,
@@ -141,7 +155,7 @@ P3_STEP_RESPONSE = {
 
 P4_LONG_TIME = {
     "run": False,
-    "advanced_fit": False,
+    "advanced_fit": True,
     "shots": 100,
     "relax_delay_us": 500.0,
     "spec_amp": 25000,
@@ -155,7 +169,8 @@ P4_LONG_TIME = {
     "long_time_us": 5.0,
     "average_window_us": 0.0,
     "average_step_us": 0.016,
-    "inter_target_wait_us": 100.0,
+    "inter_target_wait_us": 2500.0,
+    "post_readout_reset_us": 2500.0,
     "live_plot": True,
 }
 
@@ -196,6 +211,19 @@ P6_FULL_T1 = {
     "T1_probe_cfg": None,
 }
 
+P6_5PT_T1 = {
+    "run": False,
+    "shots": 200,  # total per condition, split between sweep directions
+    "dc_min": None, "dc_max": None,  # select one calibrated branch from P4
+    "freq_step_mhz": 0.5,
+    "decay_delays_us": [50., 200., 450.],
+    "reference_hold_us": 2.,
+    "apply_flux_tail_compensation": True,
+    "wall_clock_duration_min": None,  # one pass first
+    "ss_recalibration_min": 30.,
+    "min_ref_contrast": 0.05, "max_relative_error": 0.5, "max_fit_t1_us": 3000.,
+}
+
 STEP3B_GAIN_SWEEP = None
 
 LOCAL_OVERRIDE_KEYS = (
@@ -206,6 +234,8 @@ LOCAL_OVERRIDE_KEYS = (
     "YOKO_VISA",
     "YOKO_VOLTAGE",
     "FLUX_FIT_PARAMS",
+    "BASELINE_DC_OFFSET",
+    "P3_FLUX_FIT_PARAMS",
     "TARGET_DC_OFFSET",
     "FLUX_TAIL_COMPENSATION_GAIN",
     "SAVE_RESONATOR_LOOKUP",
@@ -219,6 +249,7 @@ LOCAL_OVERRIDE_KEYS = (
     "P4_LONG_TIME",
     "P5_SS_CAL",
     "P6_3PT_T1",
+    "P6_5PT_T1",
     "P6_FULL_T1",
     "STEP3B_GAIN_SWEEP",
 )
@@ -250,7 +281,8 @@ def _set_yoko_if_requested():
 
 def _spec_cfg(p, extra=None):
     cfg = dict(BaseConfig)
-    cfg["reps"] = int(p["shots"])
+    cfg["shots"] = cfg["reps"] = int(p["shots"])
+    cfg["ff_park_gain"] = _baseline_dc_offset()
     cfg["relax_delay"] = float(p.get("relax_delay_us", 100.0))
     if RESONATOR_FIT_PARAMS is not None and not USE_RESONATOR_LOOKUP:
         cfg["resonator_fit_parameters"] = list(RESONATOR_FIT_PARAMS)
@@ -264,6 +296,7 @@ def _spec_cfg(p, extra=None):
     if "read_len_us" in p:
         cfg["read_length"] = float(p["read_len_us"])
     if "read_freq_mhz" in p:
+        cfg.pop("resonator_fit_parameters", None)
         cfg["read_pulse_freq"] = float(p["read_freq_mhz"])
     if "baseline_rearm_us" in p:
         cfg["baseline_rearm_us"] = float(p["baseline_rearm_us"])
@@ -354,11 +387,15 @@ def _freq_vec_mhz(p):
     return v
 
 
+def _p3_fit():
+    return FLUX_FIT_PARAMS if P3_FLUX_FIT_PARAMS is None else P3_FLUX_FIT_PARAMS
+
+
 def _auto_freq_window(p, dc_baseline, dc_target):
-    if not (p.get("auto_center_frequency_window", True) and FLUX_FIT_PARAMS is not None):
+    if not (p.get("auto_center_frequency_window", True) and _p3_fit() is not None):
         return p["auto_freq_absolute_min_mhz"], p["auto_freq_absolute_max_mhz"]
     f = fx.estimate_fit_frequency_ghz_array(
-        FLUX_FIT_PARAMS, np.array([float(dc_baseline), float(dc_target)])) * 1e3
+        _p3_fit(), np.array([float(dc_baseline), float(dc_target)])) * 1e3
     margin = max(40.0, 0.5 * abs(f[1] - f[0]))
     lo = max(min(f) - margin, p["auto_freq_absolute_min_mhz"])
     hi = min(max(f) + margin, p["auto_freq_absolute_max_mhz"])
@@ -383,7 +420,8 @@ def run_step1_resonator_spec(outer_folder, soc, soccfg):
     dc_vec = _dc_vec(p)
     print(f"[1] Resonator spectroscopy vs flux: {len(f_vec)} IF x {len(dc_vec)} DC points")
     cfg = ProductionResetSession.passive().apply(BaseConfig)
-    cfg["reps"] = int(p["shots"])
+    cfg["shots"] = cfg["reps"] = int(p["shots"])
+    cfg["ff_park_gain"] = _baseline_dc_offset()
     cfg["relax_delay"] = 50
     cfg["trans_freq_start"] = p["freq_min"]
     cfg["trans_freq_stop"] = p["freq_max"]
@@ -415,19 +453,21 @@ def run_step1_resonator_spec(outer_folder, soc, soccfg):
 def run_step2_qubit_spec_full_range(outer_folder, soc, soccfg, resonator_lookup_csv=None):
     p = P2_QUBIT_SPEC_FULL
     dc_vec = _dc_vec(p)
-    print(f"[2] Qubit spec vs flux (full range, FIT OFF): "
-          f"{p['freq_min'] / 1e3:.3f}-{p['freq_max'] / 1e3:.3f} GHz x {len(dc_vec)} DC points")
+    frequencies = _freq_vec_mhz(p)
+    print(f"[2] Qubit spec vs flux: "
+          f"{frequencies[0] / 1e3:.3f}-{frequencies[-1] / 1e3:.3f} GHz x {len(dc_vec)} DC points")
     cfg = _spec_cfg(p, extra={
-        "qubit_freq_start": p["freq_min"], "qubit_freq_stop": p["freq_max"],
+        "qubit_freq_start": frequencies[0], "qubit_freq_stop": frequencies[-1],
         "qubit_freq_step": p["freq_step"],
-        "qubit_freq_expts": len(_freq_vec_mhz(p)),
+        "qubit_freq_expts": len(frequencies),
     })
     exp = QubitLongTimeSpecVsFlux(
         soc=soc, soccfg=soccfg, path=QUBIT, outerFolder=outer_folder,
         suffix="Qubit_Spec_vs_Flux_Full_Range", cfg=cfg, step_tag="2",
         dc_vec=dc_vec,
-        long_time_ns=2000.0, average_window_ns=0.0,
+        long_time_ns=p.get("settle_us", 20.) * 1e3, average_window_ns=0.0,
         readout_after_park=False,
+        inter_target_wait_ns=p["relax_delay_us"] * 1e3,
         park_voltage=_baseline_dc_offset(),
         advanced_fit=bool(p.get("advanced_fit", True)),
         live_plot=bool(p.get("live_plot", True)) and LIVE_PLOTS,
@@ -439,8 +479,8 @@ def run_step2_qubit_spec_full_range(outer_folder, soc, soccfg, resonator_lookup_
 
 
 _P3_INTERNAL_SETTINGS = {
-    "trace_tracking_mode": "ridge",
-    "trace_polarity": None,
+    "trace_tracking_mode": "ripple_template_v1",
+    "trace_polarity": "auto",
     "trace_shoulder": "auto",
     "trace_max_jump_mhz": 4.0,
     "trace_smoothing_window_points": 7,
@@ -452,11 +492,24 @@ _P3_INTERNAL_SETTINGS = {
 
 def _step3_common_cfg(p):
     fmin, fmax = _auto_freq_window(p, _baseline_dc_offset(), TARGET_DC_OFFSET)
-    n = max(int(round((fmax - fmin) / p["freq_step"])) + 1, 5)
+    if not 0 < fmin < fmax or p["freq_step"] <= 0:
+        raise ValueError("P3 requires increasing absolute MHz limits and positive spacing")
+    n = int(np.floor((fmax - fmin) / p["freq_step"] + 1e-8)) + 1
+    if n < 5:
+        raise ValueError("P3 spectroscopy window needs at least five points")
+    park_readout = p.get("readout_after_park", True)
     cfg = _spec_cfg(p, extra={
-        "qubit_freq_start": fmin, "qubit_freq_stop": fmax, "qubit_freq_expts": n,
-        "readout_after_park": p.get("readout_after_park", False),
+        "qubit_freq_start": fmin, "qubit_freq_stop": fmin+(n-1)*p["freq_step"],
+        "qubit_freq_expts": n, "readout_after_park": park_readout,
+        "p3_matched": park_readout, "flux_predistortion_recovery_us": 5.,
     })
+    if park_readout and "read_freq_mhz" not in p and "read_pulse_freq" in cfg:
+        from WorkingProjects.TLS_Spectroscopy.Client_modules.Experiments.mQubitFluxStepResponse import _build_resonator_curve
+        lookup = p.get("resonator_lookup_csv") or _resolve_resonator_lookup(None)
+        cfg["read_pulse_freq"] = _build_resonator_curve(
+            dict(cfg, r_IF=cfg["read_pulse_freq"] * 1e6), [_baseline_dc_offset()], lookup)[0] / 1e6
+        # Freeze exactly this park frequency for the native and full-pulse blocks.
+        cfg.pop("resonator_fit_parameters", None)
     return cfg
 
 
@@ -595,7 +648,7 @@ def _run_step3_experiment(p, soc, soccfg, outer_folder, suffix, flux_tail_compen
         element=QUBIT, t_vec=t_vec_ns,
         dc_offset=TARGET_DC_OFFSET, baseline_dc_offset=_baseline_dc_offset(),
         shots=int(p["shots"]),
-        flux_fit_params=FLUX_FIT_PARAMS, flux_lookup_mode="fit",
+        flux_fit_params=_p3_fit(), flux_lookup_mode="fit",
         piecewise_response_domain=p.get("piecewise_response_domain", "voltage"),
         piecewise_response_model=p.get(
             "piecewise_response_model", "rise_decay_bump"
@@ -645,6 +698,9 @@ def _run_step3_experiment(p, soc, soccfg, outer_folder, suffix, flux_tail_compen
     exp.acquire(progress=True)
     exp.save_data()
     exp.save_config()
+    if not exp.data.get("trace_quality_accepted", True) and (
+            fit_rise_decay_bump_dc_correction or flux_tail_compensation is not None):
+        raise RuntimeError(f"P3 trace rejected. Raw map saved. {exp.data.get('trace_quality_reasons')}")
     if fit_rise_decay_bump_dc_correction and not exp.data.get("rise_decay_bump_dc_compensation_json"):
         fit_info = exp.data.get("rise_decay_bump_dc_correction_fit", {})
         raise RuntimeError(
@@ -661,16 +717,19 @@ def _run_step3_experiment(p, soc, soccfg, outer_folder, suffix, flux_tail_compen
 
 def run_step3a_step_response_fit(outer_folder, soc, soccfg):
     p = P3_STEP_RESPONSE
-    if FLUX_FIT_PARAMS is None:
+    if _p3_fit() is None:
         raise RuntimeError("Step 3a needs FLUX_FIT_PARAMS: run step 2 and paste the "
                            "printed values at the top of this file.")
-    print(f"[3a] Step-response FIT: baseline={_baseline_dc_offset():+.4f} DAC -> "
-          f"target={TARGET_DC_OFFSET:+.4f} DAC (measure + fit the distortion, no correction applied)")
+    fit = bool(p.get("fit_correction", True))
+    print(f"[3a] Step-response {'FIT' if fit else 'CHECK'}: baseline={_baseline_dc_offset():+.4f} DAC -> "
+          f"target={TARGET_DC_OFFSET:+.4f} DAC (no correction applied)")
     exp = _run_step3_experiment(
         p, soc, soccfg, outer_folder, suffix="Qubit_Flux_Step_Response",
-        flux_tail_compensation=None, fit_rise_decay_bump_dc_correction=True,
+        flux_tail_compensation=None, fit_rise_decay_bump_dc_correction=fit,
         live_plot=bool(p.get("live_plot", True)) and LIVE_PLOTS,
     )
+    if not fit:
+        return None
     correction_json = exp.data.get("rise_decay_bump_dc_compensation_json")
     if correction_json is None:
         raise RuntimeError("Step-response fit did not save a rise-decay-bump compensation JSON.")
@@ -680,6 +739,7 @@ def run_step3a_step_response_fit(outer_folder, soc, soccfg):
 
 def run_step3b_step_response_correct(outer_folder, soc, soccfg, correction_json=None):
     p = P3_STEP_RESPONSE
+    correction_json = correction_json or p.get("correction_json")
     fit_residual_composition = bool(p.get("fit_residual_composition", False))
     if correction_json is None:
         correction_json = fpd.find_latest_compensation_json(
@@ -769,16 +829,33 @@ def run_step3b_step_response_correct(outer_folder, soc, soccfg, correction_json=
             fpd.load_compensation_json(composed_json)
             print(f"[3b] Saved composed residual correction JSON: {composed_json}")
             correction_json = composed_json
-        print("[3b] Done (the post-correction trace should be flat).")
+        print("[3b] Inspect residual drift and the park return before P4.")
     return correction_json
+
+
+def run_step3_full_pulse(outer_folder, soc, soccfg, correction_json=None):
+    from WorkingProjects.TLS_Spectroscopy.Client_modules.Experiments.mP3FullPulse import run_full_pulse
+    p = P3_STEP_RESPONSE
+    source = correction_json or p.get("correction_json")
+    if not source:
+        raise ValueError("Pin correction_json for the full-pulse diagnostic")
+    comp = fpd.load_compensation_json(
+        source, qubit=QUBIT, dc_offset=TARGET_DC_OFFSET, baseline_dc_offset=_baseline_dc_offset(),
+        required_metadata=_correction_requirements(), match_mode="exact")
+    comp = fpd.scale_compensation_gain(comp, FLUX_TAIL_COMPENSATION_GAIN,
+                                       p["piecewise_min_multiplier"], p["piecewise_max_multiplier"])
+    if not comp["metadata"].get("ripple_frequency_reference"):
+        raise ValueError("Full pulse requires the reviewed P3 ripple reference")
+    return run_full_pulse(soc, soccfg, _step3_common_cfg(p), p, QUBIT, outer_folder,
+                          TARGET_DC_OFFSET, comp)
 
 
 def run_step4_long_time_spec(outer_folder, soc, soccfg, correction_json,
                              resonator_lookup_csv=None):
     p = P4_LONG_TIME
     dc_vec = QubitLongTimeSpecVsFlux.build_inclusive_sweep(p["dc_min"], p["dc_max"], p["dc_step"])
-    flux_tail_compensation = _load_correction(correction_json, outer_folder)
-    print(f"[4] Long-time qubit spec vs flux (large ramp, FIT OFF, distortion-corrected): "
+    flux_tail_compensation = _load_correction(correction_json or p.get("correction_json"), outer_folder)
+    print(f"[4] Corrected qubit spec vs flux: "
           f"{len(dc_vec)} DC points")
     cfg = _spec_cfg(p, extra={
         "qubit_freq_start": p["freq_min"], "qubit_freq_stop": p["freq_max"],
@@ -786,7 +863,7 @@ def run_step4_long_time_spec(outer_folder, soc, soccfg, correction_json,
         "qubit_freq_expts": len(_freq_vec_mhz(p)),
         "dt_pulseplay": float(p.get("dt_pulseplay_us", 0.5)),
         "dt_pulsedef": float(p.get("dt_pulsedef_us", 0.002)),
-        "opx_hard_flux_steps": bool(p.get("opx_hard_flux_steps", False)),
+        "p3_matched": True, "flux_predistortion_recovery_us": 5.,
         "flux_settle_time_us": float(p.get("flux_settle_time_us", 0.5)),
     })
     exp = QubitLongTimeSpecVsFlux(
@@ -797,7 +874,9 @@ def run_step4_long_time_spec(outer_folder, soc, soccfg, correction_json,
         average_window_ns=p.get("average_window_us", 0.0) * 1e3,
         average_step_ns=p.get("average_step_us", 0.016) * 1e3,
         park_voltage=_baseline_dc_offset(),
-        inter_target_wait_ns=p.get("inter_target_wait_us", 100.0) * 1e3,
+        inter_target_wait_ns=p.get("inter_target_wait_us", 2500.) * 1e3,
+        post_readout_reset_ns=p.get("post_readout_reset_us", 2500.) * 1e3,
+        readout_after_park=True, park_readout_settle_ns=5000.,
         flux_tail_compensation=flux_tail_compensation,
         advanced_fit=bool(p.get("advanced_fit", False)),
         live_plot=bool(p.get("live_plot", False)) and LIVE_PLOTS,
@@ -809,7 +888,7 @@ def run_step4_long_time_spec(outer_folder, soc, soccfg, correction_json,
 
 
 def run_step5_single_shot_cal(outer_folder, soc, soccfg):
-    cfg = ProductionResetSession.passive().apply(BaseConfig)
+    cfg = ProductionResetSession.passive().apply(dict(BaseConfig, ff_park_gain=_baseline_dc_offset()))
     print("[5] Single-shot readout calibration ...")
     cfg["shots"] = int(P5_SS_CAL["ss_shots"])
     cfg["qubit_pulse_style"] = "arb"
@@ -929,7 +1008,7 @@ def _make_reset_recalibrator(base, soc, soccfg, outer_folder):
             RESET_MODE,
             outer_folder=outer_folder,
             qubit=QUBIT,
-            base_cfg=BaseConfig,
+            base_cfg=dict(BaseConfig, ff_park_gain=_baseline_dc_offset()),
             soc=soc,
             soccfg=soccfg,
             purpose="TLSSpectroscopy",
@@ -944,7 +1023,7 @@ def _make_reset_recalibrator(base, soc, soccfg, outer_folder):
 
 def _step6_needs_single_shot_calibration():
     return bool(
-        (P6_3PT_T1["run"] or P6_FULL_T1["run"])
+        (P6_3PT_T1["run"] or P6_5PT_T1["run"] or P6_FULL_T1["run"])
         and _RESET_SESSION.runtime_mode == "passive"
     )
 
@@ -952,6 +1031,7 @@ def _step6_needs_single_shot_calibration():
 def _t1_base_cfg(p, flux_tail_compensation, dc_vec):
     base = dict(BaseConfig)
     base.update({
+        "ff_park_gain": _baseline_dc_offset(),
         "shots": int(p["shots"]),
         "ff_gain_vec": dc_vec,
         "apply_flux_tail_compensation": bool(
@@ -1009,6 +1089,56 @@ def run_step6_3pt_t1(outer_folder, soc, soccfg, calib_params, correction_json):
         factory, wall_clock_s, recalibrate=recalibrate,
         reprobe_s=AUTOMATIC_RECALIBRATION_MIN * 60.0)
     print(f"[6] Done. One-stop 3-point CSV: {csv_path}")
+
+
+def _five_point_gains(p):
+    if p.get("dc_min") is None or p.get("dc_max") is None:
+        raise ValueError("Choose a P4 branch for P6_5PT_T1 first")
+    gains = np.rint(_step6_dc_vec(p))
+    if (not np.all(np.isfinite(gains)) or np.any(abs(gains) > 32767)
+            or gains.size < 2 or np.any(np.diff(gains) <= 0)):
+        raise ValueError("Choose a resolvable, increasing DAC grid for five-point spectroscopy")
+    frequencies = fx.estimate_fit_frequency_ghz_array(FLUX_FIT_PARAMS, gains)
+    if not (np.all(np.diff(frequencies) > 0) or np.all(np.diff(frequencies) < 0)):
+        raise ValueError("Choose a single monotonic P4 branch for the TLS grid")
+    return gains.astype(int)
+
+
+def run_step6_5pt_t1(outer_folder, soc, soccfg, calib_params, correction_json):
+    """Use QICK's existing matched, bidirectional P0/P1/three-survival program."""
+    from WorkingProjects.TLS_Spectroscopy.Client_modules.Experiments.mT1VsFlux import T15PointVsFlux
+    from WorkingProjects.TLS_Spectroscopy.Client_modules.Helpers.step_response.pulse import plan_point
+
+    p = P6_5PT_T1
+    gains = _five_point_gains(p)
+    comp, mode = _resolve_step6_correction(p, correction_json, outer_folder)
+    base = _t1_base_cfg(p, comp, gains)
+    base.update(opx_t1_3pt_gain_lookup=True, flux_settle_time_us=.5,
+                flux_predistortion_round_trip_mode="stateful",
+                flux_predistortion_return_prefix_us=5. if comp else .5,
+                flux_predistortion_recovery_us=5., flux_predistortion_overlap_payload_readout=False,
+                flux_predistortion_timing_matched_off=not comp,
+                opx_feedback_read_timing="official_wait_all", opx_feedback_pre_measure_sync=True,
+                opx_feedback_flush_mode="off", opx_read_delay_us=10.)
+    # Commands are affine in the requested excursion. Check both extrema before playback.
+    for target in (gains[0], gains[-1]):
+        for delay in [0., *p["decay_delays_us"]]:
+            plan_point(float(p["reference_hold_us"])+delay, .5, base["read_length"],
+                       PASSIVE_T1_RESET_US, _baseline_dc_offset(), target, comp)
+
+    def factory(metadata):
+        return T15PointVsFlux(
+            soc=soc, soccfg=soccfg, path=QUBIT, outerFolder=outer_folder,
+            suffix="TLS_5pt_T1_vs_Flux_"+mode.replace("-", "_"), cfg=dict(base), dc_vec=gains,
+            decay_delays_us=p["decay_delays_us"], reference_hold_us=p["reference_hold_us"],
+            shots=p["shots"], calib_params=calib_params, park_voltage=_baseline_dc_offset(),
+            min_ref_contrast=p["min_ref_contrast"], max_relative_error=p["max_relative_error"],
+            max_fit_t1_us=p["max_fit_t1_us"], reset_mode=base["reset_mode"],
+            flux_tail_compensation=comp, repeat_metadata=metadata, write_outputs=False)
+
+    return _run_one_stop_t1(factory, _wall_clock_seconds(p["wall_clock_duration_min"]),
+                            recalibrate=_make_reset_recalibrator(base, soc, soccfg, outer_folder),
+                            reprobe_s=60.*float(p["ss_recalibration_min"]))
 
 
 def run_step6_full_t1_vs_flux(outer_folder, soc, soccfg, calib_params, correction_json):
@@ -1069,8 +1199,6 @@ def run_step6_full_t1_vs_flux(outer_folder, soc, soccfg, calib_params, correctio
 
 def main():
     global _RESET_SESSION
-    _set_yoko_if_requested()
-    soc, soccfg = makeProxy()
     outer_folder = outerFolder
 
     print("=" * 70)
@@ -1082,16 +1210,38 @@ def main():
         ("2_qubit_spec_vs_flux_full_range", P2_QUBIT_SPEC_FULL["run"]),
         ("3a_step_response_fit", P3_STEP_RESPONSE["run_fit"]),
         ("3b_step_response_correct", P3_STEP_RESPONSE["run_correct"]),
+        ("3_full_pulse", P3_STEP_RESPONSE.get("run_full_pulse", False)),
         ("4_long_time_spec_vs_flux", P4_LONG_TIME["run"]),
         ("5_single_shot_cal", P5_SS_CAL["run"]),
         ("6_3pt_t1_vs_flux", P6_3PT_T1["run"]),
+        ("6_5pt_t1_vs_flux", P6_5PT_T1["run"]),
         ("6_full_t1_vs_flux", P6_FULL_T1["run"]),
     ]
     for name, on in steps_enabled:
         print(f"  {'[x]' if on else '[ ]'} {name}")
     print("=" * 70)
 
-    correction_json = None
+    if not any(on for _, on in steps_enabled):
+        return
+    p3 = P3_STEP_RESPONSE
+    later = P4_LONG_TIME["run"] or P5_SS_CAL["run"] or any(
+        stage["run"] for stage in (P6_3PT_T1, P6_5PT_T1, P6_FULL_T1))
+    if p3["run_fit"] and not p3.get("fit_correction", True) and (
+            p3["run_correct"] or p3.get("run_full_pulse") or later):
+        raise ValueError("P3a check-only cannot supply a correction for later steps")
+    if p3.get("run_full_pulse") and STEP3B_GAIN_SWEEP is not None:
+        raise ValueError("Select one gain before the full-pulse diagnostic")
+    correction_json = p3.get("correction_json")
+    if (p3.get("run_full_pulse") or p3["run_correct"]) and not p3["run_fit"] and not correction_json:
+        raise ValueError("Pin the P3 correction_json before running validation")
+    if p3.get("run_full_pulse") and later:
+        raise ValueError("Inspect all four full-pulse maps before advancing to P4 or P6")
+    if P6_5PT_T1["run"]:
+        _five_point_gains(P6_5PT_T1)
+        if P6_5PT_T1["apply_flux_tail_compensation"] and not correction_json:
+            raise ValueError("Pin the reviewed P3 correction_json for five-point TLS")
+    _set_yoko_if_requested()
+    soc, soccfg = makeProxy()
     calib_params = None
     latest_resonator_lookup_csv = None
 
@@ -1100,23 +1250,27 @@ def main():
     if P2_QUBIT_SPEC_FULL["run"]:
         run_step2_qubit_spec_full_range(
             outer_folder, soc, soccfg, _resolve_resonator_lookup(latest_resonator_lookup_csv))
+    if latest_resonator_lookup_csv and USE_RESONATOR_LOOKUP:
+        P3_STEP_RESPONSE["resonator_lookup_csv"] = _resolve_resonator_lookup(latest_resonator_lookup_csv)
     if P3_STEP_RESPONSE["run_fit"]:
         correction_json = run_step3a_step_response_fit(outer_folder, soc, soccfg)
     if P3_STEP_RESPONSE["run_correct"]:
         correction_json = run_step3b_step_response_correct(outer_folder, soc, soccfg, correction_json)
+    if P3_STEP_RESPONSE.get("run_full_pulse"):
+        run_step3_full_pulse(outer_folder, soc, soccfg, correction_json)
     if P4_LONG_TIME["run"]:
         run_step4_long_time_spec(
             outer_folder, soc, soccfg, correction_json,
             _resolve_resonator_lookup(latest_resonator_lookup_csv))
     if P5_SS_CAL["run"]:
         calib_params = run_step5_single_shot_cal(outer_folder, soc, soccfg)
-    if P6_3PT_T1["run"] or P6_FULL_T1["run"]:
+    if P6_3PT_T1["run"] or P6_5PT_T1["run"] or P6_FULL_T1["run"]:
         if normalize_reset_mode(RESET_MODE) == "opx_unbounded":
             _RESET_SESSION = prepare_reset_session(
                 RESET_MODE,
                 outer_folder=outer_folder,
                 qubit=QUBIT,
-                base_cfg=BaseConfig,
+                base_cfg=dict(BaseConfig, ff_park_gain=_baseline_dc_offset()),
                 soc=soc,
                 soccfg=soccfg,
                 purpose="TLSSpectroscopy",
@@ -1129,6 +1283,8 @@ def main():
             calib_params = run_step5_single_shot_cal(outer_folder, soc, soccfg)
         if P6_3PT_T1["run"]:
             run_step6_3pt_t1(outer_folder, soc, soccfg, calib_params, correction_json)
+        if P6_5PT_T1["run"]:
+            run_step6_5pt_t1(outer_folder, soc, soccfg, calib_params, correction_json)
         if P6_FULL_T1["run"]:
             run_step6_full_t1_vs_flux(outer_folder, soc, soccfg, calib_params,
                                       correction_json)

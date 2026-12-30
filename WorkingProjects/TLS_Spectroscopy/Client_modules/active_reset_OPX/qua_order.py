@@ -974,6 +974,8 @@ class QUAFluxSpectroscopyProgram(QickProgram):
         self.expts = None
         self.rounds = 1
         self.make_program()
+        if self.matched and len(self.compile()) > soccfg["tprocs"][0]["pmem_size"]:
+            raise ValueError("P3 exceeds tProc program memory. Reduce delay or correction segment count.")
 
     def _set_readout_frequency(self, dc_index):
         if self.resident_readout:
@@ -1047,6 +1049,34 @@ class QUAFluxSpectroscopyProgram(QickProgram):
         if delay_us > 0:
             self.sync_all(self.us2cycles(delay_us))
 
+    def _measure_matched_point(self, point):
+        """One absolute tProc origin. Never add three clocks per hard-step edge."""
+        cfg = self.cfg
+        ff, q, res = cfg["ff_ch"], cfg["qubit_ch"], cfg["res_ch"]
+        to_ticks = self.us2cycles
+        # Queue the probe first: a long train of FF commands can fill its FIFO.
+        self.pulse(ch=q, t=to_ticks(point.probe_us))
+        limit = _ff_max_gain(self)
+        for at, gain in point.events:
+            if abs(gain) > limit:
+                raise ValueError("P3/P4 command exceeds flux generator range")
+            # Only the gain changes. Reusing the other registers keeps 55 delays
+            # and the full correction inside the v1 instruction memory.
+            self.safe_regwi(self.ch_page(ff), self.sreg(ff, "gain"), int(gain))
+            start = to_ticks(at)
+            if start < self._dac_ts[ff]:
+                raise ValueError("P3 correction edges closer than three generator cycles")
+            self.pulse(ch=ff, t=start)
+        read = to_ticks(point.read_us)
+        self.trigger(adcs=cfg["ro_chs"], adc_trig_offset=to_ticks(cfg["adc_trig_offset"]), t=read)
+        self.pulse(ch=res, t=read)
+        self.wait_all()
+        slack = to_ticks(point.cycle_us) - max(self._dac_ts + self._adc_ts)
+        if slack < to_ticks(0.1):
+            raise ValueError("P3 readout including trigger offset exceeds the cycle")
+        self.sync_all(slack)
+        _emit_stream_record(self)
+
     def _measure_flux_point(self, dc_index, time_index):
         segments = self.flux_points[int(dc_index)][int(time_index)]
         _play_flux_point(self, segments)
@@ -1119,7 +1149,10 @@ class QUAFluxSpectroscopyProgram(QickProgram):
         for dc_index in dc_indices:
             if update_readout_each_frequency:
                 self._set_readout_frequency(dc_index)
-            if self.compact_compensated_time_loop:
+            if self.matched:
+                for point in self.flux_points[dc_index]:
+                    self._measure_matched_point(point)
+            elif self.compact_compensated_time_loop:
                 self._runtime_time_loop(dc_index, label_suffix)
             else:
                 for time_index in range(self.hold_times.size):
@@ -1158,8 +1191,9 @@ class QUAFluxSpectroscopyProgram(QickProgram):
             self.frequency_step,
         ) = _uniform_frequency_registers(self, self.frequencies)
         compensation = ff_pulse.load_compensation(cfg)
+        self.matched = bool(cfg.get("p3_matched", False))
         self.compact_compensated_time_loop = bool(
-            bool(cfg.get("opx_hard_flux_steps", False))
+            not self.matched and bool(cfg.get("opx_hard_flux_steps", False))
             and compensation
             and self.hold_times.size > 1
         )
@@ -1183,7 +1217,22 @@ class QUAFluxSpectroscopyProgram(QickProgram):
             self.memwi(0, self.controls["command"], self.command_addr)
             self.regwi(0, self.controls["ready"], 0)
             self.memwi(0, self.controls["ready"], self.ready_addr)
-        if self.compact_compensated_time_loop:
+        if self.matched:
+            from ..Helpers.step_response.pulse import plan_point
+            if (not self.readout_after_park or self.resident_readout or
+                    not cfg.get("opx_hard_flux_steps") or cfg["qubit_pulse_style"] != "const" or
+                    (self.order == "shot_frequency_dc_time" and len(self.dc_gains) != 1) or
+                    len({cfg["ff_ch"], cfg["qubit_ch"], cfg["res_ch"]}) != 3):
+                raise ValueError("Matched P3/P4 requires distinct channels, hard steps, a constant tone and park readout")
+            rearm = (self.post_readout_reset_us if self.order == "shot_dc_frequency_time"
+                     else self.baseline_rearm_us)
+            self.flux_points = [[plan_point(
+                delay, cfg["qubit_length"], cfg["read_length"], rearm,
+                cfg["ff_park_gain"], gain, compensation,
+                park_hold_us=cfg.get("p3_park_hold_us"),
+                recovery=cfg.get("flux_predistortion_recovery_us", 5.))
+                for delay in self.hold_times] for gain in self.dc_gains]
+        elif self.compact_compensated_time_loop:
             self.hold_cycle_values = _hold_cycle_values(self, self.hold_times)
             self.flux_points = [[
                 _build_flux_point(
@@ -1208,6 +1257,9 @@ class QUAFluxSpectroscopyProgram(QickProgram):
             ]
         self.regwi(0, self.controls["shot_loop"], self.shots - 1)
         _begin_park(self, park_segments)
+        if self.matched:
+            ff_pulse.play_hard_step(self, cfg["ff_park_gain"])
+            self.sync_all(self.us2cycles(self.baseline_rearm_us))
         self.label("QUA_FLUX_SHOT")
         if self.order == "shot_frequency_dc_time":
             self._frequency_loop(range(self.dc_gains.size), "ALL_DC")

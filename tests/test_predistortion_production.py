@@ -317,6 +317,10 @@ def _load_step3_runner(monkeypatch):
     spec = importlib.util.spec_from_file_location("test_tls_step3_runner", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    # The example device in the runner changes between cooldowns.
+    module.QUBIT = _METADATA["qubit"]
+    module.BASELINE_DC_OFFSET = _METADATA["baseline_dc_offset"]
+    module.TARGET_DC_OFFSET = _METADATA["dc_offset"]
     return module, StepResponse
 
 
