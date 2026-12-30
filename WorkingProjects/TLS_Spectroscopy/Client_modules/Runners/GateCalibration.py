@@ -46,8 +46,8 @@ from WorkingProjects.TLS_Spectroscopy.Client_modules.Experiments.mCoherence impo
     needs_standalone_ss_calibration,
 )
 
-QUBIT = "BL"
-CHIP_NAME_FOR_CONFIG = "FTT02_SiOxJJHybrid"
+QUBIT = "6p77"
+CHIP_NAME_FOR_CONFIG = "FTT02_AlOxJJ_GlobalGate"
 LIVE_PLOTS = True
 
 FF_HOLD_GAIN = 0
@@ -58,27 +58,27 @@ RESET_MODE = "active"
 _RESET_SESSION = ProductionResetSession.passive()
 
 P_TRANSMISSION = {
-    "run": True,
+    "run": False,
     "qua_shot_order": None,
     "prepare_excited": False,
     "qubit_pi_freq_mhz": None,
     "qubit_pi_gain": None,
     "shots": 500,
-    "freq_start_mhz": 7010,
-    "freq_stop_mhz": 7014,
-    "freq_points": 201,
-    "spec_amp": 6500,
-    "spec_len_us": 10,
+    "freq_start_mhz": 6833-1,
+    "freq_stop_mhz": 6833+1,
+    "freq_points": 401,
+    "spec_amp": 2500,
+    "spec_len_us": 5,
 }
 
 P_TRANSMISSION_SWEEP = {
     "run": False,
     "shots": 500,
-    "freq_start_mhz": 6929,
-    "freq_stop_mhz": 6931,
+    "freq_start_mhz": 6767.5-0.5,
+    "freq_stop_mhz": 6767.5+0.5,
     "freq_points": 101,
-    "gain_min": 1000,
-    "gain_max": 20000,
+    "gain_min": 500,
+    "gain_max": 3500,
     "gain_points": 10,
     "spec_len_us": None,
 }
@@ -91,18 +91,18 @@ P_TRANSMISSION_SWEEP = {
 # fails or is interrupted: "start" returns to the voltage it had before the sweep, "zero" goes to
 # 0 V, "last" leaves it at the last voltage it reached (moved the same way, instant or ramped).
 P_TRANSMISSION_VS_YOKO = {
-    "run": False,
+    "run": True,
     "yoko_visa": "USB0::0x0B21::0x0039::91PB12677::0::INSTR",
-    "voltage_start_v": -0.1,
-    "voltage_stop_v": 0.1,
-    "voltage_points": 21,
-    "voltage_limit_v": 1.0,      # refuse to run if any sweep voltage exceeds +/- this
+    "voltage_start_v": -4,
+    "voltage_stop_v": 4,
+    "voltage_points": 11,
+    "voltage_limit_v": 5,      # refuse to run if any sweep voltage exceeds +/- this
     "settle_s": 0.1,             # wait after reaching each voltage, before measuring
-    "instant_set": False,        # True: jump straight to each level (no software ramp)
-    "finish_at": "start",        # "start", "zero" or "last"
+    "instant_set": True,         # True: jump straight to each level (no software ramp)
+    "finish_at": "zero",        # "start", "zero" or "last"
     "shots": 500,
-    "freq_start_mhz": 6833-1,
-    "freq_stop_mhz": 6833+1,
+    "freq_start_mhz": 6767.6-0.5,
+    "freq_stop_mhz": 6767.6+0.5,
     "freq_points": 101,
     "spec_amp": 2500,
     "spec_len_us": 5,
@@ -111,25 +111,25 @@ P_TRANSMISSION_VS_YOKO = {
 
 P_QUBIT_SPEC = {
     "run": False,
-    "readout_gain": 8000,
+    "readout_gain": 2500,
     "shots": 1000,
-    "freq_start_mhz": 3400,
-    "freq_stop_mhz": 3500,
-    "freq_points": 101,
-    "spec_gain": 25000,
+    "freq_start_mhz": 4000,
+    "freq_stop_mhz": 4050,
+    "freq_points": 201,
+    "spec_gain": 500,
     "spec_length_us": 25.0,
     "relax_delay_us": 100.0,
 }
 
 P_QUBIT_SPEC_SWEEP = {
     "run": False,
-    "shots": 5000,
-    "freq_start_mhz": 2400,
-    "freq_stop_mhz": 3800,
-    "freq_points": 501,
-    "gain_min": 200,
-    "gain_max": 30000,
-    "gain_points": 101,
+    "shots": 1000,
+    "freq_start_mhz": 4000,
+    "freq_stop_mhz": 4050,
+    "freq_points": 101,
+    "gain_min": 50,
+    "gain_max": 5000,
+    "gain_points": 11,
     "spec_length_us": 20.0,
     "relax_delay_us": 100.0,
 }

@@ -30,11 +30,11 @@ BaseConfig = {
     "res_phase": 165.0,
 
     "read_pulse_style": "const",
-    "read_length": 15,
+    "read_length": 10,
     "readout_guard_us": 1.0,
     "readout_thermalization_us": 10.0,
-    "read_pulse_gain": 5000,
-    "read_pulse_freq": 6933.026,
+    "read_pulse_gain": 2500,
+    "read_pulse_freq": 6833,
 
     "qubit_pulse_style": "arb",
     "qubit_freq": 4367.292,
@@ -79,7 +79,7 @@ RESONATOR_FIT_PARAMS = [7005693310.219587,125664785.8662649,13.550189128853306,0
 
 FF_STEP_TARGET_GAIN = 8000
 
-outerFolder = 'Z:/FluxTeam/Data/FTT_SiOxJJ_Hybrid_2026_10_27/RFSOC'
+outerFolder = 'Z:/FluxTeam/Data/FTT02_AlOxJJ_GlobalGate_2026_10_28/RFSOC'
 
 LOCAL_OVERRIDE_KEYS = (
     "FF_CH",
