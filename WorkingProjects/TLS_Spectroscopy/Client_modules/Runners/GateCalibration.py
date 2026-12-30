@@ -1,5 +1,17 @@
 import gc
+import os
+import sys
 import time
+
+_d = os.path.dirname(os.path.abspath(__file__))
+while _d != os.path.dirname(_d):
+    if os.path.isdir(os.path.join(_d, "WorkingProjects")):
+        if _d not in sys.path:
+            sys.path.insert(0, _d)
+        break
+    _d = os.path.dirname(_d)
+else:
+    raise RuntimeError("Could not find the HouckLab_QICK repo root (no WorkingProjects/ above this file).")
 
 import numpy as np
 import matplotlib
@@ -15,6 +27,7 @@ from WorkingProjects.TLS_Spectroscopy.Client_modules.Calib.initialize import Bas
 from WorkingProjects.TLS_Spectroscopy.Client_modules.Experiments.mTransmission import Transmission
 from WorkingProjects.TLS_Spectroscopy.Client_modules.Experiments.mTransmissionVsFFGain import (
     TransmissionVsFFGain, FFTransProgram)
+from WorkingProjects.TLS_Spectroscopy.Client_modules.Experiments.mTransmissionVsFlux import TransmissionVsFlux
 from WorkingProjects.TLS_Spectroscopy.Client_modules.Experiments.mSingleShot1Q import SingleShot1Q
 from WorkingProjects.TLS_Spectroscopy.Client_modules.Experiments.mRabiChevronIQ import RabiChevronIQ
 from WorkingProjects.TLS_Spectroscopy.Client_modules.Experiments.mRabiChevronSS import RabiChevronSS
@@ -68,6 +81,32 @@ P_TRANSMISSION_SWEEP = {
     "gain_max": 20000,
     "gain_points": 10,
     "spec_len_us": None,
+}
+
+# Resonator transmission vs DC flux bias from a Yokogawa GS200 (voltage mode).
+# The Yoko is moved to each voltage, then a full frequency trace is taken. With instant_set the
+# level is written in one command (as fast as the GS200 output allows); otherwise it is ramped with
+# the YOKOGS200 driver (0.5 mV steps, 20 ms dwell = 25 mV/s). Note the driver's warning that a
+# dwell below 1 ms has heated the fridge. finish_at sets where the Yoko ends up, also if the sweep
+# fails or is interrupted: "start" returns to the voltage it had before the sweep, "zero" goes to
+# 0 V, "last" leaves it at the last voltage it reached (moved the same way, instant or ramped).
+P_TRANSMISSION_VS_YOKO = {
+    "run": False,
+    "yoko_visa": "USB0::0x0B21::0x0039::91PB12677::0::INSTR",
+    "voltage_start_v": -0.1,
+    "voltage_stop_v": 0.1,
+    "voltage_points": 21,
+    "voltage_limit_v": 1.0,      # refuse to run if any sweep voltage exceeds +/- this
+    "settle_s": 0.1,             # wait after reaching each voltage, before measuring
+    "instant_set": False,        # True: jump straight to each level (no software ramp)
+    "finish_at": "start",        # "start", "zero" or "last"
+    "shots": 500,
+    "freq_start_mhz": 6833-1,
+    "freq_stop_mhz": 6833+1,
+    "freq_points": 101,
+    "spec_amp": 2500,
+    "spec_len_us": 5,
+    "relax_delay_us": 50.0,
 }
 
 P_QUBIT_SPEC = {
@@ -164,6 +203,7 @@ LOCAL_OVERRIDE_KEYS = (
     "RESET_MODE",
     "P_TRANSMISSION",
     "P_TRANSMISSION_SWEEP",
+    "P_TRANSMISSION_VS_YOKO",
     "P_QUBIT_SPEC",
     "P_QUBIT_SPEC_SWEEP",
     "P_SS_CAL",
@@ -299,6 +339,83 @@ def run_transmission_sweep(outer_folder, soc, soccfg):
         plt.show(block=False); plt.pause(0.1)
     plt.close(fig); gc.collect()
     print("[transmission sweep] pick the readout gain with the cleanest dip -> read_pulse_gain.")
+
+
+class _InstantYoko:
+    """Wraps a YOKOGS200 so SetVoltage writes the level in one command instead of ramping."""
+
+    def __init__(self, yoko):
+        self.yoko = yoko
+
+    def SetVoltage(self, voltage):
+        self.yoko.OutputOn()
+        self.yoko.session.write(':SOURce:LEVel:AUTO %.8f' % float(voltage))
+
+    def GetVoltage(self):
+        return self.yoko.GetVoltage()
+
+
+def run_transmission_vs_yoko(outer_folder, soc, soccfg):
+    import pyvisa as visa
+    from WorkingProjects.TLS_Spectroscopy.Client_modules.PythonDrivers.YOKOGS200 import YOKOGS200
+
+    p = P_TRANSMISSION_VS_YOKO
+    volts = np.linspace(float(p["voltage_start_v"]), float(p["voltage_stop_v"]),
+                        int(p["voltage_points"]))
+    limit = float(p["voltage_limit_v"])
+    if not np.all(np.isfinite(volts)) or np.any(np.abs(volts) > limit):
+        raise ValueError(f"[transmission vs yoko] sweep {volts[0]:+.4f}..{volts[-1]:+.4f} V exceeds "
+                         f"voltage_limit_v = +/-{limit} V; nothing was changed")
+    finish_at = str(p.get("finish_at", "start")).lower()
+    if finish_at not in ("start", "zero", "last"):
+        raise ValueError(f"[transmission vs yoko] finish_at must be 'start', 'zero' or 'last', "
+                         f"not {p.get('finish_at')!r}; nothing was changed")
+
+    cfg = _base_cfg(p, active=False)
+    cfg["relax_delay"] = float(p.get("relax_delay_us", 50.0))
+    _apply_spec_probe(cfg, p)
+    cfg["trans_freq_start"] = float(p["freq_start_mhz"])
+    cfg["trans_freq_stop"] = float(p["freq_stop_mhz"])
+    cfg["TransNumPoints"] = int(p["freq_points"])
+    cfg["yokoVoltageStart"] = float(volts[0])
+    cfg["yokoVoltageStop"] = float(volts[-1])
+    cfg["yokoVoltageNumPoints"] = len(volts)
+
+    yoko = YOKOGS200(p["yoko_visa"], rm=visa.ResourceManager())
+    yoko.SetMode("voltage")
+    v_initial = yoko.GetVoltage()
+    cfg["yoko_voltage_before_sweep"] = v_initial
+    instant = bool(p.get("instant_set", False))
+    cfg["yoko_instant_set"] = instant
+    source = _InstantYoko(yoko) if instant else yoko
+    move = "setting" if instant else "ramping"
+    print(f"[transmission vs yoko] Yoko at {v_initial:+.5f} V; sweeping {len(volts)} voltages "
+          f"{volts[0]:+.4f}..{volts[-1]:+.4f} V x {p['freq_points']} freqs "
+          f"{p['freq_start_mhz']:.3f}-{p['freq_stop_mhz']:.3f} MHz (settle {p['settle_s']} s, "
+          f"{'instant set, no ramp' if instant else 'ramped 25 mV/s'})")
+    exp = TransmissionVsFlux(soc=soc, soccfg=soccfg, path=QUBIT, outerFolder=outer_folder,
+                             suffix="GateCal_Transmission_vs_Yoko", cfg=cfg, flux_source=source,
+                             magnet_relax=float(p["settle_s"]), save_resonator_lookup=True)
+    try:
+        data = exp.acquire(progress=True, plotDisp=LIVE_PLOTS)
+        exp.save_data(data)
+        exp.pickle_data(data)
+        print(f"[transmission vs yoko] saved {exp.fname} and {exp.iname}")
+        fit = data["data"].get("resonator_cosine_fit")
+        if fit is not None:
+            print(f"[transmission vs yoko] cosine fit of dip vs voltage: {fit}")
+    finally:
+        if finish_at == "start":
+            print(f"[transmission vs yoko] {move} Yoko back to {v_initial:+.5f} V")
+            source.SetVoltage(v_initial)
+        elif finish_at == "zero":
+            print(f"[transmission vs yoko] {move} Yoko to 0 V")
+            source.SetVoltage(0.0)
+        else:
+            print(f"[transmission vs yoko] leaving Yoko at {yoko.GetVoltage():+.5f} V")
+        yoko.session.close()
+    plt.close("all"); gc.collect()
+    return exp
 
 
 def run_qubit_spec(outer_folder, soc, soccfg):
@@ -475,6 +592,7 @@ def main():
         print(f"  NOTE: qubit_pi_freq={BaseConfig['qubit_pi_freq']} MHz must be the qubit freq AT ff_gain={FF_HOLD_GAIN}")
     for name, on in [("Transmission", P_TRANSMISSION["run"]),
                      ("Transmission_Sweep", P_TRANSMISSION_SWEEP["run"]),
+                     ("Transmission_vs_Yoko", P_TRANSMISSION_VS_YOKO["run"]),
                      ("Qubit_Spec", P_QUBIT_SPEC["run"]),
                      ("Qubit_Spec_Sweep", P_QUBIT_SPEC_SWEEP["run"]),
                      ("SS_Cal", P_SS_CAL["run"]),
@@ -489,6 +607,8 @@ def main():
         run_transmission(outer_folder, soc, soccfg)
     if P_TRANSMISSION_SWEEP["run"]:
         run_transmission_sweep(outer_folder, soc, soccfg)
+    if P_TRANSMISSION_VS_YOKO["run"]:
+        run_transmission_vs_yoko(outer_folder, soc, soccfg)
     if P_QUBIT_SPEC["run"]:
         run_qubit_spec(outer_folder, soc, soccfg)
     if P_QUBIT_SPEC_SWEEP["run"]:
